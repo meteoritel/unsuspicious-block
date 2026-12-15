@@ -32,24 +32,19 @@ SCENARIOS = {
     'joint-input': Preset(fixture=True),
     'random-paths': Preset(fixture=True),
     'deepening': Preset(fixture=True, rebuild=True),
-    'collection-weights': Preset(fixture=True, pack='collection-weights', rebuild=True),
+    'semantic-matrix': Preset(fixture=True, pack='semantic-matrix', rebuild=True, track='usb_loot_probe:extra/apple'),
     'resilience': Preset(fixture=True, pack='resilience'),
     'scoped-unknown': Preset(fixture=True, pack='scoped-unknown'),
     'negated-ability': Preset(fixture=True, pack='negated-ability', rebuild=True),
     'glm-fallback': Preset(fixture=True, pack='glm-fallback', track='usb_loot_probe:chests/glm_fallback'),
-    'projected-sampling': Preset(fixture=True, pack='projected-sampling', track='usb_loot_probe:extra/apple'),
     'probability-cutover': Preset(fixture=True, mods=ARCHAION),
-    'archaion': Preset(mods=ARCHAION),
     'artifacts': Preset(pack='ordered-probability', mods=ARTIFACTS),
-    'artifacts-ui': Preset(mods=ARTIFACTS, language='zh_cn'),
     'relics-artifacts-ui': Preset(mods=(*RELICS, 'Artifacts'), language='zh_cn'),
     'relics-frequency': Preset(mods=RELICS),
     'evolution': Preset(fixture=True, pack='evolution'),
     'evolution-binding': Preset(fixture=True, pack='evolution-binding'),
     'evolution-ui': Preset(fixture=True, pack='evolution', warm=True),
-    'item-identity': Preset(pack='item-identity', track='usb_loot_probe:archaeology/item_identity'),
     'direct-items': Preset(pack='independent-drops', mods=('Nautec', 'GeckoLib', 'Curios', 'Flame Chase Artifacts')),
-    'pack-check': Preset(mods=('整合包模组',)),
     'condition-compat': Preset(fixture=True),
     'resilience-blackbox': Preset(fixture=True),
 }
@@ -199,17 +194,12 @@ def assemble(args, fixture_cache=None):
     expected = json.loads(raw)
     if not expected.get('tables'):
         raise ProbeError('至少声明一个待观察的表')
-    if args.compatibility_live_only and 'phases' not in expected:
-        raise ProbeError('--compatibility-live-only 只支持条件兼容专项')
     excluded = []
     phase_packages = []
     included = []
     if 'phases' in expected:
-        from loot_injection.compatibility import COMPONENT_PHASE, prepare_compatibility
+        from loot_injection.compatibility import prepare_compatibility
         prepare_compatibility(args, expected)
-        if args.compatibility_live_only:
-            expected['phases'].remove(COMPONENT_PHASE)
-            excluded.append(dict(phase=COMPONENT_PHASE, reason='component_only'))
         overlay = SOURCE / expected['overlay']
         phase_packages = [dict(phase='overlay', enable=describe_pack(overlay.name, pack_files(overlay), overlay),
                                priority='above file/condition-compat'),
@@ -234,11 +224,6 @@ def assemble(args, fixture_cache=None):
     missing = []
     if preset.mods and not mods:
         missing.append('--mod / --mods-dir')
-    if args.scenario == 'pack-check':
-        if not args.world:
-            missing.append('--world')
-        if not args.server_config:
-            missing.append('--server-config')
     if preset.warm and not args.probability_cache:
         missing.append('--probability-cache')
     if missing and not args.plan:

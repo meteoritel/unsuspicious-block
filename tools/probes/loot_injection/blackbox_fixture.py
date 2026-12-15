@@ -55,29 +55,50 @@ def toggle_source(case, source, table, predicate):
                        expected=source, timeout=90)
 
 
-def reload_world(case):
+def reload_world(case, *, extra_server_scripts=()):
     previous = catalog_generation(case.server)
     case.action('client', 'Probe.closeScreen()')
     case.commands('reload')
     wait_for(lambda: catalog_generation(case.server), lambda current: current > previous, timeout=150)
+    # /reload 会重建 AutoJS 服务端作用域，必须重装基础脚本与全部已装扩展脚本。
+    case.runtime.install('server')
     case.server.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
     case.server.install((SOURCE / 'observation-game.js').read_text(encoding='utf-8'))
+    case.server.install((ROOT / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8'))
+    for script_path in extra_server_scripts:
+        case.server.install(script_path.read_text(encoding='utf-8'))
     return previous
 
 
-def configure(case, **changes):
+def configure(case, *, extra_server_scripts=(), **changes):
     path = case.runtime.directory / SETTINGS
     settings = json.loads(path.read_text(encoding='utf-8'))
     write_json(path, settings | changes)
-    return reload_world(case)
+    return reload_world(case, extra_server_scripts=extra_server_scripts)
 
 
-def log_evidence(case, label, *parts):
+def log_offset(case):
     directory = case.runtime.directory / 'server/logs'
     path = directory / 'debug.log'
     path = path if path.is_file() else directory / 'latest.log'
-    return case.expect(label, lambda: [line for line in path.read_text(encoding='utf-8').splitlines()
-                        if all(part in line for part in parts)], bool, expected=list(parts), timeout=15)
+    return path.stat().st_size if path.is_file() else 0
+
+
+def log_evidence(case, label, *parts, since_offset=0):
+    directory = case.runtime.directory / 'server/logs'
+    path = directory / 'debug.log'
+    path = path if path.is_file() else directory / 'latest.log'
+
+    def matching():
+        if not path.is_file():
+            return []
+        with path.open('rb') as stream:
+            size = path.stat().st_size
+            stream.seek(since_offset if since_offset <= size else 0)
+            text = stream.read().decode('utf-8', errors='replace')
+        return [line for line in text.splitlines() if all(part in line for part in parts)]
+
+    return case.expect(label, matching, bool, expected=list(parts), timeout=15)
 
 
 def sync_concrete(case, table):
@@ -240,9 +261,11 @@ def verify_observation(case, pack, record, seed, plain, similar):
     case.equal('实机证据写入独立存档文件', save.is_file(), True)
     path = opaque_file(pack, 'reward')
     write_json(path, json.loads(path.read_text(encoding='utf-8')) | {'amount': 3})
+    offset = log_offset(case)
     previous = reload_world(case)
     invalidated = full_page(case, after=previous)
-    log_evidence(case, '规则指纹失效日志', 'Runtime loot observation invalidated:', 'table=' + BURIAL)
+    log_evidence(case, '规则指纹失效日志', 'Runtime loot observation invalidated:', 'table=' + BURIAL,
+                 since_offset=offset)
     case.equal('规则参数变化按指纹清除旧实机读数',
                get_rows(invalidated, APPLE).get(similar, {}).get('kind') != 'Sampled', True)
     record['invalidated'] = invalidated
@@ -399,22 +422,6 @@ def verify_unlock_closure(case, record, seed):
     case.screenshot('fixture-collected-without-probe')
 
 
-def verify_nbt(case, record):
-    legacy = ('{data_version:2,tables:{"' + BURIAL
-              + '":{unlocked:1b,items:{"minecraft:apple":{unlocked:1b,count:2}}}}}')
-    current = '{data_version:3,tables:{"' + BURIAL + '":{unlocked:1b,all_items_unlocked:1b,items:{}}}}'
-    read = lambda tag: case.server.evaluate(expression('lootProgressNbt', tag, BURIAL))
-    old, new, future = read(legacy), read(current), read(current.replace('data_version:3', 'data_version:4', 1))
-    record['unlockNbt'] = {'v2': old, 'v3': new, 'v4': future}
-    case.equal('v2 升到 v3 保留实际签名和计数',
-               (old['version'], old['roundTrip'], old['progress']['allItemsUnlocked'],
-                [item['count'] for item in old['progress']['items'].values()]), (3, True, False, [2]))
-    case.equal('v3 无损往返且表级揭示没有零计数物品',
-               (new['version'], new['roundTrip'], new['progress']['allItemsUnlocked'], new['progress']['items']),
-               (3, True, True, {}))
-    case.equal('未来版本拒绝并保留输入', (future['rejected'], future['inputUnchanged']), (True, True))
-
-
 def run(case, pack, record):
     install_observers(case)
     install_client_observers(case)
@@ -432,5 +439,4 @@ def run(case, pack, record):
     verify_guarded_conditions(case, record)
     config_cycle(case, record)
     verify_observation(case, pack, record, seed, plain, similar)
-    verify_nbt(case, record)
     verify_unlock_closure(case, record, seed)

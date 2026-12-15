@@ -71,7 +71,7 @@ class BaselineLog:
             for line in stream:
                 if not line.endswith(b'\n'):
                     break
-                self._index(line.decode('utf-8'))
+                self._index(line.decode('utf-8', errors='replace'))
                 self.offset += len(line)
         if baseline:
             for table, row in observations.items():

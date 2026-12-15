@@ -1,6 +1,7 @@
 package com.meteorite.tools.lootprobe;
 
 import com.google.gson.Gson;
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -40,10 +41,14 @@ public final class FabricLootProbe implements ModInitializer {
     private void observe(MinecraftServer server) {
         if (finished || server.getTickCount() % 20 != 0) return;
         ArchaeologyJournalServerCatalog.ensureLoaded(server);
-        if (!ArchaeologyJournalServerCatalog.staticTables().containsKey(ResourceLocation.parse(PREFIX + "nodes"))
-                && server.getTickCount() < 600) return;
+        boolean ready = ArchaeologyJournalServerCatalog.staticTables().containsKey(ResourceLocation.parse(PREFIX + "nodes"));
+        if (!ready && server.getTickCount() < 600) return;
         finished = true;
+        int exitStatus = 0;
         try {
+            if (!ready) {
+                throw new IllegalStateException("Catalog did not publish " + PREFIX + "nodes within 600 ticks");
+            }
             var result = new LinkedHashMap<String, Object>();
             var loot = new LootParams.Builder(server.overworld()).withParameter(LootContextParams.ORIGIN, Vec3.ZERO)
                     .create(LootContextParamSets.CHEST);
@@ -61,16 +66,19 @@ public final class FabricLootProbe implements ModInitializer {
             }
             Files.writeString(Path.of(System.getProperty("usb.probe.directory"), "draws.json"), new Gson().toJson(result));
         } catch (IOException | RuntimeException failure) {
-            failure.printStackTrace();
+            exitStatus = 1;
+            Constants.LOG.error(Constants.LOG_TAG + "FabricLootProbe failed", failure);
         } finally {
-            // 专用探针进程在服务端保存并退出后一起回收第三方配置监听线程。
+            // 专用探针进程在服务端保存并退出后一起回收第三方配置监听线程，保留失败退出码。
+            int finalExitStatus = exitStatus;
             var tickThread = Thread.currentThread();
             Thread.ofPlatform().start(() -> {
                 try {
                     tickThread.join();
-                    System.exit(0);
+                    System.exit(finalExitStatus);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
+                    System.exit(finalExitStatus == 0 ? 1 : finalExitStatus);
                 }
             });
             server.halt(false);

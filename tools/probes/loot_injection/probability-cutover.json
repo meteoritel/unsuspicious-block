@@ -9,15 +9,6 @@
       "status": "COMPLETE",
       "itemIds": []
     },
-    "usb_loot_probe:archaeology/shared_random": {
-      "items": {"minecraft:iron_ingot": [0.25, 0.25], "minecraft:apple": [1, 1]}
-    },
-    "usb_loot_probe:archaeology/independent_random": {
-      "items": {"minecraft:iron_ingot": [0.1875, 0.1875], "minecraft:apple": [1, 1]}
-    },
-    "usb_loot_probe:archaeology/partial_random": {
-      "items": {"minecraft:iron_ingot": [0.25, 0.25], "minecraft:apple": [1, 1]}
-    },
     "usb_loot_probe:archaeology/sampling_budget": {
       "items": {"minecraft:apple": [1, 1], "minecraft:gold_ingot": [1, 1]},
       "evidence": {
@@ -42,17 +33,11 @@
   },
   "sampleCounts": {
     "usb_loot_probe:archaeology/luck_distribution": 0,
-    "usb_loot_probe:archaeology/exact_empty": 0,
-    "usb_loot_probe:archaeology/shared_random": 0,
-    "usb_loot_probe:archaeology/independent_random": 0,
-    "usb_loot_probe:archaeology/partial_random": 0
+    "usb_loot_probe:archaeology/exact_empty": 0
   },
   "client": {
-    "usb_loot_probe:archaeology/shared_random": {
-      "search": "shared_random",
-      "items": {"minecraft:iron_ingot": {"state": "EXACT", "card": "25%"}}
-    },
     "usb_loot_probe:archaeology/sampling_budget": {
+      "search": "sampling_budget",
       "items": {"minecraft:apple": {"state": "EXACT", "card": "100%"}}
     }
   },

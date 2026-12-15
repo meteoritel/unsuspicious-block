@@ -20,12 +20,14 @@ class AutoJS:
         self.diagnostics = []
         self.recoveries = []
 
-    def rpc(self, method: str, params: dict):
+    def rpc(self, method: str, params: dict, *, meta: dict | None = None):
         self.sequence += 1
         payload = dict(jsonrpc='2.0', id=self.sequence, method=method, params=params)
         request = Request(self.url, json.dumps(payload).encode(), {'Content-Type': 'application/json'})
         started = time.monotonic()
         exchange = dict(id=self.sequence, side=self.side, method=method)
+        if meta:
+            exchange.update(meta)
         raw = b''
         try:
             with urlopen(request, timeout=8) as response:
@@ -54,8 +56,9 @@ class AutoJS:
             raise ProbeError(f'{self.side} JSON-RPC: {envelope}')
         return envelope['result']
 
-    def tool(self, name: str, arguments: dict):
-        result = self.rpc('tools/call', dict(name=name, arguments=arguments))
+    def tool(self, name: str, arguments: dict, *, meta: dict | None = None):
+        trace_meta = dict(tool=name, **(meta or {}))
+        result = self.rpc('tools/call', dict(name=name, arguments=arguments), meta=trace_meta)
         try:
             content = result['content']
             if len(content) != 1 or content[0]['type'] != 'text':
@@ -91,24 +94,34 @@ class AutoJS:
             time.sleep(.5)
         raise ProbeError(f'{self.side} 就绪超时: {last}')
 
-    def evaluate(self, expression: str):
-        result = self.tool('eval_js', dict(code=f'JSON.stringify({expression})', side=self.side, timeout_ms=3000))
+    @staticmethod
+    def _preview(expression: str, limit: int = 180) -> str:
+        compact = ' '.join(expression.split())
+        return compact if len(compact) <= limit else compact[:limit] + '…'
+
+    def evaluate(self, expression: str, *, action_id: str | None = None):
+        meta = dict(exprPreview=self._preview(expression))
+        if action_id is not None:
+            meta['actionId'] = action_id
+        result = self.tool('eval_js', dict(code=f'JSON.stringify({expression})', side=self.side, timeout_ms=3000), meta=meta)
         try:
             return json.loads(result['value'])
         except (KeyError, TypeError, ValueError) as error:
             raise ProbeError(f'{self.side} 非结构化或截断求值: {result}') from error
 
     def install(self, source: str):
-        self.tool('eval_js', dict(code=source, side=self.side, timeout_ms=3000))
+        # 安装脚本省略整段正文，仅在 RPC 轨迹中记录字节体量与标记，避免撑爆日志。
+        meta = dict(exprPreview='<install script>', scriptChars=len(source))
+        self.tool('eval_js', dict(code=source, side=self.side, timeout_ms=3000), meta=meta)
 
     def action(self, action_id: str, expression: str):
         key = json.dumps(action_id)
         try:
-            result = self.evaluate(f'Probe.action({key}, function() {{ return {expression}; }})')
+            result = self.evaluate(f'Probe.action({key}, function() {{ return {expression}; }})', action_id=action_id)
         except ProbeError as original:
             # AutoJS 超时不取消任务；查询排在同一 side 队列后，永不重发副作用。
             try:
-                result = self.evaluate(f'Probe.actions[{key}] || null')
+                result = self.evaluate(f'Probe.actions[{key}] || null', action_id=action_id)
             except ProbeError:
                 raise original
             if result is None or result.get('state') == 'running':

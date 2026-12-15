@@ -1,7 +1,0 @@
-{
-  "replace": true,
-  "entries": [
-    "usb_loot_probe:personal_clear",
-    "usb_loot_probe:personal_after"
-  ]
-}

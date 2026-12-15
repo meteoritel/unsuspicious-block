@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "entries": [
+    "usb_loot_probe:projected_append",
+    "usb_loot_probe:disabled",
+    "usb_loot_probe:declaration_scope"
+  ]
+}

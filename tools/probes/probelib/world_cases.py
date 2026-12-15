@@ -51,22 +51,41 @@ def cat_player_journey(case):
     case.expect('关系自然同步', lambda: case.client.evaluate('Probe.catMirror()'),
                 lambda value: value == dict(bond=0, lives=0, relationship=True), expected=dict(bond=0, lives=0, relationship=True))
     feed_actions = []
-    for name in ('首次喂食', '冷却内再次喂食'):
-        before = case.action('server', 'Probe.injureFeedCat()')
-        entity_input_ready(case, before['target'], 'minecraft:cod')
-        dispatched = case.action('client', 'Probe.use()')
-        feed_actions.append(case.last_action)
-        fed = case.expect(name + '消耗食物并治疗', query,
-                          lambda value: value['food'] == before['food'] - 1 and value['health'] > before['health'],
-                          expected={'food': before['food'] - 1, 'healthAbove': before['health']})
-        result = case.expect(name + '结算羁绊', query, lambda value: value['bond'] == 5, expected='bond=5')
-        case.equal(name + '处于同一冷却周期', result['tick'] - bound['tick'] < 12000, True)
-        case.expect(name + '客户端镜像', lambda: case.client.evaluate('Probe.catMirror()'),
-                    lambda value: value == dict(bond=5, lives=0, relationship=True), expected=dict(bond=5, lives=0, relationship=True))
-        wait_for(lambda: case.client.evaluate('Probe.ready().tick'), lambda tick: tick >= dispatched['tick'] + 4)
-    # 第二次治疗之后再观察服务端 tick，覆盖延迟到 tick 末的结算。
-    final = wait_for(query, lambda value: value['tick'] >= fed['tick'] + 4)
+    # 首轮喂食：验证消耗食物、治疗受伤猫、累加 5 点羁绊并同步客户端镜像。
+    before_first = case.action('server', 'Probe.injureFeedCat()')
+    entity_input_ready(case, before_first['target'], 'minecraft:cod')
+    dispatched = case.action('client', 'Probe.use()')
+    feed_actions.append(case.last_action)
+    first_fed = case.expect(
+        '首次喂食消耗食物并治疗',
+        query,
+        lambda value: value['food'] == before_first['food'] - 1 and value['health'] > before_first['health'],
+        expected={'food': before_first['food'] - 1, 'healthAbove': before_first['health']},
+    )
+    first_settled = case.expect('首次喂食结算羁绊', query, lambda value: value['bond'] == 5, expected='bond=5')
+    case.equal('首次喂食处于同一冷却周期', first_settled['tick'] - bound['tick'] < 12000, True)
+    case.expect('首次喂食客户端镜像', lambda: case.client.evaluate('Probe.catMirror()'),
+                lambda value: value == dict(bond=5, lives=0, relationship=True),
+                expected=dict(bond=5, lives=0, relationship=True))
+    wait_for(lambda: case.client.evaluate('Probe.ready().tick'), lambda tick: tick >= dispatched['tick'] + 4)
+
+    # 第二轮冷却内喂食：以真实食物消耗、治疗与后续 tick 推进为等待依据，验证冷却内不再累加羁绊。
+    before_second = case.action('server', 'Probe.injureFeedCat()')
+    entity_input_ready(case, before_second['target'], 'minecraft:cod')
+    case.action('client', 'Probe.use()')
+    feed_actions.append(case.last_action)
+    second_fed = case.expect(
+        '冷却内再次喂食消耗食物并治疗',
+        query,
+        lambda value: value['food'] == before_second['food'] - 1 and value['health'] > before_second['health'],
+        expected={'food': before_second['food'] - 1, 'healthAbove': before_second['health']},
+    )
+    case.equal('冷却内喂食处于同一冷却周期', second_fed['tick'] - first_fed['tick'] < 12000, True)
+    # 观察足够服务端 tick，覆盖延迟到 tick 末的结算与客户端同步。
+    final = wait_for(query, lambda value: value['tick'] >= second_fed['tick'] + 4)
     case.check('feed-cooldown', final['bond'], 5, actions=feed_actions, observation=final)
+    case.equal('冷却内喂食客户端镜像保持 5', case.client.evaluate('Probe.catMirror()'),
+               dict(bond=5, lives=0, relationship=True))
 
 
 def panning_settlement(case):
@@ -99,7 +118,6 @@ def panning_settlement(case):
                 expected={'remaining': before['remaining'] - 1})
     case.action('client', 'Probe.releaseInput()')
     settled = query()
-    case.equal('one use consumed', settled['remaining'], before['remaining'] - 1)
     case.equal('one durability consumed', settled['damage'], before['damage'] + 1)
     case.equal('physical gold delivered', settled['produced'], before['produced'] + 2)
     entries = new_logs(case, before, settled)
@@ -154,21 +172,30 @@ def panning_settlement(case):
     entity_input_ready(case, before['target'], 'unsuspiciousblock:copper_pan')
     wait_for(query, lambda value: value['targeted'])
     case.action('client', 'Probe.holdUse()')
+    held = case.last_action
     case.expect('interruption starts from actual use', query, lambda value: value['using'], expected='using=true')
     case.action('server', 'Probe.command("tp UsbProbe 0.5 100 -1.5 180 0")')
+    turned = case.last_action
     interrupted = case.expect('look away interrupts', query, lambda value: not value['using'] and not value['targeted'],
                               expected='using=false, targeted=false')
     case.action('client', 'Probe.releaseInput()')
-    for key in ('remaining', 'damage', 'produced', 'logs', 'history'):
-        case.equal('interrupted preserves ' + key, interrupted[key], before[key])
+    preserved_keys = ('remaining', 'damage', 'produced', 'logs', 'history')
+    case.check('panning-look-away',
+               {key: interrupted[key] for key in preserved_keys},
+               {key: before[key] for key in preserved_keys},
+               actions=(held, turned))
 
     before = prepare('glimmer')
     entity_input_ready(case, before['target'], 'unsuspiciousblock:copper_pan')
     case.action('client', 'Probe.holdUse()')
+    held = case.last_action
     rejected = wait_for(query, lambda value: value['tick'] >= before['tick'] + before['duration'] + 4)
     case.action('client', 'Probe.releaseInput()')
-    for key in ('remaining', 'damage', 'produced', 'logs', 'history', 'using'):
-        case.equal('unsupported variant preserves ' + key, rejected[key], before[key])
+    variant_keys = ('remaining', 'damage', 'produced', 'logs', 'history', 'using')
+    case.check('panning-unsupported-variant',
+               {key: rejected[key] for key in variant_keys},
+               {key: before[key] for key in variant_keys},
+               actions=(held,))
 
 
 def panning_generation(case):
@@ -180,7 +207,7 @@ def panning_generation(case):
     generated = case.last_action
     case.check('panning-chunk-seam', result['edge'], 15, actions=(generated,))
     reward = {key: value for key, value in result.items() if key != 'edge'}
-    case.check('panning-special-reward', reward, dict(defaultChance=0.10, regenerated=True, nearest=True,
+    case.check('panning-special-reward', reward, dict(regenerated=True, nearest=True,
                specialRegistered=True, naturalUnchanged=True, cooldownActive=True, chained=False, zeroChance=False),
                actions=(generated,))
     case.await_check('panning-ledger-expiry', lambda: case.server.evaluate('Probe.panningLedgerExpiry()'),

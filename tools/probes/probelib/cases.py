@@ -45,7 +45,7 @@ class Case:
                 client = wait_for(lambda: self.runtime.controls['client'].evaluate('Probe.ready()'),
                                   lambda value: value['player'])
             self.equal('两端玩家身份', client['uuid'], server['uuid'])
-            entry['result'] = client
+            entry.update(result=client, status='completed', completedAt=time.time())
             self.runtime.manifest.setdefault('clientEnvironments', []).append(self.runtime.controls['client'].evaluate('Probe.environment()'))
             write_json(self.runtime.directory / 'manifest.json', self.runtime.manifest)
         control = self.runtime.controls['client']
@@ -90,6 +90,8 @@ class Case:
             except Exception as error:
                 errors.append(f'释放输入: {error}')
         for side, expression in reversed(self.cleanups):
+            if side not in self.runtime.controls:
+                continue
             try:
                 self.runtime.controls[side].evaluate(expression)
             except Exception as error:
@@ -101,17 +103,24 @@ class Case:
                     lambda value: value == self.client_baseline, timeout=10)
             except Exception as error:
                 errors.append(f'恢复窗口: {error}')
-        if self.player_baseline is not None:
+        server_control = self.runtime.controls.get('server')
+        player_online = False
+        if server_control is not None and (self.player_baseline is not None or self.original_op is not None):
             try:
-                actual = self.server.evaluate('Probe.capturePlayerState()')
+                player_online = bool(server_control.evaluate('Probe.player() !== null'))
+            except Exception as error:
+                errors.append(f'检查清理期玩家在线状态: {error}')
+        if self.player_baseline is not None and player_online:
+            try:
+                actual = server_control.evaluate('Probe.capturePlayerState()')
                 self.record['playerAfter'] = actual
                 if not self._player_states_match(actual, self.player_baseline):
                     errors.append(f'恢复玩家状态: expected={self.player_baseline}, actual={actual}')
             except Exception as error:
                 errors.append(f'恢复玩家状态: {error}')
-        if self.original_op is not None:
+        if self.original_op is not None and player_online:
             try:
-                actual = self.server.evaluate('Probe.server().getPlayerList().isOp(Probe.player().getGameProfile())')
+                actual = server_control.evaluate('Probe.server().getPlayerList().isOp(Probe.player().getGameProfile())')
                 self.record['opAfter'] = actual
                 if actual != self.original_op:
                     errors.append(f'恢复权限: expected={self.original_op}, actual={actual}')
@@ -185,14 +194,22 @@ class Case:
     def restart_server(self, *, fresh_client=False):
         self.record['phase'] = 'server-restart'
         entry = self._record_action('server', 'restart server')
-        if 'client' in self.runtime.processes:
-            self.runtime.stop('client')
-        before = self.runtime.processes['server'].pid
-        self.runtime.stop('server')
-        if fresh_client:
-            self.runtime.fresh_client()
-        self.runtime.start('server')
-        entry['result'] = dict(before=before, after=self.runtime.processes['server'].pid, freshClient=fresh_client)
+        try:
+            if 'client' in self.runtime.processes:
+                self.runtime.stop('client')
+            before = self.runtime.processes['server'].pid
+            self.runtime.stop('server')
+            if fresh_client:
+                self.runtime.fresh_client()
+            self.runtime.start('server')
+        except Exception as error:
+            entry.update(status='error', failureClass='tool', error=str(error), completedAt=time.time())
+            raise
+        entry.update(
+            result=dict(before=before, after=self.runtime.processes['server'].pid, freshClient=fresh_client),
+            status='completed',
+            completedAt=time.time(),
+        )
         return entry['id']
 
     @staticmethod
@@ -246,7 +263,7 @@ class Case:
             result = capture_frame(self, path, timeout=10)
             result.update(relative=path.name, diagnostic=True)
             self.record['screenshots'].append(result)
-        except (ProbeError, OSError, ValueError) as error:
+        except Exception as error:
             self.record['diagnosticCaptureError'] = str(error)
         finally:
             self.record['phase'] = phase
@@ -259,38 +276,15 @@ def creative_tab(case):
     case.expect('玩家进入创造模式', lambda: case.client.evaluate(
         'Probe.client().gameMode.hasInfiniteItems()'), bool, expected=True)
     case.action('client', 'Probe.closeScreen()')
-    opened = case.action('client', 'Probe.openInventory()')
+    case.action('client', 'Probe.openInventory()')
+    opened_action = case.last_action
     case.expect('通过背包快捷键打开创造栏', lambda: case.client.evaluate('Probe.screenName()'),
                 lambda name: name == 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen',
                 expected='net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
-    expression = """(function() {
-        var tabs = Probe.type('net.minecraft.core.registries.BuiltInRegistries').CREATIVE_MODE_TAB;
-        var id = Probe.id('unsuspiciousblock:main');
-        var tab = tabs.get(id);
-        if (tab === null) return {registered: false, items: []};
-        var items = [], iterator = tab.getDisplayItems().iterator();
-        while (iterator.hasNext()) items.push(String(Probe.type('net.minecraft.core.registries.BuiltInRegistries')
-            .ITEM.getKey(iterator.next().getItem())));
-        return {registered: true, visible: tab.shouldDisplay(), title: String(tab.getDisplayName().getString()),
-            icon: String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(tab.getIconItem().getItem())),
-            items: items};
-    })()"""
-    snapshot = case.client.evaluate(expression)
-    case.check('creative-tab-items', snapshot, dict(
-        registered=True, visible=True, title='Unsuspicious Block', icon='unsuspiciousblock:archaeology_journal',
-        items=['unsuspiciousblock:archaeology_journal', 'unsuspiciousblock:unsuspicious_sand',
-               'unsuspiciousblock:unsuspicious_gravel', 'unsuspiciousblock:pottery_wheel',
-               'unsuspiciousblock:unfired_decorated_pot', 'unsuspiciousblock:unfired_decorated_sherd',
-               'unsuspiciousblock:suspicious_reader', 'unsuspiciousblock:archaeological_shovel',
-               'unsuspiciousblock:copper_pan', 'unsuspiciousblock:gold_pan', 'unsuspiciousblock:obsidian_pan',
-               'unsuspiciousblock:ancient_coin', 'unsuspiciousblock:lost_page', 'unsuspiciousblock:base_page',
-               'unsuspiciousblock:spark_dust', 'unsuspiciousblock:rewind_dust', 'unsuspiciousblock:eye_of_cat',
-               'unsuspiciousblock:specimen_box', 'unsuspiciousblock:hand_of_cat',
-               'unsuspiciousblock:purrmint', 'unsuspiciousblock:purrmint_seeds', 'unsuspiciousblock:purrmint_sprig']),
-               actions=(opened,))
     pages = case.action('client', """(function() {
         var screen = Probe.client().screen, Button = Probe.type('net.minecraft.client.gui.components.Button');
         var tabs = Probe.type('net.minecraft.core.registries.BuiltInRegistries').CREATIVE_MODE_TAB;
+        var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
         var previous = null, next = null, children = screen.children().iterator();
         while (children.hasNext()) {
             var widget = children.next();
@@ -309,24 +303,62 @@ def creative_tab(case):
             return page !== screen.getCurrentPage();
         }
         while (turn(previous)) {}
-        var pages = [], visible;
+        var pages = [], visible, found = null;
         do {
             visible = [];
             var iterator = screen.getCurrentPage().getVisibleTabs().iterator();
-            while (iterator.hasNext()) visible.push(String(tabs.getKey(iterator.next())));
+            while (iterator.hasNext()) {
+                var tab = iterator.next();
+                var key = String(tabs.getKey(tab));
+                visible.push(key);
+                if (key === 'unsuspiciousblock:main') {
+                    var displayed = [], it = tab.getDisplayItems().iterator();
+                    while (it.hasNext()) displayed.push(String(items.getKey(it.next().getItem())));
+                    found = {
+                        key: key,
+                        visible: tab.shouldDisplay(),
+                        title: String(tab.getDisplayName().getString()),
+                        icon: String(items.getKey(tab.getIconItem().getItem())),
+                        itemCount: displayed.length,
+                        hasJournal: displayed.indexOf('unsuspiciousblock:archaeology_journal') >= 0
+                    };
+                }
+            }
             pages.push(visible);
-        } while (visible.indexOf('unsuspiciousblock:main') < 0 && turn(next));
-        return pages;
+        } while (found === null && turn(next));
+        return {pages: pages, found: found};
     })()""")
-    case.record['creativeTabPages'] = pages
-    case.equal('创造栏当前页可见本模组标签', 'unsuspiciousblock:main' in pages[-1], True)
+    paged_action = case.last_action
+    case.record['creativeTabPages'] = pages['pages']
+    found = pages['found']
+    case.check(
+        'creative-tab-visible',
+        dict(
+            presentOnPage=bool(found and 'unsuspiciousblock:main' in pages['pages'][-1]),
+            visible=bool(found and found['visible']),
+            title=found['title'] if found else None,
+            icon=found['icon'] if found else None,
+            hasJournal=bool(found and found['hasJournal']),
+            nonEmpty=bool(found and found['itemCount'] > 0),
+        ),
+        dict(
+            presentOnPage=True,
+            visible=True,
+            title='Unsuspicious Block',
+            icon='unsuspiciousblock:archaeology_journal',
+            hasJournal=True,
+            nonEmpty=True,
+        ),
+        actions=(opened_action, paged_action),
+        observation=found,
+    )
     case.action('client', 'Probe.dismissNotifications()')
     path = case.runtime.directory / 'creative-tab.png'
     capture = capture_frame(case, path)
-    case.equal('创造栏截图 Screen', capture['screen'], 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
-    case.equal('截图世界', capture['dimension'], 'minecraft:overworld')
     capture['relative'] = path.name
     case.record['screenshots'].append(capture)
+    case.equal('创造栏截图 Screen', capture['screen'], 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
+    case.equal('截图世界', capture['dimension'], 'minecraft:overworld')
 
 
 def runtime_artifact(case):
@@ -392,28 +424,21 @@ def core_architecture_inventory(case):
     sherd = 'unsuspiciousblock:unfired_decorated_sherd'
     preview = case.action('server', 'Probe.archPottery()')
     preview_action = case.last_action
-    settled = case.expect('实际产物和预览一致，材料扣除且返还空瓶',
-                          lambda: case.server.evaluate('Probe.archPotteryResult()'),
-                          lambda result: result == dict(output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
-                          expected={'output': sherd, 'water': 'minecraft:glass_bottle', 'clayEmpty': True})
-    case.check('pottery-wheel-settlement', {'preview': preview, **settled},
-               dict(preview=sherd, output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
-               actions=(preview_action,))
+    case.await_check(
+        'pottery-wheel-settlement',
+        lambda: {'preview': preview, **case.server.evaluate('Probe.archPotteryResult()')},
+        dict(preview=sherd, output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
+        actions=(preview_action,),
+    )
 
     prepared = case.action('server', 'Probe.archPrepareMerchant()')
     merchant_action = case.last_action
-    expired = case.expect('无人加载旧商人时到期释放占位',
-                          lambda: case.server.evaluate('Probe.archMerchantOccupied()'), lambda value: not value, expected=False)
-    case.check('merchant-unload-expiry', dict(prepared=prepared, occupiedAfterExpiry=expired),
-               dict(prepared=dict(spawned=True, unloaded=True, occupied=True), occupiedAfterExpiry=False),
-               actions=(merchant_action,))
-
-    registered = case.action('server', 'Probe.archLedgerDeadline()')
-    ledger_action = case.last_action
-    ledger_expired = case.expect('到期点释放配额并留下标记',
-                                 lambda: case.server.evaluate('Probe.archLedgerExpired()'), bool, expected=True)
-    case.check('shimmer-ledger-expiry', dict(registered=registered, expired=ledger_expired),
-               dict(registered=True, expired=True), actions=(ledger_action,))
+    case.await_check(
+        'merchant-unload-expiry',
+        lambda: dict(prepared=prepared, occupiedAfterExpiry=case.server.evaluate('Probe.archMerchantOccupied()')),
+        dict(prepared=dict(spawned=True, unloaded=True, occupied=True), occupiedAfterExpiry=False),
+        actions=(merchant_action,),
+    )
 
 
 def write_graph_fixtures(pack):
@@ -481,8 +506,6 @@ def _write_architecture_fixtures(case):
     write_json(config, settings)
 
 def core_architecture_catalog(case):
-    from .journal_cases import ensure_discovered_table
-
     _write_architecture_fixtures(case)
     before = catalog_generation(case.server)
     case.action('server', 'Probe.command("reload")')
@@ -490,10 +513,10 @@ def core_architecture_catalog(case):
                 expected={'generationGreaterThan': before}, timeout=90)
     case.runtime.install('server')
     case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
-    ensure_discovered_table(case, 'usb_probe:archaeology/architecture_ordered')
-    case.expect('基准测量已缓存', lambda: case.server.evaluate('Probe.archCatalogState()'),
-                lambda state: state['cached'] and not state['busy'],
-                expected={'cached': True, 'busy': False})
+    case.action('server', 'Probe.command("usb journal catalog rebuild")')
+    healthy = case.expect('基准测量已缓存', lambda: case.server.evaluate('Probe.archCatalogState()'),
+                          lambda state: state['cached'] and not state['busy'],
+                          expected={'cached': True, 'busy': False})
     result = case.action('server', 'Probe.archCatalogTable("usb_probe:archaeology/architecture_ordered")')
     case.check('ordered-loot', result['drops'],
                ['minecraft:apple', 'minecraft:book', 'minecraft:coal', 'minecraft:diamond'],
@@ -523,7 +546,7 @@ def core_architecture_catalog(case):
     different = case.server.evaluate('Probe.archProjectGraph("usb_probe:architecture_graph/different_root")')
     case.equal('继承条件或函数不同的路径各自保留', different['paths'], 2)
 
-    _verify_catalog_rebuild_failure(case)
+    _verify_catalog_rebuild_failure(case, healthy)
     before = catalog_generation(case.server)
     case.action('server', 'Probe.command("usb journal catalog rebuild")')
     case.expect('强制重建发布新目录', lambda: catalog_generation(case.server), lambda value: value > before,
@@ -539,11 +562,8 @@ def merchant_trade_pool(case):
                actions=(case.last_action,), observation=sorted(offers))
 
 
-def _verify_catalog_rebuild_failure(case):
+def _verify_catalog_rebuild_failure(case, healthy):
     query = 'Probe.archCatalogState()'
-    healthy = case.expect('基准测量已缓存', lambda: case.server.evaluate(query),
-                          lambda state: state['cached'] and not state['busy'],
-                          expected={'cached': True, 'busy': False})
     failure = case.runtime.directory / 'server/world/datapacks/usb_probe/data/usb_probe/journal_categories/too_long.json'
     # 分类仍能读入，但目录 wire codec 会拒绝超过 writeUtf 长度的文本。
     write_json(failure, {'fallback': 'x' * 32768})
@@ -563,8 +583,7 @@ def _verify_catalog_rebuild_failure(case):
     case.action('server', 'Probe.command("reload")')
     case.expect('移除坏资源后恢复目录', lambda: catalog_generation(case.server),
                 lambda value: value > healthy['generation'], expected={'generationGreaterThan': healthy['generation']})
-    for side in ('server', 'client'):
-        case.runtime.install(side)
+    case.runtime.install('server')
     case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
 
 

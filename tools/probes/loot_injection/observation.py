@@ -177,13 +177,17 @@ def capture_pages(case, record):
         row = next((r for r in record['brush']['variants']
                     if r['item'] == item and r['signature'] in unlocked_sigs), None)
         if row is None:
-            row = next(r for r in record['brush']['variants'] if r['item'] == item)
+            row = next((r for r in record['brush']['variants'] if r['item'] == item), None)
+        if row is None:
+            raise AssertionError(f'刷扫目标页缺少物品变体: {item}')
         case.hover(f"item:{row['signature']}")
         case.screenshot(f'{name}-tooltip')
     book = next((r for r in record['brush']['variants']
                  if r['item'] == ENCHANTED_BOOK and r['signature'] in unlocked_sigs), None)
     if book is None:
-        book = next(r for r in record['brush']['variants'] if r['item'] == ENCHANTED_BOOK)
+        book = next((r for r in record['brush']['variants'] if r['item'] == ENCHANTED_BOOK), None)
+    if book is None:
+        raise AssertionError(f'刷扫目标页缺少物品变体: {ENCHANTED_BOOK}')
     case.click(f"item:{book['signature']}")
     case.screenshot('enchantment-detail')
     case.action('client', 'Probe.key(256)')
@@ -340,10 +344,11 @@ def cache_logs(case, phase, *, tables=(), after=None):
     for name in names:
         path = directory / name
         if path.is_file():
-            related = [line for line in path.read_text(encoding='utf-8').splitlines()
+            related = [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
                        if CACHE_SUMMARY.search(line)
                        or (any(table in line for table in watched) and any(match in line for match in matches))]
-            rows[name] = related if after is None else related[len(after[name]):]
+            previous_count = len(after.get(name, ())) if after is not None else 0
+            rows[name] = related[previous_count:]
     path = case.runtime.directory / f'observation-{phase}-server.json'
     write_json(path, rows)
     return rows
@@ -367,7 +372,7 @@ def enable_observation_diagnostics(runtime):
 
 
 def restored_scenario_logs(path, generation, input_key):
-    return [line for line in path.read_text(encoding='utf-8').splitlines()
+    return [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
             if (hit := MEASUREMENT_CACHE.search(line)) and hit['table'] == CHILD
             and hit['status'] == 'hit' and hit['baseline'] == 'false'
             and int(hit['generation']) == generation and hit['input'] == input_key]
@@ -423,8 +428,12 @@ def run(case, pack, record):
     case.screenshot('restarted')
     log_path = case.runtime.directory / 'server' / 'logs' / 'latest.log'
     input_key = record['restarted']['input']
-    measurement_hits = wait_for(
-        lambda: restored_scenario_logs(log_path, record['restarted']['generation'], input_key), bool)
+    measurement_hits = case.expect(
+        '同世界重启命中测量磁盘缓存日志',
+        lambda: restored_scenario_logs(log_path, record['restarted']['generation'], input_key),
+        bool,
+        expected='measurement cache hit',
+    )
     record['restartLogs'] = cache_logs(case, 'restart')
     restarted_logs = record['restartLogs']['latest.log']
     worker_completions = [line for line in restarted_logs if f'Loot simulation completed: table={CHILD} ' in line
@@ -452,13 +461,13 @@ def main(argv=None):
     parser.add_argument('--mod', type=Path, action='append', default=[])
     parser.add_argument('--language', default='zh_cn')
     args = parser.parse_args(argv)
-    read_artifact(args.artifact)
     runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language, loot_fixture=True),
                       'loot-observation', loot_profile='true')
     record = dict(name='loot-observation', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     failure = None
     try:
+        read_artifact(args.artifact)
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(args.mod),
                         offline=args.offline)
         enable_observation_diagnostics(runtime)
@@ -477,9 +486,6 @@ def main(argv=None):
     finally:
         case.cleanup()
         record['runtimeCleanupErrors'] = runtime.close()
-        write_json(runtime.directory / 'result.json', record)
     record['artifactDir'] = str(runtime.directory)
-    record['checks'] = [dict(id='loot-observation', basis='原生抽取、图集与重启恢复',
-                             source='result.json', passed=bool(record.get('passed')))]
     execution = scenario_result('loot-observation', 'gui', record, runtime)
     return execution.finish(failure, record['runtimeCleanupErrors'] + record.get('cleanupErrors', []))

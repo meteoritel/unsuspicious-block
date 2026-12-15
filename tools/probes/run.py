@@ -27,9 +27,33 @@ from probelib.selection import CASES, SUITES, describe_cases, sessions
 from probelib.workspace import resolve_run_directory
 
 
-def case_record(name, **fields):
-    return dict(name=name, surface=CASES[name].surface, status='error', assertions=[], screenshots=[], duration=0,
+def case_record(name, *, status='error', **fields):
+    return dict(name=name, surface=CASES[name].surface, status=status, assertions=[], screenshots=[], duration=0,
                 **fields)
+
+
+def _control_snapshot_counts(runtime):
+    sides = set(runtime.controls) | set(runtime.archived_diagnostics) | set(runtime.archived_recoveries)
+    diag = {}
+    rec = {}
+    for side in sides:
+        live = runtime.controls.get(side)
+        diag[side] = len(runtime.archived_diagnostics.get(side, ())) + (len(live.diagnostics) if live else 0)
+        rec[side] = len(runtime.archived_recoveries.get(side, ())) + (len(live.recoveries) if live else 0)
+    return diag, rec
+
+
+def _control_delta(runtime, before_diag, before_rec):
+    sides = set(runtime.controls) | set(runtime.archived_diagnostics) | set(runtime.archived_recoveries)
+    diagnostics = {}
+    recoveries = {}
+    for side in sides:
+        live = runtime.controls.get(side)
+        all_diag = list(runtime.archived_diagnostics.get(side, ())) + (live.diagnostics[:] if live else [])
+        all_rec = list(runtime.archived_recoveries.get(side, ())) + (live.recoveries[:] if live else [])
+        diagnostics[side] = all_diag[before_diag.get(side, 0):]
+        recoveries[side] = all_rec[before_rec.get(side, 0):]
+    return diagnostics, recoveries
 
 
 def run_case(name, runtime):
@@ -38,6 +62,7 @@ def run_case(name, runtime):
     if spec.asset:
         record['language'] = runtime.needs.language
     started = time.monotonic()
+    before_diag, before_rec = _control_snapshot_counts(runtime)
     evidence = dict(name=name, phase='case', assertions=[], screenshots=[])
     probe = Case(runtime, evidence, spec.required)
     try:
@@ -59,11 +84,10 @@ def run_case(name, runtime):
             probe.diagnostic_screenshot()
         if probe.cleanup():
             record['primaryStatus'] = record['status']
-            record['primaryMessage'] = record.get('message')
+            record['primaryFailure'] = record.get('message', '')
             record.update(status='error', message='清理失败: ' + '; '.join(evidence['cleanupErrors']))
         record['duration'] = round(time.monotonic() - started, 3)
-        record['diagnostics'] = {side: control.diagnostics[:] for side, control in runtime.controls.items()}
-        record['actionRecoveries'] = {side: control.recoveries[:] for side, control in runtime.controls.items()}
+        record['diagnostics'], record['actionRecoveries'] = _control_delta(runtime, before_diag, before_rec)
     record.update(assertions=evidence['assertions'], screenshots=evidence['screenshots'],
                   checks=list(probe.verdict.results.values()))
     return evidence | record
@@ -108,7 +132,7 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
                     break
         finally:
             errors = runtime.close()
-            session['metrics'] = runtime.manifest['metrics']
+            session['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
             metrics.include(runtime.metrics)
             record['cleanupErrors'].extend(f'{session_dir.name}: {message}' for message in errors)
             session['manifest'] = f'{session_dir.name}/manifest.json' if runtime.manifest else None
@@ -259,7 +283,8 @@ def main(argv=None):
             if record['cleanupErrors']:
                 exit_code = 2
             for needs, name in planned_cases[len(record['cases']):]:
-                skipped = case_record(name, message=record.get('error', '前序工具错误，未执行'), executed=False)
+                reason = record.get('error') or '前序工具错误，未执行'
+                skipped = case_record(name, status='skipped', message=reason, reason=reason, executed=False)
                 if CASES[name].asset:
                     skipped['language'] = needs.language
                 record['cases'].append(skipped)

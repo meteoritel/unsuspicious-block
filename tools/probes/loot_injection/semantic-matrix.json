@@ -1,0 +1,53 @@
+{
+  "fixtureDatapackGlms": true,
+  "tables": {
+    "usb_loot_probe:archaeology/semantic_matrix": {
+      "status": "COMPLETE",
+      "possibleUnlisted": true,
+      "rules": [
+        {
+          "id": "usb_loot_probe:projected_append",
+          "operation": "APPEND_CANDIDATES"
+        }
+      ],
+      "items": {
+        "minecraft:gold_ingot": [1, 1],
+        "minecraft:iron_ingot": [0.75, 0.75]
+      },
+      "signatures": {
+        "minecraft:iron_ingot": ["usb_sig|PLAIN|minecraft:iron_ingot|"]
+      },
+      "evidence": {
+        "minecraft:gold_ingot": {"kind": "Exact"},
+        "minecraft:iron_ingot": {"kind": "Exact"},
+        "minecraft:stone": {"kind": "Sampled"},
+        "minecraft:emerald": {"kind": "Unknown"}
+      },
+      "childEvidence": {
+        "usb_loot_probe:extra/apple": {"kind": "Sampled"}
+      }
+    },
+    "usb_loot_probe:archaeology/disabled": {
+      "rules": [],
+      "itemIds": ["minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/declaration_b": {
+      "rules": [{"id": "usb_loot_probe:declaration_scope", "tier": "DATAPACK_INSTANCE", "operation": "OPAQUE_APPEND_ONLY"}],
+      "itemIds": ["minecraft:apple", "minecraft:stone"],
+      "signatures": {"minecraft:apple": ["usb_sig|SIMILAR_INJECTION|minecraft:apple|dXNiX2xvb3RfcHJvYmU"]},
+      "evidence": {"minecraft:apple": {"kind": "NeedsCondition"}},
+      "completionItems": ["minecraft:stone"]
+    },
+    "usb_loot_probe:archaeology/declaration_c": {
+      "rules": [],
+      "itemIds": ["minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1]}
+    }
+  },
+  "worldDraws": {
+    "usb_loot_probe:archaeology/disabled": ["minecraft:stone:1"],
+    "usb_loot_probe:archaeology/declaration_b": ["minecraft:apple:1", "minecraft:stone:1"],
+    "usb_loot_probe:archaeology/declaration_c": ["minecraft:stone:1"]
+  }
+}

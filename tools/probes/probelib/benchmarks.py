@@ -197,13 +197,14 @@ BENCHMARKS = {
 
 
 def collect(runtime, spec, options, record):
-    case = Case(runtime, dict(name=options.only, assertions=[], screenshots=[]))
+    case_record = dict(name=options.only, actions=[], assertions=[], screenshots=[])
+    case = Case(runtime, case_record)
     try:
         install(case, 'server', 'benchmark.js')
         metadata = record['comparable']
         metadata['jvm'] = case.server.evaluate('Probe.benchmarkEnvironment()')
         output = runtime.directory / runtime.history[0]['log']
-        gc = GC_START.search(output.read_text(encoding='utf-8'))
+        gc = GC_START.search(output.read_text(encoding='utf-8', errors='replace'))
         if gc is None:
             raise ProbeError('进程日志缺少 JVM GC 启动记录')
         metadata['jvm']['gc'] = gc[1]
@@ -222,5 +223,6 @@ def collect(runtime, spec, options, record):
                                             if hasattr(process, 'peak_job_memory')}
     finally:
         errors = case.cleanup()
+        record['actions'] = case_record.get('actions', [])
         if errors:
             record['cleanupErrors'].extend(errors)

@@ -126,8 +126,7 @@ def form_bodies(case, table):
     case.click(second)
     case.action('client', 'Probe.replaceText("0")')
     case.click(_control(case, retention+'prune_now'))
-    logs = case.expect('裁剪日志提交', lambda: case.server.evaluate(f'Probe.journal({json.dumps(table)}).logs'), lambda value: value == [], expected=[])
-    case.equal('一次性裁剪允许零并执行对应请求', logs, [])
+    case.expect('一次性裁剪允许零并清空本表日志', lambda: case.server.evaluate(f'Probe.journal({json.dumps(table)}).logs'), lambda value: value == [], expected=[])
 
     case.action('server', 'Probe.command("op UsbProbe")')
     prefix = 'screen.unsuspiciousblock.loot_table_management.'
@@ -160,21 +159,36 @@ def form_bodies(case, table):
     case.equal('语言模态贡献真实列表', bool(_nodes(case, key='management/languages')), True)
     case.equal('语言模态遮蔽管理列表', bool(_nodes(case, key='management/tables')), False)
     layout = case.stable_layout()
+    modal_nodes = [node for node in layout['nodes'] if node['kind'] == 'MODAL']
+    control_nodes = [node for node in layout['nodes'] if node['kind'] == 'CONTROL']
+    case.equal('语言模态节点存在且按钮非空', bool(modal_nodes) and bool(control_nodes), True)
     case.equal('窄窗模态与按钮保持屏内可达', all(
         node['x'] >= 0 and node['y'] >= 0
         and node['x'] + node['width'] <= layout['width']
         and node['y'] + node['height'] <= layout['height']
-        for node in layout['nodes'] if node['kind'] in ('MODAL', 'CONTROL')), True)
+        for node in (*modal_nodes, *control_nodes)), True)
     case.screenshot('language-modal')
     _key(case, 256)
     case.equal('退出语言模态恢复管理列表', bool(_nodes(case, key='management/tables')), True)
     case.resize(1100, 720)
     case.click(_control(case, 'gui.back'))
 
+    # 通过模组正式注册的 IConfigScreenFactory 进入配置入口页，再点击 COMMON 配置进入编辑器。
     case.client.install((case.runtime.root / 'tools/probes/scripts/ui_scenarios.js').read_text(encoding='utf-8'))
-    original = case.action('client', 'Probe.openConfiguration()')
-    numeric = [node for node in _nodes(case, kind='TEXT_INPUT') if node['text'].isdigit()][-1]
-    selector = dict(kind='TEXT_INPUT', name=numeric['name'])
+    opened = case.action('client', 'Probe.openConfiguration()')
+    original = opened['values']
+    case.equal('经 IConfigScreenFactory 打开配置入口页',
+               case.stable_layout()['screen'].endswith('NeoForgeConfigScreen'), True)
+    config_list = _node(case, {'kind': 'LIST'})
+    click_y = config_list['clip']['y'] + 17
+    click_x = config_list['clip']['x'] + config_list['clip']['width'] / 2
+    case.action('client', f'(Probe.pointer("press", {{"x": {click_x}, "y": {click_y}}}), Probe.pointer("release", {{"x": {click_x}, "y": {click_y}}}))')
+    case.expect('激活 COMMON 配置进入编辑器', lambda: case.client.evaluate('Probe.screenName()'),
+                lambda screen: bool(screen and screen.endswith('NeoForgeConfigEditor')),
+                expected='NeoForgeConfigEditor')
+    config_key = 'spirit_cat.fire_resistance_duration_ticks'
+    selector = dict(kind='TEXT_INPUT', name=opened['labels'][config_key])
+    expected_default = opened['defaults'][config_key]
     _tab_to(case, selector)
     case.action('client', 'Probe.replaceText("invalid")')
     case.click(_control(case, 'unsuspiciousblock.config.save'))
@@ -186,9 +200,11 @@ def form_bodies(case, table):
     case.equal('配置 resize 保留无效草稿', field['value'], 'invalid')
     case.screenshot('configuration-validation')
     case.click(_control(case, 'unsuspiciousblock.config.reset'))
-    case.equal('重置恢复字段默认草稿', _node(case, selector)['value'], numeric['value'])
+    case.equal('重置恢复 spec 声明默认值', _node(case, selector)['value'], expected_default)
     case.equal('重置只修改草稿', case.client.evaluate('Probe.configurationValues()'), original)
     case.click(_control(case, 'gui.cancel'))
     case.equal('取消不保存配置', case.client.evaluate('Probe.configurationValues()'), original)
-    case.equal('配置取消返回原父页面', case.stable_layout()['screen'].endswith('ArchaeologyJournalScreen'), True)
+    case.equal('配置编辑取消返回配置入口页', case.stable_layout()['screen'].endswith('NeoForgeConfigScreen'), True)
+    case.click(_control(case, 'gui.done'))
+    case.equal('配置入口完成返回父页面', case.stable_layout()['screen'].endswith('ArchaeologyJournalScreen'), True)
     case.resize(1100, 720)

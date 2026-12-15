@@ -61,9 +61,3 @@ Probe.compatibilityWarm = function (tables) {
     bridge.registerPrewarm(lootProbePlayer(), ids);
     return true;
 };
-
-Probe.compatibilityConfirmation = function () {
-    var confirmation = Probe.type('com.meteorite.tools.probe.server.ConfirmationProbe');
-    // @java static ConfirmationProbe#observe() -> String
-    return JSON.parse(String(confirmation.observe()));
-};

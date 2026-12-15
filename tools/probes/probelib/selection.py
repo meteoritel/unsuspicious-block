@@ -1,7 +1,6 @@
 """选择用例并按启动需求组织隔离会话。"""
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from itertools import groupby
 
 from . import cases, command_cases, journal_cases, loot_ui_cases, recipe_cards, wiki_journal, wiki_scenes, world_cases
 from .runtime import LaunchNeeds, WITH_CLIENT
@@ -15,7 +14,6 @@ SCAN_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/scan.json
 LUCK_SIM = 'data/usb_probe/loot_table/archaeology/luck_sim.json'
 LUCK_SIM_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/luck_sim.json'
 COMPLETE = 'data/usb_probe/loot_table/archaeology/complete.json'
-FORMS = 'data/usb_probe/loot_table/archaeology/ui_forms.json'
 RIVER = 'data/unsuspiciousblock/loot_table/gameplay/panning/river.json'
 TRADES = 'data/usb_probe/merchant_cat_trades/architecture.json'
 SCAN_FIXTURES = (*ARENA_FIXTURES, 'data/usb_probe/function/arena/scan.mcfunction')
@@ -92,7 +90,9 @@ CASES = {
                                      (Check('panning-loot', '固定河流夹具掉落两个金粒', '服务端结算日志'),
                                       Check('panning-clock', '服务端接受的手、介质和时钟', '客户端淘洗快照'),
                                       Check('panning-target-lock', '切换命中目标并保持两点和工具状态', '服务端会话与结算'),
-                                      Check('panning-tap', '短促右键触发起手后结束，不扣次数或耐久', '服务端会话与结算')),
+                                      Check('panning-tap', '短促右键触发起手后结束，不扣次数或耐久', '服务端会话与结算'),
+                                      Check('panning-look-away', '移开视线中断长按，不扣次数或耐久', '服务端会话与结算'),
+                                      Check('panning-unsupported-variant', '铜盘无法淘洗熔岩变体，状态保持不变', '服务端会话与结算')),
                                      LaunchNeeds(WITH_CLIENT, (*ARENA_FIXTURES, RIVER,
                                                                'data/usb_probe/function/arena/panning.mcfunction'),
                                                  own_world=True, own_world_reason='覆盖模组内置河流战利品表并验证首次发现日志')),
@@ -132,13 +132,12 @@ CASES = {
                                                Check('full-inventory-smithing', '满背包时保留锻造输入', '锻造菜单结算后的库存'),
                                                Check('natural-bone-mining', '普通与附魔镐采掘自然骨块的掉落及标记清除', '维度骨块追踪与掉落实体'),
                                                Check('pottery-wheel-settlement', '陶轮预览产出与消耗返还状态', '陶轮方块实体'),
-                                               Check('merchant-unload-expiry', '卸载商猫占位并在到期后释放', '维度商猫出生数据'),
-                                               Check('shimmer-ledger-expiry', '登记淘洗点寿命并在到期后释放配额', '维度淘洗账本')),
+                                               Check('merchant-unload-expiry', '卸载商猫占位并在到期后释放', '维度商猫出生数据')),
                                               LaunchNeeds(WITH_CLIENT, ARENA_FIXTURES,
-                                                          own_world=True, own_world_reason='修改维度商猫/淘洗账本及时间推进状态')),
+                                                          own_world=True, own_world_reason='修改维度商猫状态并验证主副手交付')),
     'core-architecture-catalog': ProbeSpec(cases.core_architecture_catalog, 'server', '目录、组合条目与引用投影',
                                             (Check('ordered-loot', '组合条目、零权重、内联引用夹具', '实际掉落与目录投影'),),
-                                            LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, PACK),
+                                            LaunchNeeds(fixtures=(PACK,),
                                                         own_world=True, own_world_reason='动态改写数据包与损坏分类文件触发目录失败与恢复')),
     'merchant-trade-pool': ProbeSpec(cases.merchant_trade_pool, 'server', '商人交易权重与无效条目',
                                      (Check('merchant-valid-offers', '固定种子和交易夹具', '真实商人报价'),),
@@ -148,9 +147,9 @@ CASES = {
                                             LaunchNeeds(own_world=True, own_world_reason='写入旧版 .dat 存档并多次停服重启验证迁移')),
     'ui-form-bodies': ProbeSpec(journal_cases.ui_form_bodies, 'gui', '正文输入与保存',
                                 (Check('retention-limit', '提交到界面的固定保留上限', '服务端保留配置'),),
-                                LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, FORMS))),
+                                LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
     'creative-tab': ProbeSpec(cases.creative_tab, 'gui', '创造模式物品栏标签与物品',
-                              (Check('creative-tab-items', '模组标签名称、图标与物品清单', 'NeoForge 创造模式注册表'),),
+                              (Check('creative-tab-visible', '创造栏真实翻页可见本模组标签、名称、图标及物品', 'CreativeModeInventoryScreen 活动页签'),),
                               LaunchNeeds(WITH_CLIENT)),
     'recipe-card-export': ProbeSpec(recipe_cards.export_recipe_cards, 'gui', 'JEI 配方和 PNG 导出',
                                     (Check('exported-files', '选中配方的预期输出路径', '写入磁盘的 PNG 文件'),),
@@ -179,7 +178,10 @@ CASES = {
                     own_world_reason='构建独立笔记解锁记录与双语截图素材'), asset=True),
     'loot-parsing-ui': ProbeSpec(
         loot_ui_cases.loot_parsing_ui, 'gui', '采集复合 Debug 表的原生掉落、笔记与重载前后状态',
-        (Check('natural-startup-presets', '启动后声明的原版自然环境预设可用性', '服务端自然环境预设快照'),
+        (Check('ui-text-and-layout-clean', '普通玩家界面无未翻译键、未替换占位符、内部枚举与技术 ID 泄漏', '网格富提示渲染度量'),
+         Check('ui-target-cards-present', '代表目标卡片存在且活动格位均读到 Tooltip', '活动网格批量快照'),
+         Check('ui-glm-contract', 'ui_glm_matrix 经真实箱与 GLM 开关完成计入、排除、恢复闭环', '客户端场景快照与苹果概率'),
+         Check('natural-startup-presets', '启动后声明的原版自然环境预设键集与 ruined_portal 负例', '服务端自然环境预设快照'),
          Check('natural-preset-warnings', '启动与重载期间零自然预设告警', '服务端日志增量'),
          Check('natural-preset-binding', '自然预设仅绑定自身入口而非预览或嵌套表', '服务端自然环境预设快照'),
          Check('natural-preset-null-override', '显式 null 配置在重载后取消原版自然预设', '重载前后自然环境预设对比')),
@@ -197,15 +199,23 @@ SUITES = {
     'assets': tuple(name for name, spec in CASES.items() if spec.asset and not spec.manual),
 }
 
+
 def sessions(selected, languages=('en_us',)):
-    def session_key(name):
+    """按 session_key 聚合非 own_world 的共享用例，消除相邻排列导致的重复 JVM 启动。"""
+    grouped = {}
+    order = []
+    for name in selected:
         spec = CASES[name]
         needs = spec.needs
-        return name if needs.own_world else needs.session_key()
+        key = ('own', name) if needs.own_world or spec.asset else ('shared', needs.session_key())
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(name)
 
     plan = []
-    for _, group in groupby(selected, session_key):
-        names = list(group)
+    for key in order:
+        names = grouped[key]
         spec = CASES[names[0]]
         if spec.asset:
             plan.extend((replace(spec.needs, language=language), names) for language in languages)

@@ -13,7 +13,7 @@ from toolslib.repo import repo_root
 from .autojs import ProbeError
 from .benchmarks import BENCHMARKS, collect
 from .environment import add_session_arguments, open_session
-from .report import render_subcommand
+from .execution import ERROR, PASSED, ExecutionResult
 from .runtime import gradle, write_json
 
 
@@ -102,12 +102,15 @@ def run(args):
     root = repo_root()
     runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile)
     directory = runtime.directory
-    record = dict(schema=SCHEMA, status='error', cleanupErrors=[], samples=[], warmupSamples=[],
+    record = dict(schema=SCHEMA, name=args.only, artifactDir=str(directory), status='error', cleanupErrors=[],
+                  samples=[], warmupSamples=[], actions=[],
                   comparable=dict(benchmark=args.only, primary=spec.primary, inputs=spec.inputs, cache=spec.cache,
                                   workloadVersion=WORKLOAD_VERSION, profile=args.profile,
                                   hostMachine=platform.node(), os=platform.platform(),
                                   processor=platform.processor(), worldSeed=1,
                                   sampling=dict(warmup=args.warmup, rounds=args.rounds)))
+    failure = None
+    sampled = False
     try:
         artifact = args.artifact
         if artifact is None:
@@ -126,35 +129,42 @@ def run(args):
         collect(runtime, spec, args, record)
         record['status'] = 'sampled'
         metric_values(record)
-    except (ProbeError, AssertionError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
-        record.update(status='error', error=str(error))
+        sampled = True
+    except Exception as error:
+        failure = error
+        record.update(status='error', error=str(error), failure=str(error))
     finally:
         record['cleanupErrors'].extend(runtime.close())
-        if record['cleanupErrors']:
-            record['status'] = 'error'
+
+    # 保持 benchmark.json 供 compare 读取的 'sampled' 状态契约，同时走统一终态原子落盘与报告。
+    record['passed'] = sampled and not record['cleanupErrors']
+    benchmark_ok = record['passed']
+    execution = ExecutionResult(
+        name='neoforge-benchmark',
+        surface='benchmark',
+        primary_file='benchmark.json',
+        record=record,
+        summary=record.get('comparable'),
+        cases=[dict(
+            name=args.only,
+            surface='benchmark',
+            status=PASSED if benchmark_ok else ERROR,
+            message=record.get('error') or '; '.join(record['cleanupErrors']),
+            actions=record.get('actions', []),
+            assertions=[],
+            checks=[dict(id=args.only, basis=spec.primary, source='benchmark', passed=benchmark_ok)],
+            screenshots=[],
+            cleanupErrors=record['cleanupErrors'],
+        )],
+    )
+    code = execution.finish(failure, record['cleanupErrors'])
+    if code == 0 and sampled:
+        record['status'] = 'sampled'
         write_json(directory / 'benchmark.json', record)
-        exit_code = 2 if record['status'] == 'error' else 0
-        render_subcommand(
-            directory,
-            title='neoforge-benchmark',
-            exit_code=exit_code,
-            primary_file='benchmark.json',
-            cases=[dict(
-                name=args.only,
-                surface='benchmark',
-                status='pass' if record['status'] == 'sampled' else 'error',
-                message=record.get('error') or '; '.join(record['cleanupErrors']),
-                assertions=[],
-                checks=[dict(id=args.only, basis=spec.primary, source='benchmark', passed=record['status'] == 'sampled')],
-                screenshots=[],
-            )],
-            summary=record.get('summary') or record.get('comparable'),
-        )
     print(directory / 'benchmark.json')
-    if record['status'] == 'error':
-        print(record.get('error', record['cleanupErrors']), file=sys.stderr)
-        return 2
-    return 0
+    if code != 0:
+        print(record.get('error') or record.get('failure') or record['cleanupErrors'], file=sys.stderr)
+    return code
 
 
 def main(argv):

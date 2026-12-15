@@ -1,8 +1,5 @@
-"""从 debug 战利品表采集实际掉落、服务端目录、客户端界面与进度。"""
+"""从正交复合 Debug 战利品表采集真实开箱/刷扫、服务端目录、GLM 开关契约与客户端界面渲染校验。"""
 import json
-from collections import Counter
-from itertools import batched
-from random import Random
 import re
 
 from .autojs import ProbeError
@@ -21,16 +18,16 @@ CYCLE_A = 'usb_probe:archaeology/debug/matrix_cycle_a'
 NATURAL_PARENT = 'usb_probe:archaeology/natural_parent'
 DESERT_PYRAMID = 'minecraft:chests/desert_pyramid'
 IGLOO_CHEST = 'minecraft:chests/igloo_chest'
+RUINED_PORTAL = 'minecraft:chests/ruined_portal'
 NATURAL_CHESTS = {
     3: DESERT_PYRAMID, 4: NATURAL_PARENT, 5: 'minecraft:chests/nether_bridge',
     7: 'minecraft:chests/end_city_treasure', 8: 'minecraft:chests/simple_dungeon',
-    9: 'minecraft:chests/ruined_portal', 10: IGLOO_CHEST,
+    9: RUINED_PORTAL, 10: IGLOO_CHEST,
 }
 ALL_TABLES = (UI_MATRIX, UI_GLM_MATRIX, UI_GLM_SAMPLED, UI_GLM_WORLD, UI_TOOL_MATRIX)
-SAMPLE_COUNT = 512
-SAMPLE_BATCH = 32
-SAMPLE_SEED = 20261205
 SCENARIO_IN_FLIGHT = ('pending', 'querying', 'retrieving')
+GLM_BONUS_ITEM = 'minecraft:apple'
+EXPECTED_GLM_MOD_KEYS = ('usb_probe', 'usb_loot_probe')
 
 RAW_KEY_PATTERN = re.compile(
     r'(?:^|\s)(?:screen|command|item|block|biome|enchantment|effect|entity|structure|subtitles|tooltip)\.[a-z0-9_.]+'
@@ -40,10 +37,15 @@ TECH_ID_PATTERN = re.compile(r'(?:minecraft|usb_probe|unsuspiciousblock|neoforge
 INTERNAL_ENUM_TOKENS = ('FIDELITY_', 'WORLD_FACT', 'COMPONENT_EXACT', 'NOT_SIMULATED')
 
 
-def _audit_rendered_tooltip(measured, *, allow_tech_ids=False, context_label=''):
+def _audit_rendered_tooltip(measured, *, allow_tech_ids=False, context_label='', expect_tooltip=True):
+    """审计单格富提示，明确区分「完成观测无命中」与「目标缺失/无 Tooltip」。"""
     issues = []
+    missing = []
     if not measured or not measured.get('hasTooltip'):
-        return issues
+        if expect_tooltip:
+            reason = measured.get('reason', 'hasTooltip=false') if isinstance(measured, dict) else 'null_measurement'
+            missing.append(f'{context_label}: 未读到 Tooltip ({reason})')
+        return issues, missing
     budget = measured['budget']
     gui_w, gui_h = measured['guiScreen']
     if measured['maxRowWidth'] > budget:
@@ -70,7 +72,7 @@ def _audit_rendered_tooltip(measured, *, allow_tech_ids=False, context_label='')
                     issues.append(f'{context_label} row#{idx}: 内部枚举字符串泄漏 "{text}"')
             if not allow_tech_ids and TECH_ID_PATTERN.search(text):
                 issues.append(f'{context_label} row#{idx}: 普通模式下技术 ID 泄漏 "{text}"')
-    return issues
+    return issues, missing
 
 
 def _select_table_via_ui(case, table_id):
@@ -103,86 +105,101 @@ def _open_journal_screen(case):
     )
 
 
-def _collect_all_grid_pages(case, ux_issues, *, allow_tech_ids=False, label_prefix='zh'):
-    """逐页遍历当前表右侧网格的所有格位，读取真实缓存文本并测量 Tooltip 像素渲染。"""
+def _read_page_batch(case):
+    return wait_for(
+        lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch()'),
+        lambda v: v is not None and len(v.get('slots', ())) > 0,
+        timeout=20,
+    )
+
+
+def _collect_all_grid_pages(
+    case,
+    ux_issues,
+    missing_tooltips,
+    observations,
+    *,
+    allow_tech_ids=False,
+    label_prefix='zh',
+    capture_targets=None,
+):
+    """每页单次批量读回真实格位与富提示度量，并在正向翻页途中就地截取指定代表卡。"""
     pages = []
     seen_page_sigs = set()
-    for page_idx in range(10):
-        grid_geo = case.client.evaluate('Probe.lootUiFindGridCells()')
-        first_cell = grid_geo['cells'][0]
-        panel_state = wait_for(
-            lambda: case.client.evaluate(f'Probe.lootUiReadGridPanelState({first_cell["x"]},{first_cell["y"]})'),
-            lambda v: v is not None and len(v['slots']) > 0,
-            timeout=20,
-        )
-        sig = (panel_state['page'], tuple(s['key'] for s in panel_state['slots']))
+    captured = set()
+    targets = dict(capture_targets or {})
+
+    while True:
+        batch = _read_page_batch(case)
+        sig = (batch['page'], tuple(s['key'] for s in batch['slots']))
         if sig in seen_page_sigs:
             break
         seen_page_sigs.add(sig)
         page_entries = []
-        for slot in panel_state['slots']:
-            idx = int(slot['index'])
-            if idx >= len(grid_geo['cells']):
-                continue
-            cell = grid_geo['cells'][idx]
-            tip = case.client.evaluate(f'Probe.lootUiMeasureTooltipAt({cell["x"]},{cell["y"]})')
-            ux_issues.extend(_audit_rendered_tooltip(
-                tip, allow_tech_ids=allow_tech_ids, context_label=f'{label_prefix}:p{panel_state["page"]}:{slot["key"]}',
-            ))
-            page_entries.append({'slot': slot, 'cell': cell, 'tooltip': tip})
-        pages.append({'page': panel_state['page'], 'pageCount': panel_state['pageCount'], 'entries': page_entries})
-        if panel_state['page'] + 1 >= panel_state['pageCount']:
+        for slot in batch['slots']:
+            tip = slot.get('tooltip')
+            expect_tip = bool(slot.get('hasLayoutNode'))
+            slot_issues, slot_missing = _audit_rendered_tooltip(
+                tip,
+                allow_tech_ids=allow_tech_ids,
+                context_label=f'{label_prefix}:p{batch["page"]}:{slot["key"]}',
+                expect_tooltip=expect_tip,
+            )
+            ux_issues.extend(slot_issues)
+            missing_tooltips.extend(slot_missing)
+            page_entries.append({'slot': slot, 'tooltip': tip})
+
+            if slot.get('hasLayoutNode'):
+                for item_prefix, shot_name in targets.items():
+                    if shot_name not in captured and item_prefix in slot['key']:
+                        case.action('client', f'Probe.movePointer({slot["x"]},{slot["y"]})')
+                        observations[shot_name] = {'slot': slot, 'tooltip': tip}
+                        case.screenshot(shot_name)
+                        captured.add(shot_name)
+
+        pages.append({'page': batch['page'], 'pageCount': batch['pageCount'], 'entries': page_entries})
+        if batch['page'] + 1 >= batch['pageCount']:
             break
-        case.action('client', 'Probe.lootUiTurnGridPage(-1)')
+        if not case.action('client', 'Probe.lootUiTurnGridPage(-1)'):
+            raise ProbeError(f'网格翻页失败: 当前页 {batch["page"]}/{batch["pageCount"]}')
         wait_for(
-            lambda: case.client.evaluate(f'Probe.lootUiReadGridPanelState({first_cell["x"]},{first_cell["y"]})'),
-            lambda v: v is not None and v['page'] > panel_state['page'],
+            lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch()'),
+            lambda v: v is not None and v['page'] > batch['page'],
             timeout=15,
         )
-    # 翻回第 0 页，保持页面状态可预测
-    while True:
-        grid_geo = case.client.evaluate('Probe.lootUiFindGridCells()')
-        c0 = grid_geo['cells'][0]
-        cur = case.client.evaluate(f'Probe.lootUiReadGridPanelState({c0["x"]},{c0["y"]})')
-        if cur is None or cur['page'] == 0:
-            break
-        case.action('client', 'Probe.lootUiTurnGridPage(1)')
-        wait_for(
-            lambda: case.client.evaluate(f'Probe.lootUiReadGridPanelState({c0["x"]},{c0["y"]})'),
-            lambda v: v is not None and v['page'] < cur['page'],
-            timeout=15,
-        )
+
+    for item_prefix, shot_name in targets.items():
+        if shot_name not in captured:
+            observations[shot_name] = {'missingCard': item_prefix}
+            observations.setdefault('missingCards', []).append(f'{shot_name}:{item_prefix}')
     return pages
 
 
 def _hover_key_across_pages(case, key_prefix):
-    """在网格分页中定位目标 key（或前缀）并悬停到该格中心，返回 (entry, cell)。"""
-    grid_geo = case.client.evaluate('Probe.lootUiFindGridCells()')
-    c0 = grid_geo['cells'][0]
-    while True:
-        cur = case.client.evaluate(f'Probe.lootUiReadGridPanelState({c0["x"]},{c0["y"]})')
-        if cur['page'] == 0:
+    """在网格分页中定位目标 key（或前缀）并悬停到该格中心，返回 slot。"""
+    cur = _read_page_batch(case)
+    while cur['page'] > 0:
+        if not case.action('client', 'Probe.lootUiTurnGridPage(1)'):
             break
-        case.action('client', 'Probe.lootUiTurnGridPage(1)')
-        wait_for(
-            lambda: case.client.evaluate(f'Probe.lootUiReadGridPanelState({c0["x"]},{c0["y"]})'),
-            lambda v: v is not None and v['page'] < cur['page'],
+        prev_page = cur['page']
+        cur = wait_for(
+            lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch()'),
+            lambda v: v is not None and v['page'] < prev_page,
             timeout=15,
         )
     while True:
-        grid_geo = case.client.evaluate('Probe.lootUiFindGridCells()')
-        cur = case.client.evaluate(f'Probe.lootUiReadGridPanelState({c0["x"]},{c0["y"]})')
         for slot in cur['slots']:
-            if key_prefix in slot['key']:
-                cell = grid_geo['cells'][int(slot['index'])]
-                case.action('client', f'Probe.movePointer({cell["x"]},{cell["y"]})')
-                return slot, cell
+            if key_prefix in slot['key'] and slot.get('hasLayoutNode'):
+                case.action('client', f'Probe.movePointer({slot["x"]},{slot["y"]})')
+                return slot
         if cur['page'] + 1 >= cur['pageCount']:
             return None
-        case.action('client', 'Probe.lootUiTurnGridPage(-1)')
-        wait_for(
-            lambda: case.client.evaluate(f'Probe.lootUiReadGridPanelState({c0["x"]},{c0["y"]})'),
-            lambda v: v is not None and v['page'] > cur['page'],
+        prev_page = cur['page']
+        if not case.action('client', 'Probe.lootUiTurnGridPage(-1)'):
+            return None
+        cur = wait_for(
+            lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch()'),
+            lambda v: v is not None and v['page'] > prev_page,
             timeout=15,
         )
 
@@ -223,26 +240,8 @@ def _natural_warnings(path, offset=0):
         return [
             line for line in log.read().decode('utf-8', errors='replace').splitlines()
             if re.search(r'(?:\[|/)(?:WARN|ERROR)\]', line) and any(marker in line.casefold() for marker in
-                                       ('natural environment preset', 'conflicting declarations'))
+                                                                    ('natural environment preset', 'conflicting declarations'))
         ]
-
-
-def _sample_draws(case, table, options, seeds, batches):
-    for batch in batched(seeds, SAMPLE_BATCH):
-        batches.append(case.server.evaluate(
-            f'Probe.lootUiSampleBatch({json.dumps(table)},{json.dumps(options)},{json.dumps(batch)})'
-        ))
-    items = {}
-    names = Counter()
-    for batch in batches:
-        names.update(batch['byCustomName'])
-        for item, statistics in batch['byItem'].items():
-            total = items.setdefault(item, dict(draws=0, drops=0, count=0, quantities=Counter(), variants=Counter()))
-            for field in ('draws', 'drops', 'count'):
-                total[field] += statistics[field]
-            for field in ('quantities', 'variants'):
-                total[field].update(statistics[field])
-    return batches[0] | dict(draws=sum(batch['draws'] for batch in batches), byItem=items, byCustomName=names)
 
 
 def _invocation(case, table, *, kind, root):
@@ -267,6 +266,7 @@ def _inspect_natural_contexts(case, observations):
                                      lambda state: state['unlocked'], timeout=20)
         _observe_section(case, f'natural-open-{table.rsplit("/", 1)[-1]}', open_table)
     targets = [table for table in NATURAL_CHESTS.values() if table != NATURAL_PARENT]
+    observations['targets'] = targets
     observations['startupPresets'] = _natural_presets(case, targets)
     observations['startupWarnings'] = _natural_warnings(case.runtime.console.log)
     observations['preview'] = _natural_presets(case, [DESERT_PYRAMID], preview=True)[DESERT_PYRAMID]
@@ -281,31 +281,19 @@ def _inspect_natural_contexts(case, observations):
     child = _hover_key_across_pages(case, f'table:{DESERT_PYRAMID}')
     if child is None:
         raise AssertionError('父表考古网格缺少沙漠神殿子表')
-    case.click(child[0]['key'])
+    case.click(child['key'])
     case.click('journal/tab/scenario')
     observations['nested'] = _invocation(case, DESERT_PYRAMID, kind='ENTRY', root=NATURAL_PARENT)
     case.screenshot('15-natural-nested')
-
-
-def _capture_item(case, item, filename, observations):
-    match = _hover_key_across_pages(case, item)
-    if match is None:
-        observations[filename] = {'missingCard': item}
-        return
-    slot, cell = match
-    observations[filename] = {
-        'slot': slot,
-        'tooltip': case.client.evaluate(f'Probe.lootUiMeasureTooltipAt({cell["x"]},{cell["y"]})'),
-    }
-    case.screenshot(filename)
 
 
 def _detail(case, item, filename, observations):
     match = _hover_key_across_pages(case, item)
     if match is None:
         observations[filename] = {'missingCard': item}
+        observations.setdefault('missingCards', []).append(f'{filename}:{item}')
         return
-    case.click(match[0]['key'])
+    case.click(match['key'])
     layout = case.stable_layout()
     observations[filename] = layout
     case.screenshot(filename)
@@ -318,11 +306,22 @@ def _observe_section(case, name, action):
     case.runtime.require_live_processes()
     try:
         action()
-    except (ProbeError, AssertionError, StopIteration) as error:
+    except AssertionError as error:
         case.runtime.require_live_processes()
-        case.record.setdefault('sectionErrors', {})[name] = str(error)
-        if case.client.evaluate('Probe.ready()')['screen'] is not None:
-            case.screenshot(f'{name}-interrupted')
+        case.record.setdefault('sectionErrors', {})[name] = {'kind': 'fail', 'message': str(error)}
+        try:
+            if case.client.evaluate('Probe.ready()')['screen'] is not None:
+                case.screenshot(f'{name}-interrupted')
+        except Exception as capture_error:
+            case.record.setdefault('sectionCaptureErrors', {})[name] = str(capture_error)
+    except (ProbeError, StopIteration) as error:
+        case.runtime.require_live_processes()
+        case.record.setdefault('sectionErrors', {})[name] = {'kind': 'error', 'message': str(error)}
+        try:
+            if case.client.evaluate('Probe.ready()')['screen'] is not None:
+                case.screenshot(f'{name}-interrupted')
+        except Exception as capture_error:
+            case.record.setdefault('sectionCaptureErrors', {})[name] = str(capture_error)
 
 
 def _open_and_take_chest(case, block_pos, player_pos, rotation=(0, 22), screenshot_name=None):
@@ -400,32 +399,83 @@ def _inspect_scenario(case, observations):
 
 
 def _active_control(layout, names):
-    return next(node for node in layout['nodes'] if node['visible'] and node['enabled']
-                and node['kind'] == 'CONTROL' and node['name'] in names)
+    match = next((node for node in layout['nodes'] if node['visible'] and node['enabled']
+                  and node['kind'] == 'CONTROL' and node['name'] in names), None)
+    if match is None:
+        raise AssertionError(f'活动布局缺少预期按钮控件: {sorted(names)}')
+    return match
+
+
+def _item_probability_range(snapshot, item_id):
+    for item in snapshot.get('items', {}).values():
+        if item.get('id') == item_id:
+            prob = item.get('probability') or {}
+            return prob.get('kind'), prob.get('range')
+    return None, None
 
 
 def _inspect_glm(case, observations):
+    """基于 ui_glm_matrix（底表无苹果）+ debug_ui_direct->glm_bonus（产苹果）校验「计入 → 排除 → 恢复」。"""
     case.action('client', 'Probe.closeScreen()')
     _open_journal_screen(case)
     _select_table_via_ui(case, UI_GLM_MATRIX)
-    full = observations['glmBefore'] = _settle(case, UI_GLM_MATRIX)
+    before = observations['glmBefore'] = _settle(case, UI_GLM_MATRIX)
     case.screenshot('11-glm-before')
-    case.click({'kind': 'CONTROL', 'name': _label(case, 'default_setup')})
-    observations['glmToggles'] = [
-        case.click({'kind': 'CONTROL', 'name': mod_name}) for mod_name in full['controllableMods'].values()
-    ]
+
+    mods = before.get('controllableMods') or {}
+    target_mod = next((mod_id for mod_id in EXPECTED_GLM_MOD_KEYS if mod_id in mods), None)
+    if target_mod is None:
+        raise AssertionError(
+            f'ui_glm_matrix 按契约应存在可控 GLM 模组 {EXPECTED_GLM_MOD_KEYS}，实际 controllableMods={mods}'
+        )
+    mod_label = mods[target_mod]
+    before_kind, before_range = _item_probability_range(before, GLM_BONUS_ITEM)
+    apple_included_before = bool(before_range and before_range[1] > 0 and before_kind != 'Excluded')
+
     apply_labels = {_label(case, 'params.apply_calculate'), _label(case, 'params.apply')}
+
+    # 排除目标 GLM 模组
+    case.click({'kind': 'CONTROL', 'name': _label(case, 'default_setup')})
+    observations['glmExcludeClick'] = case.click({'kind': 'CONTROL', 'name': mod_label})
     apply = _active_control(case.stable_layout(), apply_labels)
     case.click({'kind': 'CONTROL', 'name': apply['name']})
-    observations['glmAfter'] = wait_for(
+    after = observations['glmAfter'] = wait_for(
         lambda: _snapshot(case, UI_GLM_MATRIX),
-        lambda snap: snap and set(snap['disabledMods']) == set(full['controllableMods'])
-        and snap['status'] == 'cached',
+        lambda snap: snap and target_mod in snap['disabledMods'] and snap['status'] == 'cached',
         timeout=45,
     )
     case.click('journal/tab/archaeology')
     case.stable_layout()
     case.screenshot('12-glm-after')
+    after_kind, after_range = _item_probability_range(after, GLM_BONUS_ITEM)
+    apple_excluded_after = (after_range is None) or (after_kind == 'Excluded') or (after_range[1] == 0)
+
+    # 恢复目标 GLM 模组
+    case.click({'kind': 'CONTROL', 'name': _label(case, 'default_setup')})
+    observations['glmRestoreClick'] = case.click({'kind': 'CONTROL', 'name': mod_label})
+    apply_restore = _active_control(case.stable_layout(), apply_labels)
+    case.click({'kind': 'CONTROL', 'name': apply_restore['name']})
+    restored = observations['glmRestored'] = wait_for(
+        lambda: _snapshot(case, UI_GLM_MATRIX),
+        lambda snap: snap and target_mod not in snap['disabledMods'] and snap['status'] == 'cached',
+        timeout=45,
+    )
+    case.click('journal/tab/archaeology')
+    case.stable_layout()
+    case.screenshot('12b-glm-restored')
+    restored_kind, restored_range = _item_probability_range(restored, GLM_BONUS_ITEM)
+    apple_restored_after = bool(restored_range and restored_range[1] > 0 and restored_kind != 'Excluded')
+
+    observations['glmContract'] = dict(
+        targetMod=target_mod,
+        modLabel=mod_label,
+        before=dict(kind=before_kind, range=before_range),
+        after=dict(kind=after_kind, range=after_range),
+        restored=dict(kind=restored_kind, range=restored_range),
+        appleIncludedBefore=apple_included_before,
+        appleExcludedAfter=apple_excluded_after,
+        appleRestoredAfter=apple_restored_after,
+    )
 
 
 def loot_parsing_ui(case):
@@ -435,24 +485,6 @@ def loot_parsing_ui(case):
     stage_loot_ui_arena(case)
     observations = case.record['observations'] = {}
     observations['coldCatalog'] = _catalog(case, (*ALL_TABLES, CYCLE_A))
-
-    rng = Random(SAMPLE_SEED)
-    seeds = [rng.randrange(1, 2**48) for _ in range(SAMPLE_COUNT)]
-    native = observations['nativeDraws'] = {}
-    all_batches = observations['nativeDrawBatches'] = {}
-
-    def draw(label, table, options):
-        batches = all_batches[label] = []
-        native[label] = _sample_draws(case, table, options, seeds, batches)
-
-    for luck in (0, 2):
-        draw(f'plainsLuck{luck}', UI_MATRIX, {'luck': luck})
-    for table in (UI_GLM_MATRIX, UI_GLM_SAMPLED, UI_GLM_WORLD, UI_TOOL_MATRIX):
-        draw(table, table, {'luck': 0})
-    draw('enchantedShovel', UI_TOOL_MATRIX, {
-        'luck': 0, 'tool': 'minecraft:diamond_shovel',
-        'enchantments': {'minecraft:fortune': 3, 'minecraft:efficiency': 4},
-    })
 
     build_scene(
         case,
@@ -482,14 +514,22 @@ def loot_parsing_ui(case):
     def inspect_matrix():
         case.screenshot('02-matrix-grid')
         issues = observations['textAndLayoutIssues'] = []
-        pages = observations['gridPages'] = _collect_all_grid_pages(case, issues)
+        missing_tips = observations['missingTooltips'] = []
+        pages = observations['gridPages'] = _collect_all_grid_pages(
+            case,
+            issues,
+            missing_tips,
+            observations,
+            capture_targets={
+                'minecraft:redstone': '03-redstone-tooltip-default',
+                'minecraft:potion': '04-potion-tooltip',
+            },
+        )
         unlocked_keys = [
             entry['slot']['key']
             for page in pages for entry in page['entries']
             if entry['slot']['unlocked'] and entry['slot']['key'].startswith('item:')
         ]
-        _capture_item(case, 'minecraft:redstone', '03-redstone-tooltip-default', observations)
-        _capture_item(case, 'minecraft:potion', '04-potion-tooltip', observations)
         _detail(case, 'minecraft:redstone', '05-redstone-paths', observations)
         detail_target = 'minecraft:lapis_lazuli' if any('minecraft:lapis_lazuli' in k for k in unlocked_keys) else (
             next((k for k in unlocked_keys if 'minecraft:redstone' not in k and 'minecraft:potion' not in k), 'minecraft:potion')
@@ -497,7 +537,6 @@ def loot_parsing_ui(case):
         _detail(case, detail_target, '06-pool-item-paths', observations)
 
     _observe_section(case, 'matrix-grid', inspect_matrix)
-
     _observe_section(case, 'scenario', lambda: _inspect_scenario(case, observations))
     _observe_section(case, 'glm', lambda: _inspect_glm(case, observations))
 
@@ -527,34 +566,73 @@ def loot_parsing_ui(case):
         generation = _catalog(case, (UI_MATRIX,))['generation']
         spark = start_profile(case.runtime)
         log_offset = case.runtime.console.log.stat().st_size
-        case.action('server', 'Probe.command("reload")')
-        wait_for(lambda: catalog_generation(case.server), lambda value: value > generation, timeout=90)
-        for side in ('server', 'client'):
-            case.runtime.install(side)
-        case.server.install(script)
-        case.client.install(script)
-        observations['reloadedCatalog'] = wait_for(
-            lambda: _catalog(case, (UI_MATRIX,)), lambda snap: not snap['busy'], timeout=90,
-        )
-        nature['iglooAfterReload'] = _natural_presets(case, [IGLOO_CHEST])[IGLOO_CHEST]
-        nature['reloadWarnings'] = _natural_warnings(case.runtime.console.log, log_offset)
-        observations['reloadedJournal'] = case.server.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
-        observations['spark'] = save_profile_evidence(case.runtime, spark)
+        try:
+            case.action('server', 'Probe.command("reload")')
+            wait_for(lambda: catalog_generation(case.server), lambda value: value > generation, timeout=90)
+            for side in ('server', 'client'):
+                case.runtime.install(side)
+            case.server.install(script)
+            case.client.install(script)
+            observations['reloadedCatalog'] = wait_for(
+                lambda: _catalog(case, (UI_MATRIX,)), lambda snap: not snap['busy'], timeout=90,
+            )
+            nature['iglooAfterReload'] = _natural_presets(case, [IGLOO_CHEST])[IGLOO_CHEST]
+            nature['reloadWarnings'] = _natural_warnings(case.runtime.console.log, log_offset)
+            observations['reloadedJournal'] = case.server.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
+        finally:
+            observations['spark'] = save_profile_evidence(case.runtime, spark)
         move_player(case, ARENA_POSITION, (0, -25))
         _open_journal_screen(case)
         _select_table_via_ui(case, UI_MATRIX)
-        issues = []
-        observations['reloadedGridPages'] = _collect_all_grid_pages(case, issues)
-        observations['reloadedTextIssues'] = issues
-        _capture_item(case, 'minecraft:redstone', '13-reloaded-redstone', observations)
-        _capture_item(case, 'minecraft:potion', '14-reloaded-potion', observations)
+        issues = observations['reloadedTextIssues'] = []
+        reloaded_missing = observations['reloadedMissingTooltips'] = []
+        observations['reloadedGridPages'] = _collect_all_grid_pages(
+            case,
+            issues,
+            reloaded_missing,
+            observations,
+            label_prefix='zh-reloaded',
+            capture_targets={
+                'minecraft:redstone': '13-reloaded-redstone',
+                'minecraft:potion': '14-reloaded-potion',
+            },
+        )
 
     _observe_section(case, 'reload', inspect_reload)
     if errors := case.record.get('sectionErrors'):
-        raise AssertionError(f'有未采集完整的区段：{errors}')
-    startup_ok = all(preset and preset['naturalEnvironment']
-                     for table, preset in nature['startupPresets'].items() if not table.endswith('/ruined_portal'))
-    case.check('natural-startup-presets', startup_ok, True, observation=nature['startupPresets'])
+        if any(entry.get('kind') == 'error' for entry in errors.values()):
+            raise ProbeError(f'有区段发生工具或采集错误：{errors}')
+        raise AssertionError(f'有区段断言未通过：{errors}')
+
+    case.check(
+        'ui-text-and-layout-clean',
+        dict(initial=observations.get('textAndLayoutIssues', []), reloaded=observations.get('reloadedTextIssues', [])),
+        dict(initial=[], reloaded=[]),
+    )
+    case.check(
+        'ui-target-cards-present',
+        dict(
+            missingCards=observations.get('missingCards', []),
+            missingTooltips=observations.get('missingTooltips', []) + observations.get('reloadedMissingTooltips', []),
+        ),
+        dict(missingCards=[], missingTooltips=[]),
+    )
+    glm_contract = observations.get('glmContract') or {}
+    case.check(
+        'ui-glm-contract',
+        dict(
+            includedBefore=glm_contract.get('appleIncludedBefore'),
+            excludedAfter=glm_contract.get('appleExcludedAfter'),
+            restoredAfter=glm_contract.get('appleRestoredAfter'),
+        ),
+        dict(includedBefore=True, excludedAfter=True, restoredAfter=True),
+        observation=glm_contract,
+    )
+
+    startup_presets = nature['startupPresets']
+    expected_presets = {table: (table != RUINED_PORTAL) for table in nature['targets']}
+    actual_presets = {table: bool(preset and preset['naturalEnvironment']) for table, preset in startup_presets.items()}
+    case.check('natural-startup-presets', actual_presets, expected_presets, observation=startup_presets)
     case.check('natural-preset-warnings', nature['startupWarnings'] + nature['reloadWarnings'], [])
     case.check('natural-preset-binding',
                [nature[key]['naturalEnvironment'] for key in ('entry', 'preview', 'nested')], [True, False, False])

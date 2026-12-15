@@ -88,12 +88,15 @@ def export_recipe_cards(case):
                               lambda value: value['state'] in ('done', 'failed', 'unknown'), timeout=60)
             card.update(state=result['state'], result=result)
             if result['state'] != 'done':
-                raise ProbeError(f'配方卡片导出未完成: {result}')
+                diag = f' (submitDiagnostic={card["submitDiagnostic"]})' if 'submitDiagnostic' in card else ''
+                raise ProbeError(f'配方卡片导出未完成: {result}{diag}')
+            if image.is_file():
+                case.record['screenshots'].append(dict(relative=image.relative_to(case.runtime.directory).as_posix(),
+                                                       width=result.get('width'), height=result.get('height'),
+                                                       recipeCard=True))
             verify_png(image, result)
             case.equal('配方卡片渲染语言', result['language'], language)
             card['sha256'] = digest(image)
-            case.record['screenshots'].append(dict(relative=image.relative_to(case.runtime.directory).as_posix(),
-                                                   width=result['width'], height=result['height'], recipeCard=True))
         except (ProbeError, AssertionError, OSError) as error:
             if card['state'] == 'submitted':
                 card['state'] = 'unknown'

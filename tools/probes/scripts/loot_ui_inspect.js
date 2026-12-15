@@ -187,12 +187,6 @@ Probe.lootUiWorldEnvironment = function() {
 
 /* ===== 客户端真实 UI 渲染与排版度量 ===== */
 
-Probe.lootUiSetAdvancedTooltips = function(enabled) {
-    var client = this.client();
-    client.options.advancedItemTooltips = Boolean(enabled);
-    return Boolean(client.options.advancedItemTooltips);
-};
-
 Probe.lootUiSwitchLanguage = function(langCode) {
     var client = this.client();
     client.options.languageCode = String(langCode);
@@ -248,6 +242,11 @@ Probe.lootUiFindGridCells = function() {
     return JSON.parse(String(this.journalUiBridge().gridCells(this.client())));
 };
 
+Probe.lootUiReadGridPageBatch = function() {
+    // @java static JournalUiProbe#gridPageBatch(Minecraft) -> String
+    return JSON.parse(String(this.journalUiBridge().gridPageBatch(this.client())));
+};
+
 Probe.lootUiReadGridPanelState = function(x, y) {
     // @java static JournalUiProbe#gridAt(Minecraft,double,double) -> String
     return JSON.parse(String(this.journalUiBridge().gridAt(this.client(), x, y)));
@@ -271,14 +270,6 @@ Probe.lootUiScenarioSnapshot = function(tableId) {
     return JSON.parse(String(this.scenarioBridge().snapshot(this.id(tableId))));
 };
 
-Probe.lootUiScenarioVisibleTextNodes = function() {
-    var layout = this.layout();
-    return layout.nodes.map(function(n) {
-        return {key: n.key, kind: n.kind, text: n.text, name: n.name, enabled: n.enabled, visible: n.visible,
-            x: n.x, y: n.y, width: n.width, height: n.height, clip: n.clip};
-    });
-};
-
 Probe.lootUiReadControlTooltip = function(selector) {
     var nodes = this.layout().nodes.filter(function(n) {
         if (!n.visible || !n.enabled) return false;
@@ -287,7 +278,7 @@ Probe.lootUiReadControlTooltip = function(selector) {
         if (selector.name !== undefined && n.name !== selector.name) return false;
         return true;
     });
-    if (nodes.length !== 1) return {found: nodes.length};
+    if (nodes.length !== 1) return {found: nodes.length, hasTooltip: false, reason: 'control_not_unique'};
     var clip = nodes[0].clip;
     var cx = clip.x + clip.width / 2, cy = clip.y + clip.height / 2;
     var measured = this.lootUiMeasureTooltipAt(cx, cy);

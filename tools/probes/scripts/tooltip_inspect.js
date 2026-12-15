@@ -1,5 +1,4 @@
-/* 纯检查物品 Tooltip 的可复用探针辅助脚本（服务端装配测试箱 + 客户端提取文本/色值/宽度与槽位悬停）。 */
-
+/* 纯检查物品 Tooltip 的可复用探针辅助脚本（服务端真实状态同步 + 客户端真实槽位悬停提取）。 */
 
 Probe.openTooltipChest = function() {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
@@ -7,20 +6,13 @@ Probe.openTooltipChest = function() {
     return JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe').openChest(this.player(), pos)));
 };
 
+Probe.setServerCatState = function(bond, lives, established) {
+    // @java static TooltipProbe#setCatState(ServerPlayer,int,int,boolean) -> String
+    return JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe')
+        .setCatState(this.player(), Number(bond), Number(lives), Boolean(established))));
+};
+
 /* ===== 客户端能力 ===== */
-
-
-Probe.setTooltipShift = function(down) {
-    // @java static TooltipClientProbe#setExpanded(boolean) -> boolean
-    return this.type('com.meteorite.tools.probe.client.TooltipClientProbe').setExpanded(Boolean(down));
-};
-
-Probe.setCatClientState = function(favor, lives, established) {
-    // @java static CatClientProbe#prepareTooltip(int,int,boolean) -> void
-    this.type('com.meteorite.tools.probe.client.CatClientProbe').prepareTooltip(Number(favor), Number(lives), Boolean(established));
-    this.client().getToasts().clear();
-    return true;
-};
 
 Probe.containerReady = function(expectedSlots) {
     var screen = this.client().screen;
@@ -34,15 +26,25 @@ Probe.containerReady = function(expectedSlots) {
     return true;
 };
 
-Probe.inspectSlotTooltip = function(slotIndex, advanced) {
+Probe.inspectHoveredSlotTooltip = function(slotIndex, advanced) {
     var client = this.client();
     var screen = client.screen;
-    var stack = screen.getMenu().getSlot(Number(slotIndex)).getItem();
+    var AbstractContainerScreen = this.type('net.minecraft.client.gui.screens.inventory.AbstractContainerScreen');
+    if (screen === null || !(screen instanceof AbstractContainerScreen)) {
+        return { hovered: false, reason: 'no_container_screen', lines: [] };
+    }
+    var target = screen.getMenu().getSlot(Number(slotIndex));
+    var hovered = screen.getSlotUnderMouse();
+    if (hovered === null || hovered !== target) {
+        return { hovered: false, reason: 'slot_not_hovered', lines: [] };
+    }
+    var stack = hovered.getItem();
     var TooltipContext = this.type('net.minecraft.world.item.Item$TooltipContext');
     var TooltipFlag = this.type('net.minecraft.world.item.TooltipFlag');
     var StyledConsumer = this.type('net.minecraft.network.chat.FormattedText$StyledContentConsumer');
     var Style = this.type('net.minecraft.network.chat.Style');
     var Optional = this.type('java.util.Optional');
+    var Screen = this.type('net.minecraft.client.gui.screens.Screen');
     var flag = advanced ? TooltipFlag.ADVANCED : TooltipFlag.NORMAL;
     var lines = stack.getTooltipLines(TooltipContext.of(client.level), client.player, flag);
     var font = client.font;
@@ -77,6 +79,8 @@ Probe.inspectSlotTooltip = function(slotIndex, advanced) {
         });
     }
     return {
+        hovered: true,
+        shiftObserved: Boolean(Screen.hasShiftDown()),
         item: String(stack.getItem()),
         hasTooltipImage: Boolean(stack.getTooltipImage().isPresent()),
         lines: result

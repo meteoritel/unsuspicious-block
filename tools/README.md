@@ -37,6 +37,7 @@ flowchart LR
 | 同时核对本地根规则的出站链接 | `python tools/checks/check-docs.py --include-local-rules` |
 | 中英语言文件配对、JSON、值与 key | `python tools/checks/check-i18n.py` |
 | JSON 与 Mixin/SPI/平台资源接线 | `python tools/checks/check-wiring.py` |
+| 探针契约、场景闭环、必验项与反模式门禁 | `python tools/checks/check-probes.py` |
 
 每个入口支持 `--root <项目目录>`；具体参数查 `--help`。通过返回 `0`，发现违规返回 `1`，缺少必需输入或工具环境错误返回 `2`。诊断包含文件、可确定的行号、规则 ID 和问题。
 
@@ -82,6 +83,7 @@ Gradle 默认使用 `python`，可通过 `-Prepository_python=<解释器路径>`
 
 | 入口 | 用途 | 参数查 `--help` |
 |---|---|---|
+| [`probe_digest.py`](diagnostics/probe_digest.py) | 统一机械解析探针运行目录，输出低 Token 四块摘要、按字节偏移/聚类 ID/RPC ID 切片与隐性异常快筛 | 支持 `summary`（`--format md|json`、`--include-noise`）、`triage`、`slice`（`--cluster`、`--file`/`--byte-offset`、`--rpc-id`） |
 | [`loot_simulation_profile.py`](diagnostics/loot_simulation_profile.py) | 关联目录重建或启动会话日志，导出逐表计时、测量与黑箱试抽磁盘命中、惰性预热、场景投递、四层编码与客户端阶段耗时 | 支持 `--log`、`--client-log`、`--round`（含 `session`）、`--baseline`、`--csv`、`--report`、`--evidence` |
 | [`read_loot_probability_save.py`](diagnostics/read_loot_probability_save.py) | 扫描 `<world>/data/unsuspiciousblock/loot_cache/` 的测量与黑箱试抽分区，输出格式版本、桶分布与按表汇总 | 支持显式缓存目录、`--table` 展开条目、`--show-items` 展开逐签名与来源概率 |
 

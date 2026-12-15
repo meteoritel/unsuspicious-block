@@ -65,8 +65,6 @@ public final class LootProbe {
         modifiers.register("deep_paths", () -> DeepPaths.CODEC);
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
         modifiers.register("fallback_draws", () -> FallbackDraws.CODEC);
-        modifiers.register("personal_clear", () -> PersonalClear.CODEC);
-        LootSemanticsRegistry.registerPersonal(new PersonalClear.Provider());
         modifiers.register("spi_append", () -> SpiAppend.CODEC);
         LootSemanticsRegistry.registerModifier(new SpiAppend.Provider());
         modifiers.register("evolution", () -> EvolutionModifier.CODEC);

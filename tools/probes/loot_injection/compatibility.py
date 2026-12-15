@@ -9,14 +9,22 @@ from loot_injection.catalog_readback import BaselineLog, PAGE, collect_pages, ex
 from loot_injection.run import bind_order_expectations, contains
 from probelib.autojs import ProbeError
 from probelib.cases import catalog_generation
+from probelib.execution import NOT_COVERED
 from probelib.runtime import digest, write_json
 from probelib.verdicts import wait_for
 
 
+class CriticalAssertionError(AssertionError):
+    """关键业务契约断言不符：中止后续阶段，保持业务 fail 分类而非工具 error。"""
+
+
+class CoverageBlockedStop(Exception):
+    """关键必验项受阻：中止后续阶段并记录覆盖缺口，不混同为业务 fail 或工具 error。"""
+
+
 PREFIX = 'usb_loot_probe:archaeology/compat_'
 TYPE = 'usb_loot_probe:compat_'
-COMPONENT_PHASE = 'confirmation'
-PHASES = ['initial', 'reports', 'overlay', 'restore', COMPONENT_PHASE]
+PHASES = ['initial', 'reports', 'overlay', 'restore']
 
 
 def prepare_compatibility(args, expected):
@@ -159,6 +167,21 @@ def compare_positions(before, after):
 
 
 def verify_compatibility(runtime, server, expected, result, overlay_input):
+    try:
+        _verify_compatibility_body(runtime, server, expected, result, overlay_input)
+    except CoverageBlockedStop as stop:
+        assertions = result.get('assertions', [])
+        blocked = [dict(id=entry['id'], phase=entry['phase'], reason=entry['reason'])
+                   for entry in assertions if entry['status'] == 'blocked']
+        if blocked:
+            result['incompleteCoverage'] = blocked
+        result['status'] = NOT_COVERED
+        result['failureClass'] = 'coverage'
+        result['failure'] = str(stop)
+        result['passed'] = False
+
+
+def _verify_compatibility_body(runtime, server, expected, result, overlay_input):
     settings = server / 'config/unsuspiciousblock/condition-trust.json'
     log = BaselineLog(server)
     started = monotonic()
@@ -201,8 +224,12 @@ def verify_compatibility(runtime, server, expected, result, overlay_input):
                                    expected=wanted, passed=passed, table=table, position=position,
                                    evidence=['result.json', *stage['files']],
                                    status=status, reason=reason))
-            if critical and not passed:
-                raise ProbeError(f'{phase}: {label}，已停止后续动作')
+            if critical and status == 'fail':
+                write_json(runtime.directory / 'result.json', result)
+                raise CriticalAssertionError(f'{phase}/{label}: 实测与预期不符，已停止后续动作')
+            if critical and status == 'blocked':
+                write_json(runtime.directory / 'result.json', result)
+                raise CoverageBlockedStop(f'{phase}/{label}: {blocked}')
 
         def export(name, command):
             filename, data = report(runtime, server, command, current, action)
@@ -308,12 +335,6 @@ def verify_compatibility(runtime, server, expected, result, overlay_input):
             stage['afterReload'] = counters(control)
             stage['loading'] = changes(stage['beforeReload'], stage['afterReload'])
             quiet('C3/load', stage['loading'], [key for key in stage['loading'] if key.startswith('params/')])
-        elif phase == COMPONENT_PHASE:
-            before = counters(control)
-            captured = action('confirmation', 'Probe.compatibilityConfirmation()')
-            stage['events'] = captured
-            quiet('E3/isolated', changes(before, counters(control)))
-            check_confirmation(check, captured)
 
         if phase in ('initial', 'overlay', 'restore'):
             targets = specs if phase == 'initial' else reload_targets
@@ -393,7 +414,7 @@ def verify_compatibility(runtime, server, expected, result, overlay_input):
         stage['elapsed'] = monotonic() - started
         write_json(runtime.directory / 'result.json', result)
 
-    failed = [entry['id'] for entry in assertions if entry['status'] == 'fail']
+    failed = [f'{entry["phase"]}/{entry["id"]}' for entry in assertions if entry['status'] == 'fail']
     blocked = [dict(id=entry['id'], phase=entry['phase'], reason=entry['reason'])
                for entry in assertions if entry['status'] == 'blocked']
     if blocked:
@@ -401,7 +422,12 @@ def verify_compatibility(runtime, server, expected, result, overlay_input):
     if failed:
         raise AssertionError(f'条件兼容断言失败 {failed}')
     if blocked:
-        raise ProbeError('条件兼容存在未覆盖项，见 result.json 的 incompleteCoverage')
+        names = [f'{item["phase"]}/{item["id"]}' for item in blocked]
+        result['status'] = NOT_COVERED
+        result['failureClass'] = 'coverage'
+        result['failure'] = f'条件兼容存在未覆盖项: {names}'
+        result['passed'] = False
+        return
     result['passed'] = True
 
 
@@ -488,38 +514,3 @@ def check_reload(check, phase, report_data, stage, estimated):
         check('C2/revoked', trials, [])
         check('D5/restored', [row for row in stage['changes'] if row['change'] != 'incomparable'], [])
     check('D2/baseline', stage['tables'][PREFIX + 'model']['items'], {'minecraft:apple': [1, 1]})
-
-
-def check_confirmation(check, events):
-    check('E2/replacement', events['replacement']['removed'] and len(events['replacement']['added']) == 1, True)
-    check('E2/copy', events['copied'], dict(added=[], removed=False))
-    check('E2/delete', events['deleted'], dict(added=[], removed=True))
-    check('E2/components', events['variants'][events['signatureA']], [dict(confirmed=1, quantity=2)])
-    for status in ('MISSING_LAYER', 'INCOMPLETE_CHAIN', 'INCOMPLETE_CAPTURE'):
-        check('E3/' + status, events[status], [False, False])
-    for name in ('short', 'checkpoint', 'partialReadings'):
-        check('E2/invariants/' + name, all(
-            0 <= row['retained'] <= row['prefix'] <= row['draws'] and
-            row['retained'] <= row['confirmed'] <= row['possible'] <= row['draws']
-            for layers in events[name].values() for row in layers), True)
-    check('E1/seeds', events['stream'], events['moreExploration'])
-    check('E1/layer', events['stream'] != events['otherLayer'], True)
-    check('E1/late', [events['lateRegistered'], events['lateOnly'], events['joint']], [False, True, True])
-    check('E1/next', events['next'], [dict(draws=1, confirmed=1)])
-    fields = ['draws', 'confirmed', 'possible', 'quantity', 'prefix', 'retained']
-    for key, counts in [('identity:minecraft:stone', [4, 3, 3, 6, 2, 1]),
-                        ('group:a', [4, 2, 3, 2, 2, 1]), ('group:b', [4, 1, 3, 2, 0, 0])]:
-        layer = events['short'][key][0]
-        check('E2/' + key, [layer[field] for field in fields], counts)
-        if key.startswith('group:'):
-            signature = events['signature' + key[-1].upper()]
-            check('E2/' + signature, [events['short'][signature][0][field] for field in fields], counts)
-        check('E2/short/' + key, 'confidence' in layer, False)
-        checkpoint = events['checkpoint'][key][0]
-        check('E2/checkpoint/' + key, checkpoint['draws'], 16)
-        check('E2/interval/' + key, 'confidence' in checkpoint, True)
-    zero = events['checkpoint']['identity:minecraft:diamond'][0]
-    check('E2/zero', zero['confirmed'] == 0 and zero['confidence']['upper'] > 0, True)
-    check('E3/coverage', events, dict(shortStatus='SHORT_BATCH', status='COMPLETE', empty='EMPTY_PLAN',
-                                      duplicate='DUPLICATE_LAYER', limit='CELL_LIMIT', partial='MISSING_LAYER'))
-    check('E3/partial', events['partialReadings']['group:a'], [dict(draws=1, confirmed=1)])

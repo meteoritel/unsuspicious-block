@@ -1,94 +1,122 @@
 # 探针使用与诊断指南
 
-本指南说明 NeoForge 探针的授权、运行与诊断。新增或修改探针见[探针编写指南](probe-authoring.md)。会话架构、素材入口和选跑矩阵见[探针工具](../../tools/probes/README.md)。
+本指南说明探针的授权边界、统一入口、运行产物落点、一页判读顺序及故障排查。新增或修改探针见[探针编写指南](probe-authoring.md)。会话架构、素材入口和选跑矩阵见[探针工具](../../tools/probes/README.md)。
 
-## 1. 授权与工具选择
+## 1. 授权与统一入口落点
 
-Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探针调用授权」：
+Agent 调用任何探针前，须严格遵守仓库根目录 `AGENTS.md` 中的「探针调用授权」：
 
-- 未获用户明确授权时，禁止主动执行探针脚本或启动带探针的游戏进程。
-- 已获授权时，仅在用户允许范围内执行，并在完成后准确报告运行范围、截图路径与断言结果。
-- 启动前按下列步骤设计和审查本次探针。
+- 仅当**当前轮次内**用户明确授权时才允许启动探针脚本或带探针的游戏进程，不沿用上一轮授权。
+- 已获授权时仅在允许范围内运行，并在完成后如实报告运行范围、产物路径、断言结论、日志异常与覆盖缺口。
+- 测试途中发现会导致崩溃的致命 bug 时，立即停止全部后续工作并向用户报告。
 
-| 探针形态 | 存放位置 | 用途与生命周期 |
-|---|---|---|
-| **核心回归探针** | [`tools/probes/`](../../tools/probes/README.md) | 覆盖主链路记账、同步、持久化与关键视口；随代码长期演进并纳入 Git |
-| **战利品数据流探针** | [`tools/probes/loot_injection/`](../../tools/probes/loot_injection/README.md) | 从主入口运行 GLM、真实抽取、宿主场景和考古笔记概率验证，按需采集 Spark |
-| **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、Wiki 界面截图、JEI 配方卡片 |
-| **可复用专项巡检模板** | [`run.py inspect-tooltips`](../../tools/probes/README.md#命令日志与素材) | 纯检查全部物品 Tooltip 双语文案、色值、像素行宽与真实容器悬停 PNG |
-| **性能基准** | [`run.py benchmark`](../../tools/probes/README.md#性能基准) | 单独采集真实负载并比较同口径原始记录 |
-| **临时诊断 / 截图探针** | `.local/probes/scripts/` | 修改后定向验证 UI、切换语言截多图、排查崩溃 |
+全部探针均从唯一入口 `tools/probes/run.py` 启动，禁止绕过统一入口直接拼装零散运行目录或跳过结果发布器：
 
-### 实机验收步骤
+| 探针入口 | 职责与生命周期 |
+| --- | --- |
+| `run.py --only / --suite` | 核心功能回归与 Wiki 素材采集；登记于 [`selection.py`](../../tools/probes/probelib/selection.py) |
+| `run.py env --init / --show` | 生成或核对 `.local/probes.json` 本地环境配置契约 |
+| `run.py loot-injection` | 战利品数据流、GLM、条件兼容、真实抽取、Lootr 宿主与 Fabric 节点校验，见[战利品数据流探针](../../tools/probes/loot_injection/README.md) |
+| `run.py inspect-tooltips` | 单会话热切双语、真实服务端同步与容器槽位真实悬停 Tooltip 巡检 |
+| `run.py benchmark` | 独立性能基准采样与离线同口径对照 |
+| `.local/probes/scripts/` | 仅用于一次性临时诊断或定向截图；若需长期保留，按[探针编写指南](probe-authoring.md)收编入主入口 |
 
-1. **真实链路。** 从玩家输入、真实宿主和数据包进入，观察实际开奖、领取、回包和界面变化。GUI 可使用 F2 保存游戏帧，同时配合双端日志或只读状态补足截图之外的信息。发现替换核心路径、直接写入被测结果、用实现回显自证的步骤时删除，并核对它的调用方。完成时，每个实际结果都能追溯到对应的外部动作。
-2. **证据先于结论。** 保留原始返回值、耗时、进程输出（含 stderr）、HTTP 状态和响应头、错误内容、相关日志增量及前后状态。截图、日志与结构化结果使用同一运行目录。报告单列「非预期现象与副作用」，引用实际读数或帧。PASS／FAIL 仅用作索引。完成时，每项结论和异常都有可复核的证据链接。
-3. **复合采集，串行收敛。** 同一构建、模组配置和世界尽量共用一次会话。一张复合表覆盖能共享准备步骤的路径，一次轻量查询采齐同一修订的关联状态。读完本轮证据后才启动下钻，只补缺失的观察。完成时，每个后续调用都对应已定位的证据缺口。
+### 实机验收原则
+
+1. **真实链路。** 从玩家输入、真实宿主与数据包进入，观察实际开奖、领取、网络回包和活动界面。删除替换核心路径、伪造全局钩子/网络包、或用实现回显自证的步骤，使每个结果都能追溯到真实外部动作。
+2. **证据先于结论。** 原始返回值、耗时、分端日志与 stderr、RPC 轨迹、错误内容及前后帧保存在同一运行目录。`PASS` / `FAIL` 仅作索引，每个结论与异常均须附可复核的原始证据链接。
+3. **高密度复用，串行收敛。** 同构建、同模组配置尽量共用一次会话，通过正交多池复合 Debug 表与单页只读批量查询在单次调用获取完整信息。禁止把多个弱相关独立任务简单串行拼接在易碎 UI 状态上伪装成高密度调用。
 
 ## 2. 环境准备与快速校验
 
 首次在本机运行探针前完成以下步骤：
 
-1. **构建宿主 JAR 与 Manifest**：从远程 Maven 解析固定的 UI Kit 版本，运行 `./gradlew.bat build writeProbeArtifact --no-daemon` 生成 `build/probes/artifact.json`。
-2. **本地探针配置**。运行 `python tools/probes/run.py env --init` 生成 `.local/probes.json`（或复制 [`config.example.json`](../../tools/probes/config.example.json)），接受 Minecraft EULA 后设置 `"acceptEula": true`。配置契约见 `ProbeEnvironment`（含 `java`、`heapGib` 等键，未知键会在启动期拒绝）。所选用例需要 AutoJS 时，将 AutoJS 和 Rhino 的 NeoForge JAR 放入 `.local/probes/dependences/`，并在 `autojsJar` 与 `rhinoJar` 填入各自的绝对路径；需覆盖默认 JVM 或堆上限时设置 `java` 与 `heapGib`（或使用命令行 `--heap-gib`）。
-3. **后台客户端**：Windows 在本地配置设置 `"background": true`，或命令行传入 `--background`。客户端在独立 desktop 内渲染，主桌面与系统鼠标保持原有归属；运行结果见 `manifest.json` 的 `desktop` 字段。
-4. **检查端口与配置**。游戏服务端使用 `gamePort`，默认 25575。声明 AutoJS 的端独占对应 MCP 端口，服务端默认 25585，客户端默认 25586。选定端口须互异且空闲。可用 `python tools/probes/run.py env --show` 查看各键的最终生效值与来源。
+1. **构建宿主 JAR 与 Manifest**：运行 `./gradlew.bat build writeProbeArtifact --no-daemon` 生成 `build/probes/artifact.json`。
+2. **本地探针配置**：运行 `python tools/probes/run.py env --init` 生成 `.local/probes.json`（或复制 [`config.example.json`](../../tools/probes/config.example.json)），接受 Minecraft EULA 后设置 `"acceptEula": true`。需要 AutoJS 时填写 `autojsJar` 与 `rhinoJar` 绝对路径；按需设置 `java`、`heapGib` 与 `sparkJar`。未知配置键会在启动期拒绝。
+3. **后台客户端**：Windows 设置 `"background": true` 或传 `--background`，在独立 desktop 内渲染客户端，不抢占主桌面与鼠标。
+4. **端口与离线干跑**：游戏端口默认 `25575`，服务端/客户端 AutoJS MCP 端口默认 `25585` / `25586`，三者须互异且空闲。
 
-需要 Spark 剖析时，在本地配置的 `sparkJar` 填入 NeoForge Spark JAR 的绝对路径。运行器校验模组 ID，将 Spark 装入会话声明的各端，并在 `manifest.json` 的 `profilingDependencies` 记录实际 JAR 和 SHA-256。空值适用于无需 Spark 的会话。
-
-快速干跑验证配置与产物配对（不启动游戏进程）：
+纯离线干跑与静态门禁（不启动游戏 JVM）：
 
 ```powershell
+python tools/checks/check-probes.py
 python tools/probes/run.py env --show
 python tools/probes/run.py --list
 python tools/probes/run.py --validate --only runtime-artifact
+python tools/probes/run.py loot-injection --plan
 ```
 
-### 运行目录与证据
+## 3. 统一运行产物落点与退出码契约
 
-核心回归、战利品专项、性能采样、Tooltip 巡检和临时诊断统一在 `.local/probes/runs/` 下创建新目录。每个会话持有自己的游戏配置、世界、模组副本、日志和截图。默认按时间命名。要给本轮指定名称，从仓库根目录传入 `--run-dir .local/probes/runs/<名称>`，选择尚不存在的子目录。相对路径以命令的工作目录为准。
+全部探针入口（常规回归、战利品单场景、多场景批次、`fabric-nodes`、`relics-unified`、`observation`、`observation-mods`、`hosts`、`benchmark`、`inspect-tooltips`）统一经 [`workspace.py`](../../tools/probes/probelib/workspace.py) 在 `.local/probes/runs/<运行目录>/` 下创建尚不存在的新目录：
 
-临时脚本和夹具放在 `.local/probes/scripts/`。需要留存整轮证据时，保留运行目录并在任务归档中引用它。用于发布的截图从该目录挑选后再复制到对应素材目录。可在 IDEA 中把 `.local/probes/runs/` 标为 **Excluded**，避免项目分析索引运行文件。
+- 通过 `--run-dir .local/probes/runs/<名称>`（战利品入口同时支持别名 `--output`）显式命名本轮目录；若目标目录已存在，运行器在任何写入或启动前直接拒绝并保持原目录不变。
+- `loot-injection --scenario` 在 `--plan` 与真实执行阶段共用重名预检，重复具名场景立即返回非零诊断，不建目录、不启动 Gradle/JVM。
+- 单次会话终态由 [`execution.py`](../../tools/probes/probelib/execution.py)（`ExecutionResult`）经同目录临时文件原子替换写入主记录（`probe-run.json`、`result.json`、`batch.json`、`benchmark.json` 或 `tooltip-report.json`），同时保存 `manifest.json`、分端 `.log` / `.err.log`、精简请求摘要的 RPC `.jsonl` 与 PNG，并派生固定四块式 `index.html` 与规范 `junit.xml`。
+- 多场景批次在初始化后立即写入 `batch.json`，每完成或阻断一项即原子更新索引与相对链接；遇工具错误中断时，未跑尾项记录为 `status="skipped"`、`executed=false` 及原因，并在 JUnit 中准确输出 `<skipped>`。
 
-## 3. 运行核心回归探针
+退出码与可验收性契约：
 
-`tools/probes/run.py` 串联「配置校验 → 运行目录准备 → 专用服务端 → 客户端 → `probe-run.json` 断言与 PNG 证据输出」。已有最新构建时传 `--artifact build/probes/artifact.json` 可跳过重复 Gradle 编译：
+- **`0`**：选定用例无 `fail` 且无 `error`（可能含 `skipped` / `not_covered`）。**退出码 `0` 不等于全部具备有效证据，存在必验覆盖缺口（`acceptable: false`）时不可直接结案。**
+- **`1`**：发生业务断言失败（`fail`）。
+- **`2`**：发生配置、准备、重名/目录冲突、MCP 协议、采集、报告生成或清理错误（`error`）。当业务失败与清理错误并存时，机器退出码保持 `2`，同时在 `primaryStatus` / `primaryFailure` 完整保留首发业务失败。
+
+## 4. 一页判读顺序与专用解析工具
+
+审查任何一次探针运行产物时，按固定四块顺序核对，区分**结构化校验输出、分端运行日志、玩家界面截图**各自不可替代的分工：
+
+1. **改动结果**：先核对输入清单、独立预期、实际值、精确差异字段路径与正式动作链；确认结论来自真实运行输出而非自证常量。
+2. **日志异常**：核对分端日志与 stderr 的顺序扫描结果（未知 `WARN`/`ERROR` 置顶并附文件、行号与字节偏移；已知环境噪音折叠但保留原文；跨重载代次或重启的日志不串接到同一动作）。未知 `ERROR` 不自动改为业务失败，但必须逐条确认根因。
+3. **玩家界面**：按动作核对前后帧截图、元数据及可自动判定的文本/布局硬约束（未翻译键、未替换占位符、内部枚举与普通模式技术 ID 泄漏）；视觉美观、文案自然度与交互易发现性保持人工复核，不以 PNG 存在替代审阅。
+4. **缺口**：分列未执行（`skipped`）、不可适用/未覆盖（`not_covered` / `blocked`）、证据中断（缺目标/缺 Tooltip/缺日志/崩溃报告）与清理错误（`cleanupErrors`）。
+
+### Agent 专用机械解析工具（避免读取大日志撑爆上下文）
+
+Agent 核对运行产物时，优先调用 [`tools/diagnostics/probe_digest.py`](../../tools/diagnostics/probe_digest.py) 获取紧凑摘要，再按需凭字节偏移或聚类 ID 拉取最小切片，避免直接整份读取原始 `.log` 或 `.jsonl`：
 
 ```powershell
-# 运行指定核心用例
-python tools/probes/run.py --background --artifact build/probes/artifact.json --only scan-take-journal --only journal-viewport
-python tools/probes/run.py --background --artifact build/probes/artifact.json --only recipe-card-export
+# 输出单屏四块摘要（含状态、差异路径、未知异常聚类与字节区间、截图元数据与缺口）
+python tools/diagnostics/probe_digest.py summary .local/probes/runs/<run_dir>
 
-# 运行考古笔记目录专项或日常核心集合
-python tools/probes/run.py --background --suite journal-catalog
-python tools/probes/run.py --background --suite core
+# 隐性异常与假绿灯快筛（检出退出码 0 旁潜伏的 ERROR、缺卡、文本告警、缺口或崩溃返回 1）
+python tools/diagnostics/probe_digest.py triage .local/probes/runs/<run_dir>
 
-# 使用同一发布物运行全部非资产、非手动的自动功能回归
-python tools/probes/run.py --background --artifact build/probes/artifact.json --suite all
+# 按聚类 ID、精确字节偏移或 RPC 序号拉取最小原文切片（自动解包嵌套 JSONL）
+python tools/diagnostics/probe_digest.py slice .local/probes/runs/<run_dir> --cluster <cluster_id>
+python tools/diagnostics/probe_digest.py slice .local/probes/runs/<run_dir> --file <rel> --byte-offset <off> --bytes <len>
+python tools/diagnostics/probe_digest.py slice .local/probes/runs/<run_dir> --rpc-id <id_or_action>
 ```
 
-判定与输出约定：
+## 5. 常用运行命令
 
-- 退出码：`0` 为选定用例全通过或仅有 skipped/not_covered，`1` 为业务断言失败，`2` 为配置、准备、MCP 协议、动作未完成、截图采集或清理错误；任一项 error 或清理失败优先于 fail。
-- 判定源为 `probe-run.json`（专项命令分别为 `result.json`、`benchmark.json` 或 `tooltip-report.json`）。每个会话目录保存 `manifest.json`、分离的标准输出 `.log` 与标准错误 `.err.log`、RPC 记录 `.jsonl` 与 PNG，统一派生 `index.html` 与 `junit.xml`。
-- 定向选跑映射表与核心用例职责见[核心探针](../../tools/probes/README.md)。
+```powershell
+# 运行指定核心用例或共享会话的笔记 UI 集合
+python tools/probes/run.py --background --artifact build/probes/artifact.json --only scan-take-journal --only journal-viewport
+python tools/probes/run.py --background --artifact build/probes/artifact.json --suite journal-ui
+python tools/probes/run.py --background --artifact build/probes/artifact.json --suite core
+python tools/probes/run.py --background --artifact build/probes/artifact.json --suite all
 
-运行时显式选择套件或用例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。发布用素材通过 `--suite assets` 或明确的用例 ID 获取。[命令日志与素材](../../tools/probes/README.md#命令日志与素材)
+# 运行战利品数据流正交复合场景或批次
+python tools/probes/run.py loot-injection --background --scenario semantic-matrix
+python tools/probes/run.py loot-injection --background --run-dir .local/probes/runs/batch-check --scenario fixture --scenario joint-input
 
-探针场景、动作、判定和清理的编写方式见[探针编写指南](probe-authoring.md)。
+# 单会话双语 Tooltip 巡检
+python tools/probes/run.py inspect-tooltips --background --artifact build/probes/artifact.json --lang both
+```
 
-## 4. 常见故障排查
+## 6. 常见故障排查
 
 | 现象 | 排查重点 |
-|---|---|
-| `Port ... already in use` | 检查是否有上一次异常退出的 `java.exe` 残留占用 `25575 / 25585 / 25586`，清理后再启动 |
+| --- | --- |
+| `Port ... already in use` | 检查是否有上一次异常退出的 `java.exe` 残留占用 `25575 / 25585 / 25586` |
 | `宿主发布 JAR 未内嵌 kit` 或版本不一致 | 重新执行 `./gradlew.bat build writeProbeArtifact --no-daemon` 更新 `build/probes/artifact.json` |
 | `eval_js` 超时断开 | 核对脚本是否在单次 `eval_js` 内执行了 `.join()`、重型资源重载或死循环 |
-| 客户端启动即退出 | 检查运行目录下的客户端进程日志、`acceptEula` 配置，以及桌面/OpenGL 会话是否可用 |
+| 客户端启动即退出 | 先跑 `probe_digest.py summary <run_dir>` 定位日志异常聚类，再核对 `acceptEula` 与桌面/OpenGL 环境 |
 
-## 5. 相关文档
+## 7. 相关文档
 
+- [探针编写指南](probe-authoring.md)
 - [核心探针（套件结构与用例矩阵）](../../tools/probes/README.md)
+- [战利品数据流探针](../../tools/probes/loot_injection/README.md)
 - [开发流程](development.md)
 - [仓库工具](../../tools/README.md)
-- [UI Kit 宿主接入](../dev/internals/ui-kit-api.md)

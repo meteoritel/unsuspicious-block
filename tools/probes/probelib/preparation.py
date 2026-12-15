@@ -57,7 +57,7 @@ def build_key(root, arguments, host_sha, java):
     return hashlib.sha256(json.dumps([arguments, host_sha, sources, env], sort_keys=True).encode()).hexdigest()
 
 
-def read_launch(directory, sides, minecraft, version, recipe_cards):
+def read_launch(directory, sides, minecraft, version, recipe_cards, *, repo_name=None):
     launch = json.loads((directory / 'launch.json').read_text(encoding='utf-8'))
     if (minecraft, version) != (launch['minecraft'], launch['neoforge']):
         raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
@@ -70,7 +70,8 @@ def read_launch(directory, sides, minecraft, version, recipe_cards):
                 raise ProbeError(f'缺少启动材料: {path}')
     for path in directory.glob('*Classpath.txt'):
         text = path.read_text(encoding='utf-8').replace('\\\\', '/').replace('\\', '/')
-        if '/classes/java/main' in text or '/resources/main' in text or 'unsuspiciousBlock-1.21.1-multi/neoforge/build' in text:
+        repo_build = f'{repo_name}/neoforge/build' if repo_name else '/neoforge/build'
+        if '/classes/java/main' in text or '/resources/main' in text or repo_build in text:
             raise ProbeError(f'运行面混入宿主源码: {path}')
     if recipe_cards:
         validate_mod_jar(Path(launch['jeiJar']), 'jei')

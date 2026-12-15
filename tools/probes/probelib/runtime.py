@@ -23,6 +23,7 @@ from .environment import (
     runtime_gradle_args,
     validate_mod_jar,
 )
+from .execution import write_json_safe
 from .metrics import Metrics
 from .preparation import PreparationBatch, digest, gradle, materialize_launch, read_launch
 from .processes import close_process, start_process
@@ -75,8 +76,7 @@ def _version_tuple(version: str) -> tuple[int, ...] | None:
 
 
 def write_json(path: Path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+    write_json_safe(path, value)
 
 
 @cache
@@ -105,6 +105,8 @@ class Runtime:
         self.batch = batch or PreparationBatch()
         self.manifest = {}
         self.history = []
+        self.archived_diagnostics = {}
+        self.archived_recoveries = {}
         self.desktop = None
         self.console = None
         self.recipe_cards = recipe_cards
@@ -146,7 +148,8 @@ class Runtime:
                                            output, recipe_cards=self.needs.recipe_cards, offline=offline)
 
             def launch_files(output):
-                launch = read_launch(output, developer_sides, host['minecraft'], launch_version, self.needs.recipe_cards)
+                launch = read_launch(output, developer_sides, host['minecraft'], launch_version,
+                                     self.needs.recipe_cards, repo_name=self.root.name)
                 files = [path for path in output.iterdir() if path.is_file()]
                 files.append(Path(launch['java']))
                 if self.needs.recipe_cards:
@@ -157,7 +160,7 @@ class Runtime:
             if source != launch_dir:
                 materialize_launch(source, launch_dir)
             self.launch = read_launch(launch_dir, developer_sides, host['minecraft'], launch_version,
-                                      self.needs.recipe_cards)
+                                      self.needs.recipe_cards, repo_name=self.root.name)
         if installed_server is not None:
             installed = self.installed_launch(installed_server, launch_dir, host['minecraft'], launch_version)
             self.launch = installed | self.launch
@@ -237,10 +240,11 @@ class Runtime:
                 if digest(game / 'mods' / jar.name) != entry['sha256']:
                     raise ProbeError(f'复制期间发布物变化: {jar}')
             if scripted:
+                # 关闭整段脚本源码回显，改由 AutoJS RPC JSONL 记录精简请求摘要。
                 write_json(game / 'config/autojs.json', dict(enabled=True, unrestricted=True,
                            bindAddress='127.0.0.1', port=self.config[f'{side}McpPort'],
                            enableServerSide=True, enableClientSide=True, evalTimeoutMs=3000,
-                           maxResultChars=100000, logEval=True))
+                           maxResultChars=100000, logEval=False))
         server = self.directory / 'server'
         server.mkdir(exist_ok=True)
         view_distance = 9 if self.needs.wiki_desert else 3
@@ -361,8 +365,14 @@ class Runtime:
         except BaseException:
             output.close()
             error_output.close()
-            self.outputs.pop(side)
-            self.error_outputs.pop(side)
+            self.outputs.pop(side, None)
+            self.error_outputs.pop(side, None)
+            if side == 'client' and self.desktop is not None and side not in self.processes:
+                try:
+                    self.desktop.close()
+                except OSError:
+                    pass
+                self.desktop = None
             raise
         self.metrics.game_jvms += 1
         self.processes[side] = process
@@ -409,16 +419,19 @@ class Runtime:
                 raise ProbeError(f'{side} 游戏异常中止：退出码 {process.returncode}，日志 {log}，崩溃报告 {reports}')
 
     def capture_shutdown_stack(self, entry):
-        path = self.directory / 'server-shutdown-jstack.txt'
-        entry['shutdownJstack'] = str(path)
+        path = self.directory / f'server-shutdown-jstack-{entry["pid"]}-{time.time_ns()}.txt'
+        entry['shutdownJstack'] = path.name
         try:
-            java = Path(shutil.which(entry['argv'][0])).resolve()
+            resolved = shutil.which(entry['argv'][0])
+            if resolved is None:
+                raise ProbeError(f'无法定位用于采集 jstack 的 java 可执行文件: {entry["argv"][0]}')
+            java = Path(resolved).resolve()
             jstack = java.with_name('jstack' + java.suffix)
             with path.open('wb') as output:
                 result = subprocess.run([str(jstack), '-l', str(entry['pid'])],
                                         stdout=output, stderr=subprocess.STDOUT, timeout=12)
             entry['shutdownJstackExitCode'] = result.returncode
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except (OSError, ProbeError, subprocess.TimeoutExpired) as error:
             entry['shutdownJstackError'] = str(error)
 
     def stop(self, side: str):
@@ -455,14 +468,23 @@ class Runtime:
             try:
                 entry['terminatedProcessTree'] = close_process(process)
             finally:
-                self.outputs.pop(side).close()
-                self.error_outputs.pop(side).close()
-                self.controls.pop(side, None)
-                self.processes.pop(side)
+                for stream_map in (self.outputs, self.error_outputs):
+                    stream = stream_map.pop(side, None)
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                control = self.controls.pop(side, None)
+                if control is not None:
+                    self.archived_diagnostics.setdefault(side, []).extend(control.diagnostics)
+                    self.archived_recoveries.setdefault(side, []).extend(control.recoveries)
+                self.processes.pop(side, None)
                 if side == 'server':
                     self.console = None
                 entry['exitCode'] = process.returncode
-                write_json(self.directory / 'manifest.json', self.manifest)
+                if self.manifest:
+                    write_json(self.directory / 'manifest.json', self.manifest)
         if forced:
             stack = f'，线程栈 {entry["shutdownJstack"]}' if 'shutdownJstack' in entry else ''
             raise ProbeError(f'{side} 未正常退出，已终止自有 PID {process.pid}{stack}')
@@ -485,11 +507,12 @@ class Runtime:
     def close(self):
         with self.metrics.measure('cleanup'):
             errors = self._close()
-        self.manifest['metrics'] = self.metrics.summary()
-        try:
-            write_json(self.directory / 'manifest.json', self.manifest)
-        except OSError as error:
-            errors.append(str(error))
+        if self.manifest:
+            self.manifest['metrics'] = self.metrics.summary()
+            try:
+                write_json(self.directory / 'manifest.json', self.manifest)
+            except OSError as error:
+                errors.append(str(error))
         return errors
 
     def _close(self):

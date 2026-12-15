@@ -12,7 +12,6 @@ import com.meteorite.unsuspiciousblock.core.pan.ShimmerPlacement;
 import com.meteorite.unsuspiciousblock.core.pan.ShimmerSpawnService;
 import com.meteorite.unsuspiciousblock.core.pan.ShimmerSpawnService.SpawnTrigger;
 import com.meteorite.unsuspiciousblock.core.pan.variant.ShimmerVariants;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -90,9 +89,10 @@ public final class PanningProbe {
         var nearest = new BlockPos(5, 100, 8);
         var far = new BlockPos(8, 100, 8);
         BlockPos seam = null;
+        // 传入中性谓词，不将预期 X=15 坐标编码进筛选条件，由采样器自主定位区块接缝水面。
         for (int seed = 0; seed < 32 && seam == null; seed++) {
             seam = ShimmerPlacement.wanderForSurface(level, RandomSource.create(seed), chunk, variant, 101,
-                    pos -> pos.getX() == 15);
+                    pos -> true);
         }
         for (var pos : List.of(center, blocked, nearest, far)) {
             level.setBlock(pos, Blocks.WATER.defaultBlockState(), 2);
@@ -117,7 +117,6 @@ public final class PanningProbe {
         ledger.register(expired, EXPIRY_POS, Source.NATURAL, variant.id(), now + 3);
         var result = new LinkedHashMap<String, Object>();
         result.put("edge", seam == null ? null : seam.getX());
-        result.put("defaultChance", Services.PANNING_CONFIG.getGoldPanRegenerationChance());
         result.put("regenerated", specialAfter == specialBefore + 1);
         result.put("nearest", reward != null && reward.getAnchorPos().equals(nearest));
         result.put("specialRegistered", reward != null && ledger.isOccupied(reward.getAnchorPos()));

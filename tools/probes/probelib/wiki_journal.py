@@ -143,9 +143,9 @@ def journal_screenshot(case):
     river_name = label('biome.minecraft.river')
     river = next((node for node in case.stable_layout()['nodes'] if node['visible'] and node['text'] == river_name
                   and node['clip']['width'] > 0 and node['clip']['height'] > 0), None)
-    if river is not None:
-        click_node_center(case, river)
-        wait_for_probabilities(case, RIVER_TABLE)
+    case.equal('宽屏场景存在可见河流群系按钮', river is not None, True)
+    click_node_center(case, river)
+    wait_for_probabilities(case, RIVER_TABLE)
     capture('workbench')
     case.action('client', f'Probe.key({ESCAPE}, 0)')
 
@@ -156,5 +156,8 @@ def journal_screenshot(case):
     preferred = ('sheaf_pottery_sherd', 'ancient_coin', 'clay_ball')
     case.click(next((key for key in keys if any(item in key for item in preferred)), keys[0]))
     capture('item-detail')
-    case.check('journal-screens', [frame['relative'] for frame in case.record['screenshots']], list(files.values()),
-               actions=captures)
+    saved_on_disk = sorted(
+        filename for filename in files.values()
+        if (case.runtime.directory / filename).is_file() and (case.runtime.directory / filename).stat().st_size > 0
+    )
+    case.check('journal-screens', saved_on_disk, sorted(files.values()), actions=captures)

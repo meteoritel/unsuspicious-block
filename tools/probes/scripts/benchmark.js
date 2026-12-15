@@ -61,19 +61,19 @@ Probe.simulationWorkload = function(tableIds) {
 };
 
 Probe.ledgerSample = function(entries) {
-    var server = this.server(), level = server.overworld(), data = server.getWorldData().overworldData();
+    var server = this.server(), level = server.overworld();
     var Ledger = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger');
     var source = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger$Source');
     var variant = this.type('com.meteorite.unsuspiciousblock.core.pan.variant.ShimmerVariants').WATER_ID;
     var blocks = this.type('net.minecraft.core.BlockPos'), uuid = this.type('java.util.UUID');
-    var ledger = Ledger.of(level), now = Number(data.getGameTime()), deadline = now + 10000, ids = [];
+    var ledger = Ledger.of(level), now = Number(level.getGameTime()), deadline = now + 10000, ids = [];
     try {
         for (var index = 0; index < entries; index++) {
             var id = new uuid(531, index);
             ids.push(id);
             ledger.register(id, new blocks(1000 + index * 16, 65, 1000), source.NATURAL, variant, deadline);
         }
-        data.setGameTime(now + 1);
+        // 不篡改世界时钟，直接测量账本在当前真实时间下的读取与留存维护开销。
         var measured = this.clockSample(function() { return Ledger.of(level); });
         var retained = 0;
         for (var item = 0; item < ids.length; item++)
@@ -81,6 +81,5 @@ Probe.ledgerSample = function(entries) {
         return {ns: measured.ns, retained: retained};
     } finally {
         for (var entry = 0; entry < ids.length; entry++) ledger.unregister(ids[entry]);
-        data.setGameTime(now);
     }
 };

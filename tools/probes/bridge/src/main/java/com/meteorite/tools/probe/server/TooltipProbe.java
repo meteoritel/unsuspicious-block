@@ -2,6 +2,8 @@ package com.meteorite.tools.probe.server;
 
 import com.meteorite.tools.probe.journal.JournalSnapshot;
 import com.meteorite.unsuspiciousblock.core.block.SealedContents;
+import com.meteorite.unsuspiciousblock.core.cat.CatFavorManager;
+import com.meteorite.unsuspiciousblock.core.cat.state.CatBondLedger;
 import com.meteorite.unsuspiciousblock.core.item.HandOfCatItem;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.item.SuspiciousReaderItem;
@@ -40,6 +42,26 @@ public final class TooltipProbe {
         chest.setChanged();
         player.openMenu(state.getMenuProvider(level, pos));
         return JournalSnapshot.json(Map.of("slots", samples.keySet()));
+    }
+
+    /** 通过服务端正式猫族账本设置羁绊与九命状态，由真实 S2C 通道同步给客户端。 */
+    public static String setCatState(ServerPlayer player, int bond, int lives, boolean established) {
+        CatFavorManager.apply(player, CatBondLedger.Event.RESET);
+        if (established) {
+            CatFavorManager.apply(player, CatBondLedger.Event.ESTABLISH_RELATIONSHIP);
+            if (bond > 0) {
+                CatFavorManager.apply(player, new CatBondLedger.SetBond(bond));
+            }
+            for (int i = 0; i < lives && CatFavorManager.getNineLivesCount(player) < lives; i++) {
+                CatFavorManager.apply(player, CatBondLedger.Event.MESSENGER_GIFT);
+            }
+        }
+        CatFavorManager.sync(player);
+        var view = CatFavorManager.view(player);
+        return JournalSnapshot.json(Map.of(
+                "bond", view.getCatBond(),
+                "lives", view.getNineLivesCount(),
+                "relationship", view.isRelationshipEstablished()));
     }
 
     private static Map<String, ItemStack> samples(ServerPlayer player) {

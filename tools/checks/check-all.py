@@ -13,6 +13,7 @@ CHECKS = (
     ('isolation', 'check-isolation.py'),
     ('ui-kit', 'check-ui-kit-boundaries.py'),
     ('wiring', 'check-wiring.py'),
+    ('probes', 'check-probes.py'),
 )
 
 

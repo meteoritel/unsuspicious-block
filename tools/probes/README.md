@@ -42,7 +42,7 @@ python tools/probes/run.py inspect-tooltips --background --artifact build/probes
 
 运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非资产、非手动的自动功能用例；配方卡片等发布素材由 `--suite assets` 或 `--only recipe-card-export` 单独运行。`--validate` 输出会话计划。
 
-已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)。脚本以字面量传入 Java 类名，在关键调用点用 `@java` 标出构造器、方法的擦除签名或字段类型。门禁核对仓内声明，也识别 Python 内嵌表达式中的字面量类名。发现漂移时，运行器报告脚本行号并中止启动。每次运行命令检查一次。
+已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)（该门禁同时已并入 `tools/checks/check-all.py`）。门禁核对 Python 语法、Java `@java` 契约、环境配置键、孤儿场景 JSON、未挂接 GLM、`selection.py` 必验 `Check` 闭环、自证汇总反模式以及桥接层反射白名单。发现漂移时中止启动并报告行号。
 
 ## 战利品数据流
 
@@ -55,7 +55,7 @@ python tools/probes/run.py inspect-tooltips --background --artifact build/probes
 - 范围扫描用例在 HUD 聚焦后自动触发原版 F2，可与其余素材一起在 Windows 后台采集。考古笔记用例通过实际扫描和取物生成发掘记录，然后依次采集首页、已解锁及未解锁表、日志详情、场景、模拟装备、宽屏工作台及物品获取详情。
 - 在控制台给出的运行目录打开 `index.html`，按用例和语言打开相应 PNG 或配方清单。截图保存在编号会话目录，JEI 卡片和清单保存在对应会话的 `recipe-cards/`。选定发布素材后复制到文档图片目录。
 
-> `run.py inspect-tooltips` 检查物品 Tooltip 的双语文案、配色与行宽，输出 `tooltip-report.json`、`tooltip-report.md` 及容器槽位悬停 PNG。可用 `--lang`、`--shift` 和 `--items` 选择样本，或传 `--no-screenshots` 只采集结构化信息。[Tooltip 脚本](scripts/tooltip_inspect.js)
+> `run.py inspect-tooltips` 在单次双端会话内通过热切语言、服务端真实猫族同步与容器槽位真实悬停检查物品 Tooltip 的双语文案、配色与行宽，经 `ExecutionResult` 落盘 `tooltip-report.json`、`tooltip-report.md`、悬停 PNG 与四块式报告。可用 `--lang`、`--shift` 和 `--items` 选择样本，或传 `--no-screenshots` 只采集结构化信息。[Tooltip 脚本](scripts/tooltip_inspect.js)
 
 运行器先请求游戏正常退出，以保留存档。Windows 上 Gradle 和每个游戏进程在执行前加入本次启动的 Job Object。回收时等待仍存活的子进程退出，运行器异常退出时由系统终止 Job 中的进程。游戏进程的回收结果记入会话清单。超时后的 AutoJS 动作先查询结果，状态不明时结束实例。退出码 `0` 为选定集合通过，`1` 为业务断言失败，`2` 为配置、协议、采集或环境错误。
 
@@ -92,7 +92,7 @@ flowchart TD
     Record --> Report["JUnit XML、HTML 与日志链接"]
 ```
 
-`probelib/selection.py` 登记用例及启动需求。启动需求匹配的相邻用例可以共享会话，改写世界的用例使用独立会话。核心回归的多会话批次和多语言 Tooltip 巡检在批次内按输入指纹复用启动材料及桥接、夹具 JAR。命中时重新核对产物摘要，启动参数重定位到各自的会话目录。各会话独立保存模组副本、配置、世界、缓存和日志。独立 ModDevGradle 工程提供 Minecraft 与 NeoForge 运行材料，宿主使用指定 JAR。会话的 `manifest.json` 记录产物、夹具摘要、进程与图形环境。
+`probelib/selection.py` 登记用例及启动需求，并按 `session_key` 聚合非 `own_world` 用例以共享会话（减少非相邻用例导致的重复 JVM 启动），改写世界的用例保持独立会话。核心回归的多会话批次按输入指纹复用启动材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。隔离环境默认关闭 AutoJS `logEval` 整段脚本回显，改在 `{side}-rpc-{pid}.jsonl` 记录精简请求摘要与 `actionId`。会话的 `manifest.json` 记录产物、夹具摘要、进程与图形环境。
 
 会话结束后，`metrics` 记录阶段耗时、Gradle 调用、游戏 JVM 启动、重载命令和分端 RPC 请求及响应字节。`preparations` 标记独立准备、首次构建、复用或失效。核心入口的 `probe-run.json` 汇总整批数据。阶段耗时存在嵌套，比较总耗时使用最外层 `elapsedMs`。
 
@@ -104,9 +104,7 @@ flowchart TD
 
 UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scripts/ui_scenarios.js` 装配注册配置对应的真实 Screen。`probelib/desktop.py` 管理独立 desktop，`probelib/windows_process.py` 持有 Windows 进程树。Runtime 关闭客户端后释放 desktop。`manifest.json` 保存运行进程、退出码和 desktop 状态。
 
-`probe-run.json` 保存判定，HTML 与 JUnit 从它派生。全部探针运行入口（含 `loot-injection`、`benchmark` 与 `inspect-tooltips`）均在各自运行目录生成 `index.html` 与 `junit.xml`，并将进程标准输出（`.log`）、标准错误（`.err.log`）、RPC 交换（`.jsonl`）、静态门禁及 Spark 证据收入同一文件索引。必验项的 `actionIds` 指向实际提交，HTML 链接到对应动作或会话证据。业务通过要求每个登记的必验项完成且相等，GUI 还需目标 PNG。缺项、准备、协议或清理错误归工具错误，停止后例。清理成功时，发生业务失败的运行可继续其他用例。正常重启在同一服务端存档中进行，通过空缓存客户端验证恢复。
-
-专项会话使用 `probelib/execution.py` 的唯一结果对象落盘 `result.json` 并派生报告：状态分为 `pass`、`fail`、`error`、`skipped`、`not_covered`，退出码规则为任一项 `error` 或清理失败返回 2、否则任一项 `fail` 返回 1、其余返回 0。动作记录带 `channel`、`status`、`submittedAt`/`completedAt` 与失败分类；控制台命令与重载/重建纳入同一事件集合。
+`probe-run.json` 等主记录是唯一判定源，固定四块式 `index.html`（改动结果、日志异常、玩家界面、缺口）与规范 `junit.xml`（含 `<skipped>`）从已持久化状态派生，并由 `probelib/log_scanner.py` 统一扫描分端日志、stderr、崩溃报告与 RPC 轨迹。全部探针运行入口（含 `loot-injection`、`benchmark` 与 `inspect-tooltips`）均经 `probelib/workspace.py` 落盘至 `.local/probes/runs/<run_name>/`，由 `probelib/execution.py`（`ExecutionResult`）原子替换发布终态。状态分为 `pass`、`fail`、`error`、`skipped`、`not_covered`：任一项 `error` 或清理失败返回 `2`（同时保留 `primaryStatus`/`primaryFailure`），否则任一项 `fail` 返回 `1`，其余返回 `0`；存在必验覆盖缺口时标记 `acceptable: false`，不可仅凭退出码 `0` 结案。Agent 统一通过 [`tools/diagnostics/probe_digest.py`](../diagnostics/probe_digest.py) 读取紧凑摘要与按字节偏移切片。
 
 ## 核心用例与选择
 
@@ -117,21 +115,22 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 | `runtime-artifact` | core / server | 指定发布 JAR 来源与摘要、专用服务器加载 |
 | `scan-take-journal` | core / gui | 扫描发现与实物交付分开、主副手让位、pending、去重、双端日志；详情/奇数窗口命中与搜索保持、取消清空、代表 PNG |
 | `journal-restart` | core / gui | 正常停服与空缓存同步恢复进度、上下文、时间、备注及历史，重复登录奖励去重和详情 PNG |
-| `panning-settlement` | core / server | 正常客户端长按、会话时钟、切换目标、短按起手与释放、变体门槛和实物结算镜像 |
-| `panning-generation` | 专项 / server | 区块接缝采样、特殊再生的锚点、来源和账本 |
+| `panning-settlement` | core / server | 正常客户端长按、会话时钟、切换目标、短按释放、移开视线中断与不支持变体拒绝 |
+| `panning-generation` | 专项 / server | 区块接缝中性采样、特殊再生的锚点、来源和账本到期 |
 | `cat-player-journey` | core / server | 真实携带绑定、主人喂食受伤猫、食物/治疗/羁绊/镜像与冷却 |
-| `journal-viewport` | 专项 / gui | 窗口/GUI scale 矩阵、整数物理倍率、输入命中、阅读状态和 Tooltip PNG |
-| `ui-member-tree` | 专项 / gui | 双向 Tab、离焦字符、resize 旧释放、模态遮挡、活动右页与唯一业务 key |
-| `ui-form-bodies` | 专项 / gui | 正文输入、数字过滤、Tab reveal、管理语言草稿、配置失败/重置/取消及窄窗 PNG |
+| `journal-viewport` | 专项 / gui | 窗口/GUI scale 矩阵、窄/奇数窗输入命中、阅读状态、模态 resize 和 Tooltip PNG |
+| `ui-member-tree` | 专项 / gui | 双向 Tab、离焦字符、resize 旧释放、模态遮挡与唯一业务 key |
+| `ui-form-bodies` | 专项 / gui | 正文输入、数字过滤、Tab reveal、管理语言草稿、经 `IConfigScreenFactory` 的配置失败/重置/取消及窄窗 PNG |
 | `cat-carried-binding` | 专项 / server | 第一层标本箱绑定写回、他人身份、额外空白信物规则 |
-| `simulation-reload` | 专项 / gui | 实际场景页提交、未签发输入拒绝及重载后的场景结果 |
-| `creative-tab` | 专项 / gui | 注册标签的标题、图标与物品顺序，NeoForge 实际翻页和当前页截图 |
+| `simulation-reload` | 专项 / gui | 实际场景页提交、重载后新代次场景结果 |
+| `creative-tab` | 专项 / gui | 创造模式界面实际翻页可见本模组标签、名称、图标、非空物品与当前页截图 |
 | `journal-catalog-loading` | 专项 / gui | 冷缓存完整目录、未解锁子表的静态候选、基准回填与阅读位置 |
 | `journal-wire-cache` | 专项 / gui | 目录与压力表网络分片完整性、压缩编码及客户端磁盘缓存坏块重传恢复 |
-| `core-architecture-inventory` | 专项 / server | 标本箱、失落书页、自然骨块、陶轮及世界状态到期 |
-| `core-architecture-catalog` | 专项 / server | 组合条目、内联引用、目录重建与投影结果 |
+| `core-architecture-inventory` | 专项 / server | 标本箱主副手交付、失落书页锻造、自然骨块、陶轮及商猫卸载到期 |
+| `core-architecture-catalog` | 专项 / server | 纯服务端组合条目、内联引用、目录重建、坏分类回滚与投影结果 |
 | `merchant-trade-pool` | 专项 / server | 高权重报价与无效条目过滤 |
 | `core-architecture-storage` | 专项 / server | 商人与淘洗点旧 NBT 的一次迁移、正常停服与重启读取 |
+| `loot-parsing-ui` | 专项 / gui | 正交复合 Debug 表真实开箱/刷扫、单页批量文本/布局硬断言、GLM 计入/排除/恢复契约与自然预设覆盖 |
 | `cat-bond-command` | 手动 / server | 真实玩家进入后，经储存读回固定命令的羁绊值 |
 | `wiki-workshop-screenshot` | assets / gui | 中英工作台、Tooltip 或附魔候选、UI Kit 帧末 PNG |
 | `wiki-reader-screenshot` | assets / gui | 沙地范围扫描、埋藏物实测与自动 F2 截图 |

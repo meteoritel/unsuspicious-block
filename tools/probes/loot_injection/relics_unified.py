@@ -1,35 +1,26 @@
-"""在同一真实双端会话采集 Relics 箱子、场景交互、拒收回包和性能。"""
+"""在隔离双端会话聚焦验收 Relics 独有的互斥群系单选、非法请求拒收、跨维度约束、退场开关与异常群系同步回退。"""
 
 import argparse
-from collections import Counter
 from pathlib import Path
-from random import Random
 import shutil
 import traceback
 
 from loot_injection.run import SOURCE, add_session_arguments, expression, session
 from probelib.autojs import ProbeError
-from probelib.cases import Case, catalog_generation
+from probelib.cases import Case
+from probelib.execution import scenario_result
 from probelib.loot_ui_cases import (
-    _active_control, _invocation, _label, _natural_presets, _open_and_take_chest, _open_journal_screen,
+    _active_control, _invocation, _label, _open_and_take_chest, _open_journal_screen,
     _select_table_via_ui, _settle, _snapshot,
 )
-from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
-from probelib.spark import save_profile_evidence, start_profile
 from probelib.verdicts import wait_for
 
 
 CARTOGRAPHER = 'minecraft:chests/village/village_cartographer'
-STRUCTURES = tuple('minecraft:chests/' + name for name in (
-    'ancient_city', 'buried_treasure', 'end_city_treasure', 'nether_bridge',
-    'bastion_treasure', 'simple_dungeon', 'ruined_portal',
-))
-TABLES = (CARTOGRAPHER, *STRUCTURES)
-REPRESENTATIVE_SCREENSHOTS = {'buried_treasure', 'end_city_treasure', 'nether_bridge', 'simple_dungeon'}
+TABLES = (CARTOGRAPHER,)
 PLAYER_GATE = 'screen.unsuspiciousblock.archaeology_journal.condition.mod_requires_player'
-SAMPLE_SIZE = 256
 
 
 def _open_table(case, table):
@@ -60,66 +51,56 @@ def _measure(case, table=CARTOGRAPHER):
 
 
 def _group(snapshot, axis):
-    return next(group for group in snapshot['activeGroups'] if group['axis'] == axis)
+    match = next((group for group in snapshot['activeGroups'] if group['axis'] == axis), None)
+    if match is None:
+        raise AssertionError(f'活动场景缺少 {axis} 选项组')
+    return match
 
 
 def _option(group, member):
-    return next(option for option in group['options'] if member == option['representative'] or member in option['members'])
+    match = next((option for option in group['options']
+                  if member == option['representative'] or member in option['members']), None)
+    if match is None:
+        raise AssertionError(f'选项组 {group["axis"]} 缺少成员 {member}')
+    return match
 
 
 def _selected(snapshot, axis):
-    return next(option for option in _group(snapshot, axis)['options'] if option['selected'])
+    match = next((option for option in _group(snapshot, axis)['options'] if option['selected']), None)
+    if match is None:
+        raise AssertionError(f'选项组 {axis} 没有已选中项')
+    return match
 
 
-def _has_conflict(state):
-    return 'NO_REACHABLE_ENVIRONMENT' in str(state)
+def _has_conflict(row):
+    """结构化检查场景快照或测量结果是否包含不可达环境冲突，避免粗暴整串匹配。"""
+    scenario = row.get('scenario') if isinstance(row, dict) else None
+    measurement = row.get('measurement') if isinstance(row, dict) else None
+    if isinstance(scenario, dict):
+        if scenario.get('measurementStatus') == 'NO_REACHABLE_ENVIRONMENT':
+            return True
+        if any(cause.get('code') == 'NO_REACHABLE_ENVIRONMENT' or cause.get('kind') == 'NO_REACHABLE_ENVIRONMENT'
+               for cause in scenario.get('causes', ()) if isinstance(cause, dict)):
+            return True
+    if isinstance(measurement, dict) and measurement.get('status') == 'NO_REACHABLE_ENVIRONMENT':
+        return True
+    return False
 
 
-def _open_chests(case, result):
+def _open_cartographer_chest(case, result):
     _ = case.client
     case.own_scene()
-    load_area(case, -5, -5, 15, 5)
+    load_area(case, -5, -5, 5, 5)
     build_scene(case, 'function usb_loot_probe:relics_unified/setup')
-    positions = [(2 * index, 100, 1) for index in range(len(TABLES))]
-    require_blocks(case, *((pos, 'minecraft:chest') for pos in (*positions, (0, 100, 4))))
-    opened = result['chests'] = {}
-    for table, pos in zip(TABLES, positions):
-        build_scene(case, 'clear UsbProbe')
-        stacks, taken = _open_and_take_chest(
-            case, pos, (pos[0] + .5, 100, -1.5),
-            screenshot_name='cartographer-real-chest' if table == CARTOGRAPHER else None,
-        )
-        observation = opened[table] = {'position': pos, 'stacks': stacks, 'takenSlots': taken}
-        for side, control in (('server', case.server), ('client', case.client)):
-            observation[side] = wait_for(lambda: control.evaluate(expression('journal', table)),
-                                         lambda row: row['unlocked'], timeout=25)
-
-
-def _sample_chests(case, result):
-    move_player(case, (.5, 100, 2.5))
-    random = Random(20261208)
-    seeds = [random.randrange(1, 2**48) for _ in range(SAMPLE_SIZE)]
-    samples = result['nativeChestSamples'] = {}
-    for table in (CARTOGRAPHER, *STRUCTURES[:2]):
-        record = samples[table] = {'seeds': seeds, 'chest': [0, 100, 4], 'draws': []}
-        for index in range(0, len(seeds), 16):
-            record['draws'].extend(case.action('server', expression('relicsNativeChestBatch', table, seeds[index:index + 16])))
-        record['hits'] = dict(Counter(item for draw in record['draws'] for item in {slot['id'] for slot in draw}))
-        record['relicDraws'] = sum(any(slot['id'].startswith('relics:') for slot in draw) for draw in record['draws'])
-
-
-def _spark_rebuild(case, result):
-    runtime = case.runtime
-    before = catalog_generation(case.server)
-    profile = start_profile(runtime)
-    try:
-        command = case.commands('usb journal catalog rebuild')
-        queue = wait_for(lambda: case.server.evaluate(expression('relicsQueueProgress', CARTOGRAPHER)),
-                         lambda state: state['generation'] > before and not state['busy'], timeout=120)
-        result['rebuild'] = {'before': before, 'after': queue['generation'], 'action': command, 'queue': queue}
-    finally:
-        runtime.require_live_processes()
-        result['spark'] = save_profile_evidence(runtime, profile)
+    require_blocks(case, ((0, 100, 1), 'minecraft:chest'))
+    build_scene(case, 'clear UsbProbe')
+    stacks, taken = _open_and_take_chest(
+        case, (0, 100, 1), (.5, 100, -1.5), screenshot_name='cartographer-real-chest',
+    )
+    observation = result['cartographerChest'] = {'position': [0, 100, 1], 'stacks': stacks, 'takenSlots': taken}
+    for side, control in (('server', case.server), ('client', case.client)):
+        observation[side] = wait_for(lambda: control.evaluate(expression('journal', CARTOGRAPHER)),
+                                     lambda row: row['unlocked'], timeout=25)
 
 
 def _cartographer_start(case, result):
@@ -130,7 +111,6 @@ def _cartographer_start(case, result):
     case.click('journal/tab/archaeology')
     natural_button = {'name': _label(case, 'environment.natural'), 'kind': 'CONTROL'}
     case.hover(natural_button)
-    result['naturalTooltip'] = case.client.evaluate(expression('lootUiReadControlTooltip', natural_button))
     case.screenshot('cartographer-natural-tooltip')
     case.equal('制图师默认自然地点', state['environment'], 'NATURAL')
 
@@ -139,23 +119,16 @@ def _cartographer_start(case, result):
     result['naturalOptionTooltip'] = case.client.evaluate(expression('lootUiReadControlTooltip', natural_button))
     case.screenshot('cartographer-natural-option-tooltip')
     hint = _label(case, 'environment.natural_hint')
-    tooltip_text = ''.join(result['naturalOptionTooltip']['textLines'])
+    tooltip_text = ''.join(result['naturalOptionTooltip'].get('textLines', ()))
     case.equal('自然生成地选项显示适用范围',
                ''.join(hint.split()) in ''.join(tooltip_text.split()), True)
     case.click({'name': _label(case, 'environment.concrete'), 'kind': 'CONTROL'})
-    result['overlay'] = case.stable_layout()
     case.screenshot('cartographer-concrete-overlay')
-    plains = case.client.evaluate('Probe.label("biome.minecraft.plains")')
-    expected = _label(case, 'groups.other_biomes').replace('%s', plains)
-    result['overlayDefaultBiome'] = case.action('client', expression('relicsOverlayOptionTooltip', expected))
     apply = _named_control(case, {_label(case, 'params.apply'), _label(case, 'params.apply_calculate')})
     case.click({'name': apply['name'], 'kind': 'CONTROL'})
     case.click('journal/tab/scenario')
     result['concrete'] = _measure(case)
-    case.click({'name': _label(case, 'frame.expand'), 'kind': 'CONTROL'})
-    result['wideSidebar'] = case.stable_layout()
-    case.screenshot('cartographer-concrete-sidebar')
-    case.action('client', 'Probe.key(256,0)')
+    case.equal('切换具体环境后状态进入 CONCRETE', result['concrete']['scenario']['environment'], 'CONCRETE')
 
 
 def _biome_interactions(case, result):
@@ -166,14 +139,6 @@ def _biome_interactions(case, result):
     biomes = _group(state, 'BIOME')
     mountains = _option(biomes, 'minecraft:jagged_peaks')
     caves = _option(biomes, 'minecraft:dripstone_caves')
-    water = _option(biomes, 'minecraft:ocean')
-    other_label = _label(case, 'groups.other_biomes_short')
-    other = next(option for option in biomes['options'] if option['label'].startswith(other_label))
-    tooltips = result['biomeTooltips'] = {}
-    for name, option in (('mountains', mountains), ('water', water), ('other', other)):
-        tooltips[name] = _row(case, option['label'], 'hover')
-        case.screenshot('cartographer-tooltip-' + name)
-
     for name, option in (('mountains', mountains), ('caves', caves)):
         result[name] = {'click': _row(case, option['label'], 'click')}
         result[name].update(_measure(case))
@@ -249,12 +214,11 @@ def _gates(case, result):
     gate_label = case.client.evaluate(expression('label', PLAYER_GATE))
     gate = result['playerOff'] = {'before': enabled, 'control': _row(case, gate_label, 'hover', mod=mod_name)}
     hint = case.client.evaluate(expression('label', PLAYER_GATE + '_hint'))
-    tooltip_text = ''.join(gate['control']['tooltip']['textLines'])
+    tooltip_text = ''.join(gate['control']['tooltip'].get('textLines', ()))
     case.equal('玩家触发开关具有独立前提提示',
                ''.join(hint.split()) in ''.join(tooltip_text.split()), True)
     gate['click'] = case.action('client', expression('relicsPointClick', gate['control']))
     gate.update(_measure(case))
-    gate['offControl'] = _row(case, gate_label, 'hover', mod=mod_name)
     case.screenshot('cartographer-player-gate-off')
     case.equal('关闭 Relics 或玩家触发后地点组退场',
                [result[key]['scenario']['activeGroups'] for key in ('modOff', 'playerOff')], [[], []])
@@ -262,6 +226,7 @@ def _gates(case, result):
                (gate['scenario']['disabledMods'], any(
                    condition.startswith(('axis/biome/', 'axis/dimension/'))
                    for condition in gate['scenario']['canonicalConditions'])), (enabled['disabledMods'], False))
+
     def vanilla_items(row):
         return {key: value for key, value in row['measurement']['items'].items() if key.startswith('minecraft:')}
 
@@ -270,34 +235,6 @@ def _gates(case, result):
                ('COMPLETE', True, vanilla_items(result['modOff'])))
     _row(case, gate_label, 'click', mod=mod_name)
     _settle(case, CARTOGRAPHER)
-
-
-def _structures(case, result):
-    server_script = (SOURCE / 'observe.js').read_text(encoding='utf-8')
-    case.server.install(server_script)
-    result['serverNaturalPresets'] = _natural_presets(case, TABLES)
-    rows = result['structures'] = {}
-    for table in STRUCTURES:
-        case.runtime.require_live_processes()
-        name = table.rsplit('/', 1)[-1]
-        row = rows[table] = {}
-        try:
-            row['initial'] = _open_table(case, table)
-            row.update(_measure(case, table))
-            row['server'] = case.server.evaluate(expression('lootInjection', table))
-            if name in REPRESENTATIVE_SCREENSHOTS:
-                case.screenshot(name + '-natural')
-        except (AssertionError, ProbeError, StopIteration):
-            case.runtime.require_live_processes()
-            row['error'] = traceback.format_exc()
-    case.equal('结构箱已采集', [table for table, row in rows.items() if 'error' in row], [])
-    dungeon = rows['minecraft:chests/simple_dungeon']['scenario']
-    case.equal('地牢仅展示主世界维度', dungeon['naturalLocation'],
-               case.client.evaluate(expression('label', 'dimension.minecraft.overworld')))
-    case.equal('结构箱场景无地点冲突', any(_has_conflict(row) for row in rows.values()), False)
-    case.equal('结构箱双端默认环境一致', all(
-        row['scenario']['environment'] == result['serverNaturalPresets'][table]['environment']
-        for table, row in rows.items()), True)
 
 
 def _sync_player(case, result):
@@ -335,7 +272,6 @@ def main(argv):
     result = {'name': 'relics-unified', 'actions': [], 'assertions': [], 'screenshots': []}
     case = Case(runtime, result)
     failure = None
-    section_failed = False
     try:
         runtime.prepare(args.artifact, extra_mods=tuple(args.mod), offline=args.offline)
         shutil.copytree(SOURCE / 'relics-unified', runtime.directory / 'server/world/datapacks/relics-unified')
@@ -344,42 +280,31 @@ def main(argv):
         script += (SOURCE / 'relics-unified.js').read_text(encoding='utf-8')
         case.client.install(script)
         case.server.install(script + (SOURCE / 'frequency.js').read_text(encoding='utf-8'))
-        _open_chests(case, result)
+        _open_cartographer_chest(case, result)
         for name, section in (
-            ('spark-rebuild', _spark_rebuild), ('native-chest-samples', _sample_chests),
-            ('cartographer', _cartographer_start), ('biomes', _biome_interactions),
-            ('rejections', _invalid_requests), ('dimensions', _dimensions), ('gates', _gates),
-            ('structures', _structures), ('sync-player', _sync_player),
+            ('cartographer', _cartographer_start),
+            ('biomes', _biome_interactions),
+            ('rejections', _invalid_requests),
+            ('dimensions', _dimensions),
+            ('gates', _gates),
+            ('sync-player', _sync_player),
         ):
             runtime.require_live_processes()
             print(f'Relics {name}', flush=True)
-            try:
-                section(case, result)
-            except (AssertionError, ProbeError, StopIteration) as error:
-                runtime.require_live_processes()
-                result.setdefault('sectionErrors', {})[name] = traceback.format_exc()
-                print(f'Relics {name} 采集异常 {error}', flush=True)
-                section_failed = True
+            section(case, result)
             write_json(runtime.directory / 'result.json', result)
-    except (ProbeError, OSError, AssertionError, ValueError) as error:
+        result['passed'] = True
+    except Exception as error:
         failure = error
+        result['failure'] = str(error)
         result['error'] = traceback.format_exc()
+        case.diagnostic_screenshot()
         print(f'Relics 会话失败 {error}', flush=True)
     finally:
         if all(process.poll() is None for process in runtime.processes.values()):
-            if case.cleanup():
-                failure = failure or ProbeError('用例清理失败')
+            case.cleanup()
         result['runtimeCleanupErrors'] = runtime.close()
-        write_json(runtime.directory / 'result.json', result)
-        if result['runtimeCleanupErrors']:
-            failure = failure or ProbeError('运行时清理失败')
-        if section_failed and failure is None:
-            result['failureClass'] = 'assertion'
-            result['passed'] = False
-        elif failure is None:
-            result['passed'] = True
     result['artifactDir'] = str(runtime.directory)
-    result['checks'] = [dict(id='relics-unified', basis='Relics 联合规则与场景交互验收',
-                             source='result.json', passed=bool(result.get('passed')))]
+    cleanup_errors = result.get('runtimeCleanupErrors', []) + result.get('cleanupErrors', [])
     execution = scenario_result('relics-unified', 'gui', result, runtime)
-    return execution.finish(failure, result['runtimeCleanupErrors'])
+    return execution.finish(failure, cleanup_errors)

@@ -1,4 +1,4 @@
-"""Compare journal probabilities with final stacks from the real loot host."""
+"""对照真实宿主抽取的目标物品 ID 聚合命中率与笔记发布概率（仅覆盖聚合命中口径，不外推逐种子/数量/变体或实际领取不变）。"""
 
 from itertools import batched
 from json import loads
@@ -89,7 +89,12 @@ def observe(case, table, spec, record):
 
     targets = spec['targets']
     hits = draw_counts(control, table, position['origin'], True, targets, spec['seed'])
-    record['game'] = {'draws': GAME_DRAWS, 'seed': spec['seed'], 'hits': hits}
+    record['game'] = {
+        'draws': GAME_DRAWS,
+        'seed': spec['seed'],
+        'hits': hits,
+        'comparisonScope': 'item_id_aggregate_hit_rate',
+    }
     if no_actor := spec.get('withoutActor'):
         absent = draw_counts(control, table, position['origin'], False,
                              {target: targets[target] for target in no_actor}, spec['seed'])

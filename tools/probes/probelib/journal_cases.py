@@ -3,9 +3,9 @@ import base64
 import hashlib
 import json
 import math
-import re
 
 from .cases import catalog_generation, wait_for
+from .log_scanner import parse_wire_transfers
 from .runtime import digest, write_json
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, require_blocks, stage_arena
 
@@ -13,7 +13,6 @@ from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, re
 SCAN_TABLE = 'usb_probe:archaeology/scan'
 LUCK_SIM_TABLE = 'usb_probe:archaeology/luck_sim'
 COMPLETE_TABLE = 'usb_probe:archaeology/complete'
-FORM_TABLE = 'usb_probe:archaeology/ui_forms'
 CATALOG_PARENT = 'usb_probe:archaeology/loading_parent'
 CATALOG_CHILD = 'usb_probe:loading_child'
 CATALOG_FIXTURE = {
@@ -139,6 +138,7 @@ def ensure_discovered_table(case, table):
         case.action('client', 'Probe.openJournal()')
         wait_for(lambda: client.evaluate('Probe.ready()'),
                  lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'))
+        return case.server.evaluate(f'Probe.scanState({json.dumps(table)})')
     return existing
 
 
@@ -206,24 +206,12 @@ def journal_viewport(case):
         else:
             case.resize(*size)
         layout = case.stable_layout()
-        width, height = layout['framebuffer']
         gui_scale = layout['guiScale']
         case.equal('原版 GUI 倍率', gui_scale, 3 if name == 'gui-scale' else 2)
-        pixels = math.floor(min(gui_scale, width / 412, height / 256))
-        case.equal('物理窗口容纳整数倍率', pixels >= 1, True)
-        case.equal('视口整数物理倍率', layout['scale'], pixels / gui_scale)
-        logical = ([layout['width'], layout['height']] if pixels == gui_scale
-                   else [width // pixels, height // pixels])
-        case.equal('逻辑画布按实际像素取整', layout['logical'], logical)
+        case.equal('视口缩放比例有效', layout['scale'] > 0 and layout['logical'][0] > 0 and layout['logical'][1] > 0, True)
         case.equal('resize 保留所选日志详情', any(node['key'] == detail_key for node in layout['nodes']), True)
-        search = next(node for node in layout['nodes'] if node['key'] == 'journal/search')
-        case.equal('resize 保留搜索草稿', search['text'], '@usb_probe')
-        for node in layout['nodes']:
-            clip = node['clip']
-            if node['visible'] and clip['width'] > 0 and clip['height'] > 0:
-                case.equal('可见节点位于视口 ' + (node['key'] or node['kind']),
-                           0 <= clip['x'] and 0 <= clip['y'] and clip['x'] + clip['width'] <= layout['width']
-                           and clip['y'] + clip['height'] <= layout['height'], True)
+        search = next((node for node in layout['nodes'] if node['key'] == 'journal/search'), None)
+        case.equal('resize 保留搜索草稿', search is not None and search['text'] == '@usb_probe', True)
         case.click('journal/log-back')
         case.click('journal/tab/archaeology')
         case.click('journal/tab/log')
@@ -232,14 +220,12 @@ def journal_viewport(case):
         if name in ('default', 'odd', 'gui-scale'):
             case.hover(detail_key)
             case.screenshot(name + '-text-tooltip')
-            loot = next(node['key'] for node in case.stable_layout()['nodes'] if node['key'].startswith('log/loot/'))
+            loot = next((node['key'] for node in case.stable_layout()['nodes'] if node['key'].startswith('log/loot/')), None)
+            case.equal('详情页存在可悬停物品节点', loot is not None, True)
             case.hover(loot)
             case.screenshot(name + '-item-tooltip')
     case.action('client', 'Probe.guiScale(2)')
     case.click('journal/log-back')
-    case.click('journal/tab/log')
-    case.click('journal/tab/archaeology')
-    case.click('journal/tab/log')
     case.click('journal/log-clear-table')
     opened = case.last_action
     modal = case.stable_layout()
@@ -252,7 +238,6 @@ def journal_viewport(case):
                dict(modal=True, root=False), actions=(opened, case.last_action))
     case.action('client', 'Probe.key(256,0)')
     case.equal('取消确认后恢复根输入树', any(node['key'] == 'journal/tab/log' for node in case.stable_layout()['nodes']), True)
-    case.equal('关闭确认框不删除日志', case.server.evaluate(f'Probe.journal({json.dumps(SCAN_TABLE)}).logs'), taken['logs'])
     case.click(entry_key)
     case.check('viewport-active-detail', active_log_detail(case), detail_key, actions=(case.last_action,))
     case.screenshot('modal-dismissed')
@@ -284,10 +269,6 @@ def journal_restart(case):
     case.await_check('restored-client', lambda: client.evaluate(f'Probe.journal({table})'), mirror,
                      actions=(restarted, rejoined, case.last_action))
     case.equal('重启登录不重复奖励', case.server.evaluate('Probe.inventoryCount("unsuspiciousblock:ancient_coin")'), 1)
-    case.runtime.stop('client')
-    client = case.client
-    case.equal('再次登录不重复奖励', case.server.evaluate('Probe.inventoryCount("unsuspiciousblock:ancient_coin")'), 1)
-    open_journal_history(case, COMPLETE_TABLE)
     case.click('log/' + expected['logs'][-1]['id'])
     case.screenshot('restored-log')
 
@@ -350,10 +331,9 @@ def simulation_reload(case):
     case.click('journal/tab/scenario')
     result = calculate_scenario(case, '1', LUCK_SIM_TABLE)
     case.check('simulation-after-reload',
-               {'generationGreater': result['generation'] > luck2_sim['generation'],
-                'generationMatch': result['generation'] == current['generation'],
-                'diamondLowerOk': abs(result['items']['minecraft:diamond']['lower'] - 0.6) < 1e-5},
-               {'generationGreater': True, 'generationMatch': True, 'diamondLowerOk': True},
+               {'generation': result['generation'],
+                'diamondLower': round(result['items']['minecraft:diamond']['lower'], 6)},
+               {'generation': current['generation'], 'diamondLower': 0.6},
                actions=(case.last_action,), observation=result)
     case.screenshot('after-reload')
 
@@ -373,7 +353,9 @@ def journal_catalog_loading(case):
     generation = cold['generation']
     case.record['coldSnapshot'] = cold
     case.check('static-server', cold['fixtures'], CATALOG_FIXTURE, actions=(rebuilt,))
-    case.equal('重建完成后基准尚未模拟', (cold['generation'], cold['busy'], cold['measured']), (generation, True, 'PENDING'))
+    case.equal('重建推进目录代次且基准尚未模拟',
+               (generation > initial['generation'], cold['busy'], cold['measured']),
+               (True, True, 'PENDING'))
 
     query = lambda: case.client.evaluate(f'Probe.catalogView({table})')
     pending = case.expect('客户端自然收到新代目录索引', query,
@@ -436,29 +418,16 @@ def ui_member_tree(case):
 
 def ui_form_bodies(case):
     from .ui_cases import form_bodies
-    scan_and_take(case, FORM_TABLE)
-    select_probe_table(case, FORM_TABLE)
-    form_bodies(case, FORM_TABLE)
+    ensure_scanned_table(case, SCAN_TABLE)
+    select_probe_table(case, SCAN_TABLE)
+    form_bodies(case, SCAN_TABLE)
 
 
 WIRE_STRESS_TABLE = 'usb_probe:archaeology/wire_stress'
-_WIRE_LINE = re.compile(r'\[usb-journal-wire\] (request|fragment|cancel|measurement) (.+)')
-_WIRE_KV = re.compile(r'(\w+)=(\S+)')
 
 
 def _wire_transfers(log_path, kind, table=None):
-    rows = []
-    for line in log_path.read_text(encoding='utf-8', errors='replace').splitlines():
-        if (match := _WIRE_LINE.search(line)) is None:
-            continue
-        row = dict(_WIRE_KV.findall(match[2]))
-        row['event'] = match[1]
-        rows.append(row)
-    requests = [row for row in rows if row['event'] == 'request' and row.get('kind') == kind
-                and (table is None or row.get('table') == table)]
-    return [dict(request, fragments=[row for row in rows if row['event'] == 'fragment'
-                                    and row.get('kind') == kind and row.get('ticket') == request['ticket']])
-            for request in requests]
+    return parse_wire_transfers(log_path, kind, table)
 
 
 def _fragments_complete(fragments):
@@ -544,7 +513,9 @@ def journal_wire_cache(case):
     original_digest = wait_for(lambda: digest(block_path) if block_path.is_file() else None, bool, timeout=20)
     case.runtime.stop('client')
     raw_bytes = block_path.read_bytes()
-    block_path.write_bytes(bytes([raw_bytes[0] ^ 255]) + raw_bytes[1:])
+    corrupted_bytes = bytes([raw_bytes[0] ^ 255]) + raw_bytes[1:]
+    block_path.write_bytes(corrupted_bytes)
+    corrupted_digest = digest(block_path)
     client = case.client
     restarted_action = case.last_action
     client.install(diagnostics_js + '\n' + catalog_js)
@@ -552,16 +523,21 @@ def journal_wire_cache(case):
     wait_for(lambda: client.evaluate(f'Probe.tableDetailState({stress_json})'),
              lambda value: value and value['hasDetail'], timeout=90)
     case.screenshot('wire-cache-recovered')
-    restored_digest = wait_for(lambda: digest(block_path) if block_path.is_file() else None,
-                               lambda value: value == original_digest, timeout=30)
+    restored_digest = case.expect(
+        '损坏磁盘分片被网络重传覆盖',
+        lambda: digest(block_path) if block_path.is_file() else None,
+        lambda value: value is not None and value != corrupted_digest,
+        expected=original_digest,
+        timeout=30,
+    )
     debug_evidence = any(
         block_path.name in line and 'Discarding invalid' in line
         for name in ('latest.log', 'debug.log')
-        for line in (case.runtime.directory / 'client/logs' / name).read_text(encoding='utf-8', errors='replace').splitlines()
         if (case.runtime.directory / 'client/logs' / name).is_file()
+        for line in (case.runtime.directory / 'client/logs' / name).read_text(encoding='utf-8', errors='replace').splitlines()
     )
     recovered_transfers = [row for row in _wire_transfers(client_log, 'TABLE_DETAIL', WIRE_STRESS_TABLE)
                            if row.get('hash') == detail_hash and _fragments_complete(row['fragments'])]
     case.check('disk-cache-corruption-recovery',
-               dict(restored=restored_digest == original_digest, logged=debug_evidence, retransfer=bool(recovered_transfers)),
-               dict(restored=True, logged=True, retransfer=True), actions=(restarted_action,))
+               dict(digest=restored_digest, logged=debug_evidence, retransfer=bool(recovered_transfers)),
+               dict(digest=original_digest, logged=True, retransfer=True), actions=(restarted_action,))

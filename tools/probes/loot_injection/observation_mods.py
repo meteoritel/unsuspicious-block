@@ -7,8 +7,8 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from loot_injection.observation import (
-    catalog_input, compare_draws, compare_variants, draw_counts, install_observers, open_chest, open_table, read_selected,
-    selected_entry,
+    catalog_input, compare_draws, compare_variants, draw_counts, enable_observation_diagnostics, install_observers,
+    open_chest, open_table, read_selected, selected_entry,
 )
 from loot_injection.observation_relics import observe_greed, sync_actor
 from loot_injection.observation_restore import TABLES as RESTORE_TABLES, observe_restoration
@@ -92,11 +92,15 @@ def observe(case, record, expected, *, relics=False, restore=False):
     pages['swords'] = read_selected(case, SWORDS, 'NATIVE_RAW')
     case.equal('剑表保留当前宝箱调用来源', pages['swords']['path'][-1]['source'], PROTOTYPE)
     case.screenshot('swords')
-    miner = next(row for row in pages['swords']['variants'] if row['name'] == "Miner's Revenge")
+    miner = next((row for row in pages['swords']['variants'] if row['name'] == "Miner's Revenge"), None)
+    if miner is None:
+        raise AssertionError("剑表缺少预期命名变体 Miner's Revenge")
     case.hover(f"item:{miner['signature']}")
     case.screenshot('miners-revenge-tooltip')
     pages['pillager'] = observe_entry(case, PILLAGER, 'pillager', sync=relics)
-    horn = next(row for row in pages['pillager']['variants'] if row['item'] == 'minecraft:goat_horn')
+    horn = next((row for row in pages['pillager']['variants'] if row['item'] == 'minecraft:goat_horn'), None)
+    if horn is None:
+        raise AssertionError('掠夺者宝箱缺少预期山羊角变体')
     case.hover(f"item:{horn['signature']}")
     case.screenshot('goat-horn-tooltip')
     pages['taiga'] = observe_entry(case, TAIGA, 'taiga')
@@ -164,6 +168,7 @@ def main(argv=None):
         if args.relics:
             mods += (args.relics,)
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=mods, offline=args.offline)
+        enable_observation_diagnostics(runtime)
         declare_chests(runtime.directory / 'server/world')
         runtime.start('server', wait_for_tick=True)
         observe(case, record, expected, relics=bool(args.relics), restore=args.restore_scenes)
@@ -175,9 +180,6 @@ def main(argv=None):
     finally:
         case.cleanup()
         record['runtimeCleanupErrors'] = runtime.close()
-        write_json(runtime.directory / 'result.json', record)
     record['artifactDir'] = str(runtime.directory)
-    record['checks'] = [dict(id='loot-observation-mods', basis='第三方模组兼容与原生抽取对照',
-                             source='result.json', passed=bool(record.get('passed')))]
     execution = scenario_result('loot-observation-mods', 'gui', record, runtime)
     return execution.finish(failure, record['runtimeCleanupErrors'] + record.get('cleanupErrors', []))

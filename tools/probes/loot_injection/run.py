@@ -10,10 +10,12 @@ from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
 from probelib.cases import Case, catalog_generation
 from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
-from probelib.execution import scenario_result
+from probelib.execution import ERROR, FAILED, NOT_COVERED, PASSED, SKIPPED, exit_code as resolve_exit_code, scenario_result
+from probelib.report import render_subcommand
 from probelib.runtime import write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
+from probelib.workspace import resolve_run_directory
 from loot_injection.scenarios import SCENARIOS, assemble, render_plan
 
 
@@ -21,16 +23,54 @@ SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[2]
 
 
-def contains(actual, expected):
+def diff_contains(actual, expected, path='$'):
+    """返回首个不匹配字段路径与预期/实测值，保持 contains 既有顺序与浮点容差语义。"""
     if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(key in actual and contains(actual[key], value)
-                                                for key, value in expected.items())
+        if not isinstance(actual, dict):
+            return f'{path}: expected dict, actual={actual!r}'
+        for key, value in expected.items():
+            child_path = f'{path}.{key}'
+            if key not in actual:
+                return f'{child_path}: 缺少预期字段，expected={value!r}'
+            mismatch = diff_contains(actual[key], value, child_path)
+            if mismatch is not None:
+                return mismatch
+        return None
     if isinstance(expected, list):
-        return isinstance(actual, list) and len(actual) == len(expected) and all(
-            contains(left, right) for left, right in zip(actual, expected, strict=True))
+        if not isinstance(actual, list):
+            return f'{path}: expected list, actual={actual!r}'
+        if len(actual) != len(expected):
+            return f'{path}: 列表长度不符 expected={len(expected)} actual={len(actual)}'
+        for index, (left, right) in enumerate(zip(actual, expected, strict=True)):
+            mismatch = diff_contains(left, right, f'{path}[{index}]')
+            if mismatch is not None:
+                return mismatch
+        return None
     if type(expected) is float:
-        return isinstance(actual, (int, float)) and abs(actual - expected) < 1e-10
-    return actual == expected
+        if isinstance(actual, (int, float)) and abs(actual - expected) < 1e-10:
+            return None
+        return f'{path}: expected={expected!r}, actual={actual!r}'
+    if actual != expected:
+        return f'{path}: expected={expected!r}, actual={actual!r}'
+    return None
+
+
+def contains(actual, expected):
+    return diff_contains(actual, expected) is None
+
+
+def validate_scenario_names(names):
+    """统一校验重复具名场景，同时服务 --plan 与真实执行。"""
+    if not names:
+        return
+    seen = set()
+    duplicates = []
+    for name in names:
+        if name in seen and name not in duplicates:
+            duplicates.append(name)
+        seen.add(name)
+    if duplicates:
+        raise ProbeError(f'重复的场景名: {", ".join(duplicates)}')
 
 
 def bind_order_expectations(control, expected):
@@ -446,8 +486,6 @@ def parse(argv):
     parser.add_argument('--probability-cache', type=Path, help='将包含有效测量或黑箱试抽分桶的 loot_cache 目录复制到隔离世界')
     parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
     parser.add_argument('--rebuild-tables', action='store_true', help='观察数据包重载与手动重建后的目录')
-    parser.add_argument('--compatibility-live-only', action='store_true',
-                        help='只运行兼容专项的真实游戏阶段；单列未运行的计数器组件诊断')
     parser.add_argument('--installed-server', type=Path)
     parser.add_argument('--spark-seconds', type=int)
     parser.add_argument('--spark-cold', action='store_true')
@@ -475,7 +513,7 @@ def parse(argv):
     return args
 
 
-def verify_blackbox_client(runtime, server, expected, *, fixture):
+def verify_blackbox_client(runtime, server, expected, result, *, fixture):
     from loot_injection.observation import enable_observation_diagnostics
 
     enable_observation_diagnostics(runtime)
@@ -489,6 +527,8 @@ def verify_blackbox_client(runtime, server, expected, *, fixture):
         table, = expected['tables']
         execute = lambda case, record: run(case, table, expected['linkedModUi'], record)
     record = dict(name='blackbox-fixture' if fixture else 'linked-mod-ui', actions=[], assertions=[], screenshots=[])
+    # 先将 clientCase 挂入总记录，确保中途抛异常也能保留已采集动作、断言、PNG 与首发错误。
+    result['clientCase'] = record
     case = Case(runtime, record)
     try:
         runtime.start('server', wait_for_tick=True)
@@ -522,10 +562,11 @@ def main(argv):
         return hosts.main(argv[1:])
     args = parse(argv)
     try:
+        validate_scenario_names(args.scenario)
         if args.plan:
             return render_plan(args)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
-        print(f'场景装配失败: {error}', file=sys.stderr)
+        print(f'场景预检失败: {error}', file=sys.stderr)
         return 2
     names = args.scenario or [None]
     if len(names) > 1:
@@ -534,28 +575,117 @@ def main(argv):
     return run_single(args, None)
 
 
+def _batch_case_view(entry):
+    return dict(
+        name=entry['name'],
+        surface=entry.get('surface', 'server'),
+        status=entry['status'],
+        executed=entry['executed'],
+        message=entry.get('failure') or entry.get('reason', ''),
+        reason=entry.get('reason', ''),
+        relativeResult=entry.get('relativeResult'),
+        relativeReport=entry.get('relativeReport'),
+        assertions=[],
+        actions=[],
+        checks=[],
+        screenshots=[],
+    )
+
+
 def run_batch(args, names):
     from copy import deepcopy
-    from datetime import datetime
     from probelib.preparation import PreparationBatch
 
-    base = ROOT / '.local/probes/runs' / f'loot-batch-{datetime.now():%Y%m%d-%H%M%S-%f}'
+    try:
+        base = resolve_run_directory(ROOT, args.output, prefix='loot-batch-')
+    except (ProbeError, OSError, ValueError) as error:
+        print(f'批次目录校验失败: {error}', file=sys.stderr)
+        return 2
+
     base.mkdir(parents=True)
+    print(f'批次证据目录 {base}', flush=True)
     batch = PreparationBatch(base / 'prepared')
-    codes = []
-    results = {}
-    for name in names:
-        options = deepcopy(args)
-        options.scenario = name
-        subdir = base / name
-        options.run_dir = subdir
-        code, result = _execute(options, batch)
-        codes.append(code)
-        results[name] = result
-        if code == 2:
-            break
-    write_json(base / 'batch.json', dict(scenarios=names, exitCodes=codes, results=results))
-    return 2 if 2 in codes else 1 if 1 in codes else 0
+    entries = [
+        dict(
+            name=name,
+            status='pending',
+            executed=False,
+            exitCode=None,
+            failureClass=None,
+            failure='',
+            reason='',
+            relativeResult=None,
+            relativeReport=None,
+        )
+        for name in names
+    ]
+    batch_record = dict(scenarios=list(names), status='running', exitCode=None, items=entries)
+    write_json(base / 'batch.json', batch_record)
+
+    interrupted = False
+    try:
+        for index, name in enumerate(names):
+            options = deepcopy(args)
+            options.scenario = name
+            options.output = base / name
+            if hasattr(options, 'run_dir'):
+                options.run_dir = None
+            code, summary = _execute(options, batch)
+            subdir = base / name
+            entries[index].update(
+                status=summary.get('status', ERROR),
+                executed=summary.get('executed', subdir.is_dir()),
+                exitCode=code,
+                failureClass=summary.get('failureClass'),
+                failure=summary.get('failure', ''),
+                reason=summary.get('reason', ''),
+                surface=summary.get('surface', 'server'),
+                relativeResult=f'{name}/result.json' if (subdir / 'result.json').is_file() else None,
+                relativeReport=f'{name}/index.html' if (subdir / 'index.html').is_file() else None,
+            )
+            if code == 2:
+                reason = f'前序场景 {name} 发生工具错误，未执行'
+                for tail in entries[index + 1:]:
+                    tail.update(status=SKIPPED, executed=False, exitCode=None, reason=reason, failure='')
+                write_json(base / 'batch.json', batch_record)
+                break
+            write_json(base / 'batch.json', batch_record)
+    except KeyboardInterrupt:
+        interrupted = True
+        for entry in entries:
+            if entry['status'] == 'pending':
+                entry.update(status=SKIPPED, executed=False, reason='收到中断信号，未执行')
+        batch_record['status'] = ERROR
+        batch_record['failure'] = '批次被中断 (KeyboardInterrupt)'
+        write_json(base / 'batch.json', batch_record)
+        raise
+    finally:
+        if not interrupted:
+            statuses = [entry['status'] for entry in entries]
+            batch_code = resolve_exit_code(statuses)
+            batch_record['exitCode'] = batch_code
+            batch_record['status'] = (
+                ERROR if batch_code == 2
+                else FAILED if batch_code == 1
+                else NOT_COVERED if any(status == NOT_COVERED for status in statuses)
+                else PASSED
+            )
+            write_json(base / 'batch.json', batch_record)
+            try:
+                render_subcommand(
+                    base,
+                    title='neoforge-loot-batch',
+                    exit_code=batch_code,
+                    primary_file='batch.json',
+                    cases=[_batch_case_view(entry) for entry in entries],
+                    extra_dirs=[base / name for name in names if (base / name).is_dir()],
+                    summary=dict(scenarios=list(names), exitCode=batch_code, status=batch_record['status']),
+                )
+            except Exception as report_error:
+                batch_record['reportError'] = str(report_error)
+                batch_record['exitCode'] = batch_code = 2
+                write_json(base / 'batch.json', batch_record)
+    return batch_record['exitCode']
 
 
 def run_single(args, batch):
@@ -563,19 +693,36 @@ def run_single(args, batch):
     return code
 
 
+def _normalize_screenshots(result, client_case):
+    if client_case.get('screenshots'):
+        return list(client_case['screenshots'])
+    normalized = []
+    for shot in result.get('screenshots', ()):
+        if isinstance(shot, dict):
+            normalized.append(shot)
+        elif isinstance(shot, str):
+            normalized.append(dict(relative=shot))
+    return normalized
+
+
 def _execute(args, batch):
     try:
         scenario = assemble(args)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'场景装配失败: {error}', file=sys.stderr)
-        return 2, dict(status='error', failureClass='scene', failure=str(error))
+        return 2, dict(status=ERROR, failureClass='scene', failure=str(error), executed=False)
     expected = scenario.expected
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
-    runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
+    surface = 'gui' if 'client' in expected or blackbox_fixture or linked_ui or 'phases' in expected else 'server'
+    try:
+        runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
+    except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f'会话准备失败: {error}', file=sys.stderr)
+        return 2, dict(status=ERROR, failureClass='config', failure=str(error), executed=False, surface=surface)
     if 'phases' in expected:
-        runtime.config = {**runtime.config, 'sparkJar': None}
-    result = dict(expected=expected)
+        runtime.config = {**runtime.config, 'sparkJar': ''}
+    result = dict(name=args.scenario or 'loot-injection', expected=expected)
     if excluded := scenario.plan['excludedPhases']:
         result['excludedPhases'] = excluded
     failure = None
@@ -590,33 +737,36 @@ def _execute(args, batch):
             from loot_injection.compatibility import verify_compatibility
             verify_compatibility(runtime, server, expected, result, scenario.plan['phasePackages'][0]['enable'])
         elif blackbox_fixture or linked_ui:
-            result['clientCase'] = verify_blackbox_client(runtime, server, expected, fixture=blackbox_fixture)
+            verify_blackbox_client(runtime, server, expected, result, fixture=blackbox_fixture)
             if result['clientCase']['cleanupErrors']:
                 raise ProbeError('黑箱掉落场景清理失败，见 client-assertions.json')
             result['passed'] = True
         else:
             verify_existing_expectations(args, expected, scenario.frequency, runtime, server, expected['tables'], result)
-        result['passed'] = True
     except Exception as error:
         failure = error
         result['failure'] = str(error)
     finally:
         result['cleanupErrors'] = runtime.close()
-        result['metrics'] = runtime.manifest['metrics']
-        write_json(runtime.directory / 'result.json', result)
+        result['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
     result['artifactDir'] = str(runtime.directory)
     client_case = result.get('clientCase', {})
-    result['assertions'] = client_case.get('assertions', [])
-    result['actions'] = client_case.get('actions', [])
-    result['screenshots'] = client_case.get('screenshots') or [
-        dict(relative=shot) for shot in result.get('screenshots', []) if isinstance(shot, str)
-    ]
-    result['checks'] = [dict(id='loot-injection-expect', basis=str(args.expect),
-                             source='result.json', passed=bool(result.get('passed')))]
-    surface = 'gui' if 'client' in expected or blackbox_fixture or linked_ui else 'server'
-    execution = scenario_result('loot-injection', surface, result, runtime)
+    # 仅在场景本身未写入 assertions/actions 时投影 clientCase，严禁覆盖条件兼容的原始阶段记录。
+    if 'assertions' not in result and 'assertions' in client_case:
+        result['assertions'] = client_case['assertions']
+    if 'actions' not in result and 'actions' in client_case:
+        result['actions'] = client_case['actions']
+    result['screenshots'] = _normalize_screenshots(result, client_case)
+    execution = scenario_result(result['name'], surface, result, runtime)
     code = execution.finish(failure, result['cleanupErrors'])
-    return code, result
+    summary = dict(
+        status=result.get('status', ERROR),
+        failureClass=result.get('failureClass'),
+        failure=result.get('failure', ''),
+        executed=True,
+        surface=surface,
+    )
+    return code, summary
 
 
 def inspect_explanations(runtime, server, result, expectations):
@@ -718,8 +868,21 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
         verdict['client'] = {table: {key: value for key, value in wanted.items()
                                      if key not in ('search', 'revealRemoval')}
                              for table, wanted in verdict['client'].items()}
-    if not contains(result, verdict):
-        raise AssertionError('有效规则或概率不匹配，见 result.json')
+    checks = result.setdefault('checks', [])
+    for section_key, section_expected in verdict.items():
+        mismatch = diff_contains(result.get(section_key), section_expected, path=f'$.{section_key}')
+        checks.append(dict(
+            id=f'expect/{section_key}',
+            phase='initial',
+            basis=str(args.expect),
+            source=f'result.json#{section_key}',
+            passed=mismatch is None,
+            status=PASSED if mismatch is None else FAILED,
+            reason='' if mismatch is None else mismatch,
+            evidence=['result.json'],
+        ))
+        if mismatch is not None:
+            raise AssertionError(f'有效规则或概率不匹配 ({mismatch})，见 result.json')
     current = result['tables']
     if args.rebuild_tables:
         previous = max(row['generation'] for row in current.values())
@@ -728,14 +891,41 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
             result[key] = current
             log.collect(tables, current)
             previous = max(row['generation'] for row in current.values())
-            if not contains(current, tables):
-                raise AssertionError(f'{command} 后目录断言失败，见 result.json')
+            mismatch = diff_contains(current, tables, path=f'$.{key}')
+            checks.append(dict(
+                id=f'expect/{key}',
+                phase=key,
+                generation=previous,
+                basis=str(args.expect),
+                source=f'result.json#{key}',
+                passed=mismatch is None,
+                status=PASSED if mismatch is None else FAILED,
+                reason='' if mismatch is None else mismatch,
+                evidence=['result.json'],
+            ))
+            if mismatch is not None:
+                raise AssertionError(f'{command} 后目录断言失败 ({mismatch})，见 result.json')
     if 'configuration' in expected:
         result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
         if result['configuration']:
             current = result['configuration'][-1]['tables']
-        if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
-            raise AssertionError('配置生效后的概率不匹配，见 result.json')
+        mismatch = diff_contains(
+            result['configuration'],
+            [change['expect'] for change in expected['configuration']],
+            path='$.configuration',
+        )
+        checks.append(dict(
+            id='expect/configuration',
+            phase='configuration',
+            basis=str(args.expect),
+            source='result.json#configuration',
+            passed=mismatch is None,
+            status=PASSED if mismatch is None else FAILED,
+            reason='' if mismatch is None else mismatch,
+            evidence=['result.json'],
+        ))
+        if mismatch is not None:
+            raise AssertionError(f'配置生效后的概率不匹配 ({mismatch})，见 result.json')
     if args.spark_seconds:
         result['spark'] = profile(runtime, control, current, args.spark_seconds)
     if args.native_map:
