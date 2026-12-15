@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet.TableRules;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
@@ -377,7 +378,8 @@ public final class CatalogGeneration {
             if (targets.contains(child.tableId())) conditions.put(child.tableId(), child.conditions());
         }
         boolean revalidate = LootEnchantmentInputs.needsRefresh(bound.plan(bound.constraints().baselineInput()), ruleInputs());
-        return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()), revalidate,
+        boolean personal = !bound.rules().personal().isEmpty();
+        return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()), revalidate, personal,
                 bound.branches().visibleBranches(targets), children,
                 Objects.requireNonNull(invocations.entries(ref.address().tableId(), visible)), conditions);
     }
@@ -428,7 +430,7 @@ public final class CatalogGeneration {
                 planning, entrances, children, resources.level(), defaultTool, context.host(), prior, full);
         String branchScope = Integer.toUnsignedString(invocationBindings.size(), Character.MAX_RADIX) + ".";
         var branchPlan = ScenarioBranchCatalog.plan(planning, full ? expansion : null, sourceNames, branchScope, children, entrances);
-        var modifiers = full ? rules.forTable(tableId) : List.<LootModifierRule>of();
+        var modifiers = full ? rules.tableRules(context.modifierTable(tableId)) : TableRules.EMPTY;
         return new BoundInvocation(ref, constraint, expansion, childProbabilities, branchPlan, context, modifiers, registries);
     }
 
@@ -459,10 +461,9 @@ public final class CatalogGeneration {
     public record BoundInvocation(LootInvocationRef ref, SimulationConstraintCatalog constraints,
                                   ExpandedTable staticProjection, List<ChildTableProbability> children,
                                   ScenarioBranchCatalog.Plan branches, LootInvocationPlan.Context context,
-                                  List<LootModifierRule> modifiers, RegistryAccess registries) {
+                                  TableRules rules, RegistryAccess registries) {
         public BoundInvocation {
             children = List.copyOf(children);
-            modifiers = List.copyOf(modifiers);
         }
 
         /**
@@ -476,6 +477,14 @@ public final class CatalogGeneration {
          * 从已规范化的输入构建当前物理调用的冻结前计划。
          */
         public LootInvocationPlan plan(SimulationInput input) {
+            return plan(input, rules.baseline());
+        }
+
+        LootInvocationPlan personalPlan(SimulationInput input) {
+            return plan(input, rules.ordered());
+        }
+
+        private LootInvocationPlan plan(SimulationInput input, List<LootModifierRule> modifiers) {
             var world = constraints.worldSelection(input);
             var profile = input.params().applyTo(constraints.baseProfile(), registries);
             var scenario = constraints.buildExecutionScenario(input, planningTable(), profile, world);

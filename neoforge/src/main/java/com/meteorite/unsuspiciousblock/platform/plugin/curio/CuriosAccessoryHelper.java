@@ -1,5 +1,9 @@
 package com.meteorite.unsuspiciousblock.platform.plugin.curio;
 
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import java.util.List;
+import java.util.Optional;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
@@ -30,18 +34,47 @@ public final class CuriosAccessoryHelper implements IAccessoryHelper {
     }
 
     @Override
-    public Equipped equipped(String provider, Player player, Item item) {
-        if (!EquipmentRequirement.CURIOS.equals(provider)) return Equipped.UNAVAILABLE;
+    public Optional<List<WornSlot>> wornSlots(String provider, Player player, ResourceLocation item) {
+        if (!EquipmentRequirement.CURIOS.equals(provider)) {
+            return Optional.empty();
+        }
+        try {
+            return CuriosApi.getCuriosInventory(player).map(inventory -> {
+                var matches = inventory.findCurios(stack -> !stack.isEmpty()
+                        && item.equals(BuiltInRegistries.ITEM.getKey(stack.getItem())));
+                return matches.stream().map(match -> {
+                    var slot = match.slotContext();
+                    return WornSlot.capture(slot.identifier() + "/" + slot.index(), match.stack());
+                }).toList();
+            });
+        } catch (RuntimeException | LinkageError failure) {
+            Constants.LOG.debug(Constants.LOG_TAG + "Curios functional slots unavailable", failure);
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Equipped presence(String provider, Player player, ResourceLocation item) {
+        if (!EquipmentRequirement.CURIOS.equals(provider)) {
+            return Equipped.UNAVAILABLE;
+        }
         try {
             var inventory = CuriosApi.getCuriosInventory(player);
-            if (inventory.isEmpty()) return Equipped.UNAVAILABLE;
-            var equipped = inventory.get().getEquippedCurios();
-            for (int index = 0; index < equipped.getSlots(); index++) {
-                if (equipped.getStackInSlot(index).is(item)) return Equipped.PRESENT;
+            if (inventory.isEmpty()) {
+                return Equipped.UNAVAILABLE;
+            }
+            for (var group : inventory.get().getCurios().values()) {
+                var stacks = group.getStacks();
+                for (int index = 0; index < stacks.getSlots(); index++) {
+                    var stack = stacks.getStackInSlot(index);
+                    if (!stack.isEmpty() && item.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) {
+                        return Equipped.PRESENT;
+                    }
+                }
             }
             return Equipped.ABSENT;
         } catch (RuntimeException | LinkageError failure) {
-            Constants.LOG.debug(Constants.LOG_TAG + "Failed to enumerate all Curios slots", failure);
+            Constants.LOG.debug(Constants.LOG_TAG + "Curios regular slots unavailable", failure);
             return Equipped.UNAVAILABLE;
         }
     }

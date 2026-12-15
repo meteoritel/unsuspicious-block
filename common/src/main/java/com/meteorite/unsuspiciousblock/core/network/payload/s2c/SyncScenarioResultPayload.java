@@ -15,7 +15,7 @@ import org.jetbrains.annotations.NotNull;
 
 /** 回显已签发调用、规范输入与票据的单次场景测量。 */
 public record SyncScenarioResultPayload(long requestId, boolean simulation, LootInvocationRef ref,
-                                        String inputKey,
+                                        String inputKey, long personalRevision,
                                         byte[] wire) implements CustomPacketPayload {
     /** 服务端推送同代观测增量使用的保留票据。 */
     public static final long OBSERVATION_UPDATE = 0L;
@@ -24,11 +24,11 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
     private static final int MAX_WIRE_BYTES = JournalWireCompression.maxWireBytes(MAX_BODY_BYTES);
 
     public static final Type<SyncScenarioResultPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v19"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v20"));
 
     /** 构造预览即终态的零正文确认回执，通知客户端将同票据的 PENDING 预览直接升格为 COMPLETE。 */
-    public static SyncScenarioResultPayload confirmPreview(long requestId, LootInvocationRef ref, String inputKey) {
-        return new SyncScenarioResultPayload(requestId, true, ref, inputKey, EMPTY_WIRE);
+    public static SyncScenarioResultPayload confirmPreview(long requestId, LootInvocationRef ref, String inputKey, long personalRevision) {
+        return new SyncScenarioResultPayload(requestId, true, ref, inputKey, personalRevision, EMPTY_WIRE);
     }
 
     /** 判断当前回执是否为无正文的预览终态确认。 */
@@ -49,6 +49,7 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
         buf.writeBoolean(payload.simulation());
         LootInvocationCodec.REFERENCE.encode(buf, payload.ref());
         buf.writeUtf(payload.inputKey());
+        buf.writeVarLong(payload.personalRevision());
         buf.writeByteArray(payload.wire());
     }
 
@@ -57,12 +58,13 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
         boolean simulation = buf.readBoolean();
         var ref = LootInvocationCodec.REFERENCE.decode(buf);
         String inputKey = buf.readUtf();
+        long revision = buf.readVarLong();
         byte[] wire = buf.readByteArray(MAX_WIRE_BYTES);
-        if (requestId < OBSERVATION_UPDATE || simulation && requestId == OBSERVATION_UPDATE
+        if (revision < 0 || !simulation && revision != 0 || requestId < OBSERVATION_UPDATE || simulation && requestId == OBSERVATION_UPDATE
                 || inputKey.isEmpty() || (!simulation && wire.length == 0) || buf.isReadable()) {
             throw new DecoderException("Invalid archaeology scenario result");
         }
-        return new SyncScenarioResultPayload(requestId, simulation, ref, inputKey, wire);
+        return new SyncScenarioResultPayload(requestId, simulation, ref, inputKey, revision, wire);
     }
 
     /** 在服务端使用连接注册表编码一次，供同可见范围的订阅者共享。 */

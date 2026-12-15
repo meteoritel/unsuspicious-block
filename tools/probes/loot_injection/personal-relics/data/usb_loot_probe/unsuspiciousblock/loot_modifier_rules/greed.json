@@ -1,0 +1,12 @@
+{
+  "schema_version": 5,
+  "mode": "overlay",
+  "target_modifier": "relics:greed_loot",
+  "mod_version": "0.12.13",
+  "assumption": "unsuspiciousblock.loot_rule.relics.greed",
+  "necessary_equipped_item": {
+    "provider": "curios",
+    "item": "relics:ring_of_the_seven_deadly_sins",
+    "player": "this_then_attacking"
+  }
+}

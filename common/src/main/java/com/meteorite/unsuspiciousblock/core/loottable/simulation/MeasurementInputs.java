@@ -126,12 +126,13 @@ public final class MeasurementInputs {
         structure.disabledMods = Set.of();
         try {
             return LootCacheDigest.of(out -> {
+                out.text("public-observation-v2");
                 address(out, address);
                 out.text(Services.PLATFORM.getPlatformName());
                 ids(out, FeatureFlags.REGISTRY.toNames(level.enabledFeatures()));
                 structure.table(out, address.rootTable());
                 structure.fullQueries.add(address.rootTable());
-                structure.modifiers(out, address.rootTable(), structure.rules.forTable(address.rootTable()));
+                structure.modifiers(out, address.rootTable(), structure.rules.tableRules(address.rootTable()).ordered());
             });
         } catch (UncapturedInput unavailable) {
             Constants.LOG.debug("{}Runtime loot observation structure unavailable: table={} reason={}",
@@ -227,7 +228,7 @@ public final class MeasurementInputs {
                 inherited = rules.freshContext(call, query) == null ? query : initial;
             }
         }
-        modifiers(out, plan.modifierTable(), plan.applicableModifiers(rules));
+        modifiers(out, plan.modifierTable(), plan.modifiers());
         world(out, plan);
         if (readsSmelting) smelting(out);
         list(out, List.copyOf(items), (writer, itemId) -> {
@@ -342,6 +343,14 @@ public final class MeasurementInputs {
     private void modifier(Writer out, LootModifierRule rule, ResourceLocation table) {
         id(out, rule.id());
         out.text(rule.owner());
+        if (structureOnly) {
+            optional(out, rule.personalBinding(), (writer, binding) -> {
+                writer.text(binding.provenance().sourceId());
+                writer.text(binding.provenance().semanticVersion());
+                equipment(writer, binding.rule().equipment());
+                scope(writer, binding.rule().scope());
+            });
+        }
         conditions(out, rule.conditions());
         domain(out, rule, table, rule.domain());
     }

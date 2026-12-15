@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.PersonalLootSessions;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.ScenarioResult;
@@ -30,7 +31,8 @@ public final class CatalogSimulationDelivery {
     /** 已成功下发给玩家的 PENDING 预览快照，供终态零差异时跳过重复编码。 */
     public record DeliveredPreview(long requestId, ScenarioMeasurementDelta delta) {}
 
-    static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId, @Nullable Descriptor descriptor) {
+    /** 交付同一连接当前修订的缓存或即时测量。 */
+    public static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId, @Nullable Descriptor descriptor) {
         if (deliverResult(player, result, requestId, true, descriptor, null, new HashMap<>(), 0L) == null) {
             reject(player, result, requestId);
         }
@@ -56,6 +58,9 @@ public final class CatalogSimulationDelivery {
             ServerPlayer player, ScenarioResult result, long requestId, boolean simulation,
             @Nullable Descriptor descriptor, @Nullable DeliveredPreview previousPreview,
             Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded, long traceId) {
+        if (result.personalRevision() != 0 && !PersonalLootSessions.current(player, result)) {
+            return null;
+        }
         boolean observation = !simulation && requestId == SyncScenarioResultPayload.OBSERVATION_UPDATE;
         var visible = descriptor == null ? ArchaeologyJournalServerCatalog.describe(player, result.ref()) : descriptor;
         if (visible == null) {
@@ -71,7 +76,7 @@ public final class CatalogSimulationDelivery {
                 && delta.evaluationStatus() == EvaluationStatus.COMPLETE
                 && delta.hasSameContent(previousPreview.delta())) {
             Services.NETWORK.sendToPlayer(player,
-                    SyncScenarioResultPayload.confirmPreview(requestId, result.ref(), result.inputKey()));
+                    SyncScenarioResultPayload.confirmPreview(requestId, result.ref(), result.inputKey(), result.personalRevision()));
             if (Constants.LOOT_PROFILE_ENABLED) {
                 Constants.LOG.info("{}Loot scenario delivery: table={} generation={} request={} simulation=true status={} bytes=0",
                         Constants.LOG_TAG, result.ref().address().tableId(), result.ref().generation(), requestId,
@@ -82,7 +87,7 @@ public final class CatalogSimulationDelivery {
         var wire = encoded.computeIfAbsent(delta, value -> encode(player, result, value));
         if (wire.isEmpty()) return null;
         Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, simulation,
-                result.ref(), result.inputKey(), wire.get()));
+                result.ref(), result.inputKey(), result.personalRevision(), wire.get()));
         if (observation && Constants.LOOT_TRACE_ENABLED) {
             Constants.LOG.info("{}Server observation delivered: trace={} table={} generation={} input={} player={} bytes={}",
                     Constants.LOG_TAG, traceId, result.ref().address().tableId(), result.ref().generation(),

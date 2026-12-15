@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform;
 
+import net.minecraft.resources.ResourceLocation;
+import java.util.List;
+import java.util.Optional;
 import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.entity.player.Player;
@@ -31,6 +34,16 @@ public final class FabricAccessoryHelper implements IAccessoryHelper {
     @Override
     public boolean isPresent(Player player, Item item) {
         return delegate != null && delegate.isPresent(player, item);
+    }
+
+    @Override
+    public Optional<List<WornSlot>> wornSlots(String provider, Player player, ResourceLocation item) {
+        return delegate == null ? Optional.empty() : delegate.wornSlots(provider, player, item);
+    }
+
+    @Override
+    public Equipped presence(String provider, Player player, ResourceLocation item) {
+        return delegate == null ? Equipped.UNAVAILABLE : delegate.presence(provider, player, item);
     }
 
     @Override

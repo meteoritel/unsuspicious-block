@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncPersonalScenarioPayload;
 import com.meteorite.unsuspiciousblock.platform.services.INetworkHelper;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
@@ -30,6 +31,7 @@ public class FabricNetworkHelper implements INetworkHelper {
     public boolean supportsJournal(ServerPlayer player) {
         return ServerPlayNetworking.canSend(player, JournalTransferPayload.TYPE)
                 && ServerPlayNetworking.canSend(player, SyncLootInvocationPayload.TYPE)
+                && ServerPlayNetworking.canSend(player, SyncPersonalScenarioPayload.TYPE)
                 && ServerPlayNetworking.canSend(player, SyncScenarioResultPayload.TYPE);
     }
 

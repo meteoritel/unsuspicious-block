@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform;
 
+import net.minecraft.resources.ResourceLocation;
+import java.util.List;
+import java.util.Optional;
 import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper;
 import net.neoforged.fml.ModList;
 import net.minecraft.world.entity.player.Player;
@@ -33,8 +36,13 @@ public final class NeoForgeAccessoryHelper implements IAccessoryHelper {
     }
 
     @Override
-    public Equipped equipped(String provider, Player player, Item item) {
-        return delegate == null ? Equipped.UNAVAILABLE : delegate.equipped(provider, player, item);
+    public Optional<List<WornSlot>> wornSlots(String provider, Player player, ResourceLocation item) {
+        return delegate == null ? Optional.empty() : delegate.wornSlots(provider, player, item);
+    }
+
+    @Override
+    public Equipped presence(String provider, Player player, ResourceLocation item) {
+        return delegate == null ? Equipped.UNAVAILABLE : delegate.presence(provider, player, item);
     }
 
     @Override

@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import java.util.Objects;
+import java.util.Map;
+import java.util.ArrayList;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -32,7 +35,12 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
                         @Nullable FreshContext freshContext) {}
 
     /** 当前调用表体实际继承的宿主与上下文。 */
-    public record Context(LootHost host, @Nullable ResourceLocation queryId, Scope scope) {}
+    public record Context(LootHost host, @Nullable ResourceLocation queryId, Scope scope) {
+        /** 在绑定时一次确定继承的查询表，使公共与个人计划使用同一条有序规则链。 */
+        public ResourceLocation modifierTable(ResourceLocation table) {
+            return modifierQuery(table, queryId, Services.PLATFORM.initialLootQueryId());
+        }
+    }
 
     /** 绑定入口与有序路径上平台主动创建的上下文。 */
     public static Context bind(LootInvocationAddress address, LootHost root, LootRuleSet rules,
@@ -66,10 +74,23 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
         return modifierQuery(address.tableId(), queryId, Services.PLATFORM.initialLootQueryId());
     }
 
-    List<LootModifierRule> applicableModifiers(LootRuleSet rules) {
-        if (!address.mode().runsModifiers()) return List.of();
-        var query = modifierTable();
-        return query.equals(address.tableId()) ? modifiers : rules.forTable(query);
+    /** 仅替换此调用中已确认生效的实例，保留外层条件及 Loader 遍历顺序。 */
+    public LootInvocationPlan withPersonalEffects(Map<ResourceLocation, BranchModel> effects) {
+        var selected = new ArrayList<LootModifierRule>();
+        for (var rule : modifiers) {
+            var branches = effects.get(rule.id());
+            if (branches == null) {
+                selected.add(rule);
+                continue;
+            }
+            var domain = rule.domain();
+            var origin = Objects.requireNonNull(rule.personalBinding()).provenance();
+            var replacement = new LootModifierRule.Domain(origin, domain.scope(), branches,
+                    domain.codecDigest(), domain.stateTokens(), false);
+            selected.add(new LootModifierRule(rule.id(), rule.owner(), rule.conditions(), replacement,
+                    rule.diagnostics(), null));
+        }
+        return new LootInvocationPlan(address, input, scenario, host, worldSelection, queryId, selected, scope);
     }
 
     static ResourceLocation modifierQuery(ResourceLocation table, @Nullable ResourceLocation inherited,

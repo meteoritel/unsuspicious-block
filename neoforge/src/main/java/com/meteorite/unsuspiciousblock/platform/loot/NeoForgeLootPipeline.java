@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.PersonalBinding;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
@@ -419,7 +420,8 @@ public final class NeoForgeLootPipeline {
         String digest = encoding == null || encoding.digest() == null ? domain.codecDigest() : encoding.digest();
         var published = new Domain(domain.provenance(), phase.scope().intersect(domain.scope()), domain.branches(),
                 digest, tokens, cacheable);
-        var rule = new LootModifierRule(slot.id(), owner, outer, published, diagnostics);
+        var rule = new LootModifierRule(slot.id(), owner, outer, published, diagnostics,
+                personalRule(slot, codecType, diagnostics));
         var snapshot = new SlotSnapshot(slot.index(), slot.id(), codecType, published.provenance(), phase.scope(),
                 digest, encoding == null ? null : encoding.canonical(), diagnostics);
         return new ResolvedSlot(rule, snapshot, List.copyOf(dependencies), base.provider(), domain.stateTokens(), List.copyOf(bindings));
@@ -496,6 +498,31 @@ public final class NeoForgeLootPipeline {
             String source = candidate.file() + "@" + candidate.pack() + "#" + candidate.priority();
             String reason = candidate.reason().equals("selected") ? decision : candidate.reason();
             bindings.add(new Binding(kind, source, reason));
+        }
+    }
+
+    private @Nullable PersonalBinding personalRule(Slot slot, @Nullable ResourceLocation type,
+                                                    List<Diagnostic> diagnostics) {
+        if (type == null) {
+            return null;
+        }
+        var entries = generation.spi().personal().getOrDefault(type, List.of());
+        if (entries.isEmpty()) {
+            return null;
+        }
+        if (entries.size() > 1) {
+            diagnostics.add(diagnostic(slot, type, "personal", "Conflicting personal loot providers"));
+            return null;
+        }
+        var entry = entries.getFirst();
+        try {
+            ModVersionRange.require(type.getNamespace(), entry.target().modVersionRange(), null);
+            var rule = entry.provider().bind(slot.id());
+            var provenance = new RuleProvenance(Tier.SPI, entry.target().sourceId(), entry.target().semanticVersion());
+            return rule == null ? null : new PersonalBinding(provenance, rule);
+        } catch (RuntimeException | LinkageError | AssertionError failure) {
+            diagnostics.add(diagnostic(slot, type, "personal", entry.target().sourceId() + ": " + failure));
+            return null;
         }
     }
 

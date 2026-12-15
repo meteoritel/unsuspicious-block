@@ -38,8 +38,8 @@ public final class PlayerStateProbe {
     private PlayerStateProbe() {
     }
 
-    /** 状态读取结果：标准化输入与供界面展示的补充提示。 */
-    public record Result(SimulationInput input, List<Component> notes) {
+    /** 只在校验通过时返回标准化输入，失败时仅返回提示，避免重新签发旧的假设。 */
+    public record Result(@Nullable SimulationInput input, List<Component> notes) {
     }
 
     /** 读取玩家当前环境与装备，填入目录允许范围内的合法输入。 */
@@ -80,8 +80,6 @@ public final class PlayerStateProbe {
         var world = catalog.worldConstraints();
         var groups = world.probeGroups(catalog.controls(), previous, context);
         Set<String> desired = new LinkedHashSet<>(groups.selected());
-        boolean opening = host.actor() == LootHost.Actor.PLAYER
-                && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
         Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();
         for (ConditionOption option : catalog.conditions()) {
             if (option.inverted() || !option.active(previous.disabledMods())) continue;
@@ -92,20 +90,19 @@ public final class PlayerStateProbe {
             if (controlled.mode() == Controlled.Control.HYPOTHETICAL
                     || controlled.mode() == Controlled.Control.PLAYER_CONTEXT) {
                 var requirement = EquipmentRequirement.from(info);
-                Equipped result = requirement == null ? Equipped.UNAVAILABLE
-                        : equipment.computeIfAbsent(requirement, needed -> opening
-                                && needed.role() != EquipmentRequirement.Role.ATTACKING_ENTITY
-                                ? Services.ACCESSORY.equipped(needed.provider(), player, BuiltInRegistries.ITEM.get(needed.item()))
-                                : Equipped.UNAVAILABLE);
-                if (result == Equipped.ABSENT) {
-                    desired.add(ConditionOption.negativeId(option.id()));
-                } else if (result == Equipped.PRESENT) {
-                    desired.add(option.id());
-                } else if (previousEnabled.contains(previousChoice)) {
-                    desired.add(previousChoice);
+                if (requirement == null) {
+                    if (previousEnabled.contains(previousChoice)) {
+                        desired.add(previousChoice);
+                    }
+                    continue;
                 }
-                if (requirement != null && result == Equipped.UNAVAILABLE) {
-                    notes.add(note("probe_equipment_unavailable", info.description()));
+
+                Equipped result = equipment.computeIfAbsent(requirement, needed -> host.playerRole(needed.role()) == null
+                        ? Equipped.UNAVAILABLE : Services.ACCESSORY.equipped(needed.provider(), player, needed.item()));
+                switch (result) {
+                    case PRESENT -> desired.add(option.id());
+                    case ABSENT -> desired.add(ConditionOption.negativeId(option.id()));
+                    case UNAVAILABLE -> notes.add(note("probe_equipment_unavailable", info.description()));
                 }
                 continue;
             }
@@ -135,7 +132,7 @@ public final class PlayerStateProbe {
         var aligned = alignment.input();
         var resolved = catalog.resolve(aligned.enabledConditions(), aligned.disabledMods(), params, aligned.environment());
         if (resolved.isEmpty()) notes.add(note("assist_invalid"));
-        return new Result(resolved.orElse(previous), List.copyOf(notes));
+        return new Result(resolved.orElse(null), List.copyOf(notes));
     }
 
     private static @Nullable Boolean readCondition(LootConditionInfo info, String type, LootContext context) {

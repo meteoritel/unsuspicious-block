@@ -10,13 +10,21 @@ import java.util.Objects;
 
 /** 发布经平台解析的修改器领域语义及可定位诊断。 */
 public record LootModifierRule(ResourceLocation id, String owner, List<LootItemCondition> conditions, Domain domain,
-                               List<Diagnostic> diagnostics) {
+                               List<Diagnostic> diagnostics, @Nullable PersonalBinding personalBinding) {
     public LootModifierRule {
         Objects.requireNonNull(id);
         Objects.requireNonNull(owner);
         conditions = List.copyOf(conditions);
         Objects.requireNonNull(domain);
         diagnostics = List.copyOf(diagnostics);
+    }
+
+    /** 绑定提供方的来源和语义版本，用于区分实机观测口径。 */
+    public record PersonalBinding(RuleProvenance provenance, PersonalLootRule rule) {}
+
+    /** 该活跃修改器的个人效果由外部提供方独立声明。 */
+    public @Nullable PersonalLootRule personal() {
+        return personalBinding == null ? null : personalBinding.rule();
     }
 
     /** 捕获可供目录、求值与缓存消费的领域语义及外部依赖。 */

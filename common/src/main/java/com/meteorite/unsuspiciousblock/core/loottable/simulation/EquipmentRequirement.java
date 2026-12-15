@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
@@ -13,12 +16,24 @@ import org.jetbrains.annotations.Nullable;
 public record EquipmentRequirement(String provider, ResourceLocation item, Role role) {
     /** 功能饰品槽的提供者标识。 */
     public static final String CURIOS = "curios";
+    public static final String TRINKETS = "trinkets";
     private static final String PROVIDER = "equipment_provider";
     private static final String ITEM = "necessary_equipped_item";
     private static final String ROLE = "equipment_player";
 
     /** 条件实际读取的玩家角色及实体回退顺序。 */
     public enum Role { THIS_ENTITY, ATTACKING_ENTITY, THIS_THEN_ATTACKING }
+
+    /** 真实掉落按角色找玩家，优先角色存在时不再回退到另一人的装备。 */
+    public @Nullable ServerPlayer player(LootContext context) {
+        if (role != Role.ATTACKING_ENTITY && context.getParamOrNull(LootContextParams.THIS_ENTITY) instanceof ServerPlayer player) {
+            return player;
+        }
+        if (role != Role.THIS_ENTITY && context.getParamOrNull(LootContextParams.ATTACKING_ENTITY) instanceof ServerPlayer player) {
+            return player;
+        }
+        return null;
+    }
 
     /** 为装备前提签发稳定的场景条件，并附上供玩家状态查询的角色。 */
     public LootConditionInfo condition(ResourceLocation modifier) {

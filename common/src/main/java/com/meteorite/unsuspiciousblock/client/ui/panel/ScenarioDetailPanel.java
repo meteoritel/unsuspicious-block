@@ -75,6 +75,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private final UiControl enchantments;
     private final UiControl probeButton;
     private final UiControl paramsButton;
+    private final UiControl personalBar;
     private final UiControl calculateButton;
     private final List<UiControl> controls;
     private final Map<String, Integer> conditionPositions = new LinkedHashMap<>();
@@ -125,9 +126,11 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 unlaid, font, UiAtlas.SYNC_PLAYER, List.of(), null);
         paramsButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 unlaid, font, UiAtlas.icon(UiAtlas.Icon.PARAMS), List.of(), null);
+        personalBar = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, Component.empty(), null);
         calculateButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY,
                 unlaid, font, Component.empty(), null);
-        controls = List.of(expandButton, summary, luck, enchantments, probeButton, paramsButton, calculateButton);
+        controls = List.of(expandButton, summary, luck, enchantments, probeButton, paramsButton, personalBar, calculateButton);
         children.addAll(controls);
     }
 
@@ -377,8 +380,12 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         probeButton.setBounds(actionX, headerY + 1, iconSize, iconSize);
         paramsButton.setBounds(actionX + iconSize + iconGap, headerY + 1, iconSize, iconSize);
         expandButton.setBounds(actionX + (iconSize + iconGap) * 2, headerY + 1, iconSize, iconSize);
-        calculateButton.setBounds(x, y + 23, width, 16);
-        int panelTop = y + 43;
+        int barTop = y + 23;
+        personalBar.setBounds(x, barTop, width, 16);
+        boolean showPersonal = JournalClientConnection.scenario().personal(table) != null;
+        int calculateTop = showPersonal ? barTop + PersonalScenarioBar.ROW_STEP : barTop;
+        calculateButton.setBounds(x, calculateTop, width, 16);
+        int panelTop = calculateTop + 20;
         int contentHeight = Math.max(1, layout.rightPageBottom() - 8 - panelTop);
         conditionView.setBounds(x + 6, panelTop + 6, Math.max(0, width - 12), Math.max(0, contentHeight - 12));
     }
@@ -402,6 +409,13 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         var params = choice.params();
         for (UiControl control : controls) {
             control.setVisible(true);
+        }
+
+        var session = JournalClientConnection.scenario();
+        var personal = session.personal(currentTable);
+        personalBar.setVisible(personal != null);
+        if (personal != null) {
+            PersonalScenarioBar.configure(personalBar, font, session, personal, advancedTooltips);
         }
 
         Consumer<ModifierRowKey> inspectSource = key -> ScenarioExpandedOverlay.openScenario(

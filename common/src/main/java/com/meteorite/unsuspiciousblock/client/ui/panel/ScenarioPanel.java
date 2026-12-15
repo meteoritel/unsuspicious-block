@@ -132,8 +132,16 @@ public final class ScenarioPanel implements UiInputContainer {
         controls.beginUpdate();
 
         int x = layout.rightPageX() + 4;
-        int y = layout.rightPageY() + 6;
         int width = layout.rightPageWidth() - 8;
+        var session = JournalClientConnection.scenario();
+        var personal = session.personal(table);
+        int rowY = layout.rightPageY() + 12;
+        if (personal != null) {
+            int top = layout.rightPageY() + 2;
+            var bar = place("personal", UiControlRole.SECONDARY, x, top, width);
+            PersonalScenarioBar.configure(bar, font, session, personal, advanced);
+            rowY = top + PersonalScenarioBar.ROW_STEP;
+        }
         var options = presentation.descriptor().options();
         var result = presentation.measurement();
         Status status = presentation.status();
@@ -179,7 +187,7 @@ public final class ScenarioPanel implements UiInputContainer {
             sceneWidth -= modsWidth + CONTROL_GAP;
         }
 
-        UiControl scene = place("scene", UiControlRole.SECONDARY, x, y + 6, sceneWidth);
+        UiControl scene = place("scene", UiControlRole.SECONDARY, x, rowY, sceneWidth);
         scene.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
         var selection = ScenarioLabel.selectionSummary(options, choice.input());
         Component summary = switch (JournalProbability.outputScope()) {
@@ -198,7 +206,7 @@ public final class ScenarioPanel implements UiInputContainer {
         actionTooltip = UiRichTooltipSpec.EMPTY;
         if (showStatus) {
             var role = canCalculate ? UiControlRole.PRIMARY : UiControlRole.SECONDARY;
-            var slot = place("calculate", role, x + sceneWidth + CONTROL_GAP, y + 6, statusWidth);
+            var slot = place("calculate", role, x + sceneWidth + CONTROL_GAP, rowY, statusWidth);
             var tooltip = new ArrayList<Component>();
             if (!ready) tooltip.addAll(ScenarioControlsView.calculationTooltip(presentation.calculation()));
             if (!coverage.isEmpty() && !"full".equals(coverage)) {
@@ -232,7 +240,7 @@ public final class ScenarioPanel implements UiInputContainer {
         if (showMods) {
             var description = List.<Component>of(text("mods_count", owners.size()).copy().withStyle(TooltipBuilder.TITLE),
                     text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
-            var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, y + 6, modsWidth);
+            var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, rowY, modsWidth);
             button.configure(font, mods, null, description, openModifiers);
             button.setAccessibleName(text("mods_count", owners.size()).copy().append(" · ").append(text("modifiers.open_hint")));
         }

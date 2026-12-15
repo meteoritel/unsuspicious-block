@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.network;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestPersonalScenarioPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncPersonalScenarioPayload;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.PersonalLootSessions;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
@@ -60,7 +63,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  */
 public final class ModPayloads {
     /** 公共下行声明和请求格式使用的网络协议版本。 */
-    public static final String PROTOCOL_VERSION = "4.63";
+    public static final String PROTOCOL_VERSION = "4.64";
 
     private ModPayloads() {
     }
@@ -110,6 +113,8 @@ public final class ModPayloads {
                     ScenarioSimulationHandler::handleInvocation),
             new C2S<>(RequestScenarioCachePayload.TYPE, RequestScenarioCachePayload.STREAM_CODEC,
                     ScenarioSimulationHandler::handleCache),
+            new C2S<>(RequestPersonalScenarioPayload.TYPE, RequestPersonalScenarioPayload.STREAM_CODEC,
+                    PersonalLootSessions::handle),
             new C2S<>(RequestScenarioSimulationPayload.TYPE, RequestScenarioSimulationPayload.STREAM_CODEC,
                     ScenarioSimulationHandler::handleRequest)
     );
@@ -150,6 +155,8 @@ public final class ModPayloads {
             new S2C<>(SyncLootInvocationPayload.TYPE, SyncLootInvocationPayload.STREAM_CODEC);
     public static final S2C<SyncScenarioCachePayload> SYNC_SCENARIO_CACHE =
             new S2C<>(SyncScenarioCachePayload.TYPE, SyncScenarioCachePayload.STREAM_CODEC);
+    public static final S2C<SyncPersonalScenarioPayload> SYNC_PERSONAL_SCENARIO =
+            new S2C<>(SyncPersonalScenarioPayload.TYPE, SyncPersonalScenarioPayload.STREAM_CODEC);
     public static final S2C<SyncScenarioResultPayload> SYNC_SCENARIO_RESULT =
             new S2C<>(SyncScenarioResultPayload.TYPE, SyncScenarioResultPayload.STREAM_CODEC);
     public static final S2C<ScenarioRequestRejectedPayload> SCENARIO_REQUEST_REJECTED =
@@ -174,6 +181,7 @@ public final class ModPayloads {
             NOTIFY_TABLE_COMPLETION_REWARD,
             SYNC_LOOT_INVOCATION,
             SYNC_SCENARIO_CACHE,
+            SYNC_PERSONAL_SCENARIO,
             SYNC_SCENARIO_RESULT,
             SCENARIO_REQUEST_REJECTED,
             SYNC_SIMULATION_ASSIST,

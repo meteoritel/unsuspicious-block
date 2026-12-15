@@ -22,7 +22,15 @@ public final class LootSemanticsRegistry {
     private static final CopyOnWriteArrayList<LootModifierSemanticsProvider> MODIFIERS = new CopyOnWriteArrayList<>();
     private static final CopyOnWriteArrayList<LootConditionSemanticsProvider> CONDITIONS = new CopyOnWriteArrayList<>();
 
+    private static final CopyOnWriteArrayList<PersonalLootProvider> PERSONAL = new CopyOnWriteArrayList<>();
+
     private LootSemanticsRegistry() {}
+
+    /** 在下次资源代捕获时按修改器类型绑定个人态，不改变公共规则的解析优先级。 */
+    @SuppressWarnings("unused")
+    public static void registerPersonal(PersonalLootProvider provider) {
+        PERSONAL.addIfAbsent(Objects.requireNonNull(provider));
+    }
 
     /** 在下一次捕获生效。相同类型的多个显式提供方会产生冲突诊断。 */
     @SuppressWarnings("unused") // 外部模组与可选联动的注册入口。
@@ -52,7 +60,8 @@ public final class LootSemanticsRegistry {
 
     /** 显式注册优先于服务发现，同优先级冲突交由下一层处理。 */
     public record Snapshot(Map<ResourceLocation, List<Entry<LootModifierSemanticsProvider>>> modifiers,
-                           Map<ResourceLocation, List<Entry<LootConditionSemanticsProvider>>> conditions) {}
+                           Map<ResourceLocation, List<Entry<LootConditionSemanticsProvider>>> conditions,
+                           Map<ResourceLocation, List<Entry<PersonalLootProvider>>> personal) {}
 
     /** 提供方元数据在捕获时读取一次，后续解析使用同一匹配依据。 */
     public record Entry<T>(Target target, T provider) {}
@@ -60,7 +69,8 @@ public final class LootSemanticsRegistry {
     /** 在资源代边界捕获提供方，隔离服务加载和元数据读取失败。 */
     public static Snapshot snapshot() {
         return new Snapshot(collect(LootModifierSemanticsProvider.class, MODIFIERS, LootModifierSemanticsProvider::target),
-                collect(LootConditionSemanticsProvider.class, CONDITIONS, LootConditionSemanticsProvider::target));
+                collect(LootConditionSemanticsProvider.class, CONDITIONS, LootConditionSemanticsProvider::target),
+                collect(PersonalLootProvider.class, PERSONAL, PersonalLootProvider::target));
     }
 
     private static <T> Map<ResourceLocation, List<Entry<T>>> collect(Class<T> service, List<T> registered,

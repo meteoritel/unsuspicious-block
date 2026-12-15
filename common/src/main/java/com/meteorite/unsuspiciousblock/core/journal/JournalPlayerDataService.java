@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.PersonalLootSessions;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalDataMigrationManager;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalLogState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
@@ -48,6 +49,7 @@ public final class JournalPlayerDataService {
 
     /** 释放存档之前提交日志和已接受的概率缓存分片。 */
     public static void onServerStopped(MinecraftServer server) {
+        PersonalLootSessions.clear();
         try {
             JournalLogStorage.stop(server);
         } finally {
@@ -61,6 +63,7 @@ public final class JournalPlayerDataService {
         JournalLogStorage.tick(server);
         LootCacheStorage.onServerTick(server);
         LootRuntimeObservationStore.tick(server);
+        PersonalLootSessions.tick(server);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             JournalLogHandler.tick(player);
             JournalStateHandler.tick(player);
@@ -76,6 +79,7 @@ public final class JournalPlayerDataService {
 
     // 玩家退出：刷新并卸载该玩家的日志缓存；进度仍由原版玩家保存流程负责
     public static void onPlayerLeft(ServerPlayer player) {
+        PersonalLootSessions.forget(player);
         MinecraftServer server = player.getServer();
         if (server != null) {
             JournalLogStorage.unloadPlayer(server, player.getUUID());

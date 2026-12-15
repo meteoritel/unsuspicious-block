@@ -101,9 +101,11 @@ public final class SimulationAssistHandler {
                                             "screen.unsuspiciousblock.archaeology_journal.simulation.recommend.reason", reason));
                             }
                         } else {
-                            var probe = PlayerStateProbe.probe(player, catalog, previous.get(), bound.context().host());
+                            var probe = PlayerStateProbe.probe(player, catalog, previous.get(), bound.plan(previous.get()).host());
                             result = probe.input();
-                            ArchaeologyJournalServerCatalog.bindSyncedPosition(player, selected.ref(), result);
+                            if (result != null) {
+                                ArchaeologyJournalServerCatalog.bindSyncedPosition(player, selected.ref(), result);
+                            }
                             notes.addAll(probe.notes());
                         }
                         if (result != null) {

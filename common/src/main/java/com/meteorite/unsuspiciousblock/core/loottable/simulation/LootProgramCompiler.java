@@ -117,7 +117,7 @@ final class LootProgramCompiler {
         this.fullCalls.add(id);
         var query = plan.modifierTable();
         this.queriedTable = query;
-        var modifiers = modifiers(id, query, plan.input(), plan.applicableModifiers(rules), 0);
+        var modifiers = modifiers(id, query, plan.input(), plan.modifiers(), 0);
         if (!observeHistory) {
             int first = LootListProjection.firstOutputModifier(modifiers);
             if (first >= 0) {

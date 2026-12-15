@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.plugin.trinket;
 
+import dev.emi.trinkets.api.event.TrinketEquipCallback;
+import dev.emi.trinkets.api.event.TrinketUnequipCallback;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.PersonalLootSessions;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.platform.OptionalModIntegration;
 import dev.emi.trinkets.api.TrinketsApi;
@@ -22,6 +25,8 @@ public final class FabricTrinketsIntegration implements Runnable {
             lifecycle = OptionalModIntegration.invokeFactory(
                     ARTIFACTS_PROVIDER, "register", SpecimenBoxTrinket.Lifecycle.class);
         }
+        TrinketEquipCallback.EVENT.register((stack, slot, entity) -> PersonalLootSessions.equipmentChanged(entity));
+        TrinketUnequipCallback.EVENT.register((stack, slot, entity) -> PersonalLootSessions.equipmentChanged(entity));
         TrinketsApi.registerTrinket(ModItems.SPECIMEN_BOX, new SpecimenBoxTrinket(lifecycle));
     }
 }

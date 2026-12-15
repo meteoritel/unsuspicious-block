@@ -103,12 +103,12 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
 
     /** 签发受不透明修改器影响的按需场景。 */
     public static @Nullable Target target(MinecraftServer server, SimulationConstraintCatalog catalog,
-                                          LootInvocationPlan plan, LootRuleSet rules, LootTrackingSettings settings,
+                                          LootInvocationPlan plan, LootTrackingSettings settings,
                                           Position request, @Nullable Position synced, Predicate<ResourceLocation> fused) {
         if (!settings.blackboxProbingEnabled() || Services.PLATFORM.isolatedLootReplay().isEmpty()) {
             return null;
         }
-        var modifiers = plan.applicableModifiers(rules).stream()
+        var modifiers = plan.modifiers().stream()
                 .filter(rule -> rule.domain().provenance().tier() == Tier.OPAQUE_FALLBACK)
                 .filter(rule -> !plan.input().disabledMods().contains(rule.owner()))
                 .toList();

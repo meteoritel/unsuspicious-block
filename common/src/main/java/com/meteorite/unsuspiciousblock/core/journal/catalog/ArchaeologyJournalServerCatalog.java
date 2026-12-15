@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
@@ -258,6 +261,11 @@ public final class ArchaeologyJournalServerCatalog {
                     " host=" + bound.context().host() + " luck=" + luck);
             return;
         }
+        String risk = generation.ruleInputs().modifiers().observationRisk(table, context);
+        if (risk != null) {
+            logObservationSkip(generation, table, risk, traceId, "");
+            return;
+        }
         String structure = generation.observationStructure(table);
         if (structure == null) {
             logObservationSkip(generation, table, "structure", traceId, "");
@@ -422,6 +430,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     private static void retireSimulations(MinecraftServer server) {
+        PersonalLootSessions.clear();
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
         if (worker != null) {
             for (CatalogSimulationSubmission submission : worker.retire()) {
@@ -1203,24 +1212,50 @@ public final class ArchaeologyJournalServerCatalog {
     private static SimulationRequest simulationRequest(
             CatalogGeneration generation, CatalogGeneration.BoundInvocation bound, SimulationInput input,
             @Nullable UUID player, @Nullable SimulationTicket ticket, @Nullable ServerPlayer requester) {
+        return prepareRequest(generation, bound, bound.plan(input), player, ticket, requester, 0L);
+    }
+
+    static OnDemandOutcome enqueuePersonal(ServerPlayer player, SimulationTicket ticket, SimulationInput input,
+                                            long revision, Map<ResourceLocation, BranchModel> effects) {
+        var generation = currentGeneration();
+        var bound = resolveInvocation(generation, player, ticket.ref());
+        if (bound == null) {
+            return OnDemandOutcome.STALE_HASH;
+        }
+        var worker = LootProbabilitySimulationWorker.get();
+        if (worker == null) {
+            return OnDemandOutcome.SIMULATION_FAILED;
+        }
+        var plan = bound.personalPlan(input).withPersonalEffects(effects);
+        var request = prepareRequest(generation, bound, plan, player.getUUID(), ticket, null, revision);
+        return switch (worker.enqueuePlayerRequest(request, null, null)) {
+            case ACCEPTED -> OnDemandOutcome.QUEUED;
+            case REJECTED_QUEUE_FULL -> OnDemandOutcome.REJECTED_QUEUE_FULL;
+            case PLAYER_LIMIT -> OnDemandOutcome.PLAYER_LIMIT;
+        };
+    }
+
+    private static SimulationRequest prepareRequest(
+            CatalogGeneration generation, CatalogGeneration.BoundInvocation bound, LootInvocationPlan plan,
+            @Nullable UUID player, @Nullable SimulationTicket ticket, @Nullable ServerPlayer requester, long personalRevision) {
+        var input = plan.input();
         var ref = bound.ref();
         var groups = new LinkedHashMap<ResourceLocation, List<LootInvocationAddress>>();
         for (var group : generation.callGroups(ref.address())) {
             groups.put(group.tableId(), group.calls().stream().map(LootInvocationRef::address).toList());
         }
-        var plan = bound.plan(input);
         var ruleInputs = generation.ruleInputs();
         var worker = LootProbabilitySimulationWorker.get();
         var probe = requester == null || worker == null ? null : BlackboxLootTrial.target(requester.server, bound.constraints(), plan,
-                ruleInputs.modifiers(), ServerLootTableConfigManager.effectiveSettings(), requestPosition(requester),
+                ServerLootTableConfigManager.effectiveSettings(), requestPosition(requester),
                 generation.syncedPosition(requester.getUUID(), ref, input), worker::isFused);
         var enchantments = LootEnchantmentInputs.capture(plan, ruleInputs);
         if (probe != null) {
             probe = generation.prepareBatch(probe, ref.address(), input, enchantments);
         }
         return new SimulationRequest(ref, bound.planningTable(), generation.topology().view(ref.address().tableId()),
-                plan, groups, ruleInputs, generation.conditionTrials(), player, ticket, generation.isDefaultBaseline(bound, input),
-                enchantments, null, probe);
+                plan, groups, ruleInputs, generation.conditionTrials(), player, ticket,
+                personalRevision == 0 && generation.isDefaultBaseline(bound, input), enchantments, null, probe, personalRevision);
     }
 
     private static SimulationRequest captureMeasurementKey(CatalogGeneration generation, SimulationRequest request) {
@@ -1335,7 +1370,7 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 完整且归属于一份签发输入的展示结果。
      */
-    public record ScenarioResult(LootInvocationRef ref, String inputKey, ScenarioMeasurementDelta delta) {
+    public record ScenarioResult(LootInvocationRef ref, String inputKey, ScenarioMeasurementDelta delta, long personalRevision) {
     }
 
     /**
@@ -1447,6 +1482,23 @@ public final class ArchaeologyJournalServerCatalog {
                 return player != null && generation.resolve(ref, table -> canReadProbability(player, table)) != null;
             })) return submissionResult(SubmissionOutcome.STALE, submission, null);
         }
+        if (request.personalRevision() != 0) {
+            var player = server.getPlayerList().getPlayer(Objects.requireNonNull(request.requester()));
+            if (player == null || !PersonalLootSessions.authorize(player, ref, input, request.personalRevision())) {
+                return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
+            }
+            if (!result.successful()) {
+                return submissionResult(SubmissionOutcome.FAILED, submission, null);
+            }
+            var status = result.complete() ? EvaluationStatus.COMPLETE : EvaluationStatus.PENDING;
+            var delta = CatalogDisplayDerivation.delta(bound.staticProjection().table(), bound.planningTable(),
+                    bound.constraints(), input, result.measurement(), status, generation.signaturePreviews().ops());
+            var scenario = new ScenarioResult(ref, input.key(), delta, request.personalRevision());
+            if (result.complete()) {
+                PersonalLootSessions.remember(player, scenario);
+            }
+            return submissionResult(SubmissionOutcome.COMMITTED, submission, scenario);
+        }
         if (!result.successful()) {
             if (submission.publishesBaseline() && !request.enchantments().dynamic()) {
                 generation.publishBaselineFailure(bound, input);
@@ -1498,13 +1550,14 @@ public final class ArchaeologyJournalServerCatalog {
     private static SubmissionResult submissionResult(SubmissionOutcome outcome,
                                                      CatalogSimulationSubmission submission, @Nullable ScenarioResult scenario) {
         var request = submission.request();
-        return new SubmissionResult(outcome, request.generation(), request.tableId(), request.input().key(),
-                submission.requesters(), scenario);
+        var waiters = request.personalRevision() != 0 && outcome == SubmissionOutcome.STALE
+                ? Map.<UUID, SimulationTicket>of() : submission.requesters();
+        return new SubmissionResult(outcome, request.generation(), request.tableId(), request.input().key(), waiters, scenario);
     }
 
     private static ScenarioResult scenarioResult(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
                                                  SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
-        return new ScenarioResult(bound.ref(), input.key(), generation.delta(bound, input, reading, status));
+        return new ScenarioResult(bound.ref(), input.key(), generation.delta(bound, input, reading, status), 0L);
     }
 
     /**

@@ -136,7 +136,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             var query = call.modifierQuery();
             if (query != null && visitedFull.add(call)) {
                 boolean entry = call.equals(root);
-                var localRules = entry ? invocation.applicableModifiers(rules) : rules.forTable(query);
+                var localRules = entry ? invocation.modifiers() : rules.forTable(query);
                 collectModifiers(query, localRules, input, entry ? host : null, rules, recordGroup, pending, work);
             }
             if (!visited.add(current)) continue;

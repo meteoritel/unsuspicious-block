@@ -171,7 +171,7 @@ public final class LootProbabilitySimulationWorker {
                                     RuleInputs rules, LootConditionTrials conditionTrials,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
                                     LootEnchantmentInputs enchantments, @Nullable MeasurementFingerprint fingerprint,
-                                    @Nullable BlackboxLootTrial.Target probe) {
+                                    @Nullable BlackboxLootTrial.Target probe, long personalRevision) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
             if (!ref.address().equals(plan.address())) {
@@ -182,7 +182,7 @@ public final class LootProbabilitySimulationWorker {
         /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
         public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
             return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, conditionTrials,
-                    requester, ticket, baseline, enchantments, value, probe);
+                    requester, ticket, baseline, enchantments, value, probe, personalRevision);
         }
 
         /** 从签发地址取得分片和求值共用的表身份。 */
@@ -195,7 +195,7 @@ public final class LootProbabilitySimulationWorker {
         public SimulationInput input() { return plan.input(); }
 
         private WorkKey dedupKey() {
-            return new WorkKey(ref.generation(), ref.address(), input(), enchantments, probe == null ? null : probe.key());
+            return new WorkKey(ref.generation(), ref.address(), input(), enchantments, probe == null ? null : probe.key(), personalRevision);
         }
     }
 
@@ -204,7 +204,7 @@ public final class LootProbabilitySimulationWorker {
 
     private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input,
                            LootEnchantmentInputs enchantments,
-                           @Nullable SiteKey probe) {}
+                           @Nullable SiteKey probe, long personalRevision) {}
 
     /** 客户端请求与已签发调用引用的配对。 */
     public record SimulationTicket(long requestId, LootInvocationRef ref) {}

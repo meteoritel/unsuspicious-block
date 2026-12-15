@@ -1,5 +1,10 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestPersonalScenarioPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestPersonalScenarioPayload.Calculate;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestPersonalScenarioPayload.Watch;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestPersonalScenarioPayload.Close;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncPersonalScenarioPayload;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
@@ -146,6 +151,12 @@ public final class ScenarioSession {
 
     private State state = new State();
     private @Nullable LootInvocationRef visibleRef;
+    private long personalSubscription;
+    private @Nullable SyncPersonalScenarioPayload personal;
+    private boolean showingPersonal;
+    private @Nullable Pending personalPending;
+    private @Nullable ScenarioMeasurementDelta personalReading;
+    private @Nullable Failed personalFailure;
     private @Nullable LootInvocationAddress requestedAddress;
     private List<ResourceLocation> requestedTreePath = List.of();
     private long viewRevision;
@@ -384,8 +395,10 @@ public final class ScenarioSession {
         if (!choice.equals(previous)) {
             if (previous == null || !canonical.get().key().equals(inputKey(draft.table(), previous))) {
                 retireInputRequests(draft.table());
+                closePersonal();
             }
             state.SELECTIONS.put(draft.table(), choice);
+            watchPersonal();
             recoverableSelections.remove(draft.table());
             selectionRevisions.merge(draft.table(), 1L, Long::sum);
             cancelAssist();
@@ -513,6 +526,7 @@ public final class ScenarioSession {
 
     /** 新公告一到就退役旧票据，目录查询完成后再恢复当前阅读地址。 */
     public void awaitCatalog() {
+        closePersonal();
         catalogPending = true;
         cancelDetail();
         cancelDescription();
@@ -699,6 +713,7 @@ public final class ScenarioSession {
         var selected = selection(table);
         if (!active || selected == null) return;
         String input = inputKey(table, selected);
+        if (showingPersonal) return;
         var reading = result(table, input);
         if (state.FAILURES.containsKey(keyOf(table, input)) || state.PENDING.containsKey(keyOf(table, input))
                 || reading != null && reading.evaluationStatus() == EvaluationStatus.COMPLETE) return;
@@ -842,6 +857,7 @@ public final class ScenarioSession {
     private @Nullable SimulationInput activateDescriptor(Descriptor call) {
         descriptor = call;
         var input = restoreSelection(call);
+        watchPersonal();
         projectionChanged(call.ref().address().tableId());
         return input;
     }
@@ -1065,6 +1081,7 @@ public final class ScenarioSession {
 
     private void setVisibleRef(@Nullable LootInvocationRef ref) {
         if (Objects.equals(visibleRef, ref)) return;
+        closePersonal();
         if (descriptor != null && descriptor.revalidate()) {
             state.RESULTS.keySet().removeIf(key -> key.ref().equals(visibleRef));
         }
@@ -1083,6 +1100,128 @@ public final class ScenarioSession {
         projectionChanged(visibleTable);
     }
 
+    private void watchPersonal() {
+        if (personalSubscription != 0 || descriptor == null || !descriptor.personal() || visibleTable == null) {
+            return;
+        }
+        var selection = requestOf(visibleTable);
+        if (selection != null) {
+            personalSubscription = ++sequence;
+            send.accept(new RequestPersonalScenarioPayload(new Watch(personalSubscription, selection)));
+        }
+    }
+
+    private void closePersonal() {
+        if (personalSubscription == 0) {
+            return;
+        }
+        if (active) {
+            send.accept(new RequestPersonalScenarioPayload(new Close(personalSubscription)));
+        }
+        personalSubscription = 0;
+        personal = null;
+        resetPersonalReading();
+        projectionChanged(visibleTable);
+    }
+
+    private void resetPersonalReading() {
+        showingPersonal = false;
+        personalPending = null;
+        personalFailure = null;
+        personalReading = null;
+    }
+
+    /** 只接受当前订阅和规范输入的新修订。撤销消息同样保留修订号，拦截迟到的旧条目。 */
+    public void receivePersonal(SyncPersonalScenarioPayload payload) {
+        if (!active || personalSubscription == 0 || payload.subscription() != personalSubscription
+                || payload.ref().generation() != generation || !payload.ref().equals(visibleRef)
+                || personal != null && payload.revision() <= personal.revision()) {
+            return;
+        }
+        var table = payload.ref().address().tableId();
+        var choice = selection(table);
+        if (choice == null || !payload.inputKey().equals(inputKey(table, choice))) {
+            return;
+        }
+        boolean refresh = showingPersonal && payload.canCalculate();
+        resetPersonalReading();
+        personal = payload;
+        if (refresh) {
+            requestPersonal();
+        } else {
+            projectionChanged(table);
+        }
+    }
+
+    /** 个人态条只属于当前正在阅读的表。 */
+    public @Nullable SyncPersonalScenarioPayload personal(@Nullable ResourceLocation table) {
+        return personal != null && !personal.entries().isEmpty() && personal.ref().address().tableId().equals(table)
+                ? personal : null;
+    }
+
+    /** 当前是否使用本人装备的独立测量。 */
+    public boolean showingPersonal() {
+        return showingPersonal;
+    }
+
+    /** 切换不会改写场景偏好或公共测量。 */
+    public void togglePersonal() {
+        if (personal == null || !personal.canCalculate()) {
+            return;
+        }
+        if (showingPersonal) {
+            resetPersonalReading();
+            projectionChanged(visibleTable);
+        } else {
+            requestPersonal();
+        }
+    }
+
+    private boolean personalSelected(ResourceLocation table, String input) {
+        return showingPersonal && personal != null && table.equals(visibleTable) && personal.inputKey().equals(input);
+    }
+
+    private void requestPersonal() {
+        var current = Objects.requireNonNull(personal);
+        showingPersonal = true;
+        personalFailure = null;
+        personalReading = null;
+        personalPending = new Pending(++sequence, clock.getAsLong());
+        projectionChanged(visibleTable);
+        send.accept(new RequestPersonalScenarioPayload(new Calculate(personalPending.id(), current.revision())));
+    }
+
+    private void receivePersonalResult(SyncScenarioResultPayload payload) {
+        if (personal == null || personalPending == null || personalPending.id() != payload.requestId()
+                || payload.personalRevision() != personal.revision() || !personal.ref().equals(payload.ref())
+                || !personal.inputKey().equals(payload.inputKey()) || expired(personalPending.started(), SIMULATION_TIMEOUT_MS)) {
+            return;
+        }
+        if (payload.confirmsPreview()) {
+            if (personalReading == null || personalReading.evaluationStatus() != EvaluationStatus.PENDING) {
+                return;
+            }
+            personalReading = personalReading.withEvaluationStatus(EvaluationStatus.COMPLETE);
+        } else {
+            personalReading = decodeMeasurement(payload);
+            if (personalReading == null) {
+                failPersonal("simulation_failed");
+                return;
+            }
+        }
+        if (personalReading.evaluationStatus() == EvaluationStatus.COMPLETE) {
+            personalPending = null;
+        }
+        projectionChanged(visibleTable);
+    }
+
+    private void failPersonal(String reason) {
+        personalPending = null;
+        personalReading = null;
+        personalFailure = new Failed(reason);
+        projectionChanged(visibleTable);
+    }
+
     private void retireInputRequests(ResourceLocation table) {
         state.CACHE_QUERIES.remove(table);
     }
@@ -1095,6 +1234,12 @@ public final class ScenarioSession {
         var ref = visibleInvocation(table);
         var current = selection(table);
         if (ref == null || current == null) {
+            return;
+        }
+        if (showingPersonal) {
+            if (manual && personalPending == null) {
+                requestPersonal();
+            }
             return;
         }
         if (manual) recoverableSelections.add(table);
@@ -1124,6 +1269,10 @@ public final class ScenarioSession {
      * 返回指定表和输入键的当前状态，超时使用与 tick 相同的期限。
      */
     public CalculationState calculation(ResourceLocation table, String input) {
+        if (personalSelected(table, input)) {
+            CalculationState status = personalPending == null ? Status.CACHED : Status.PENDING;
+            return personalFailure != null ? personalFailure : status;
+        }
         ResultKey key = keyOf(table, input);
         Pending start = state.PENDING.get(key);
         if (start != null) {
@@ -1159,6 +1308,10 @@ public final class ScenarioSession {
                 Constants.LOG.info("{}Client observation ignored: ref={} reason=inactive_or_generation active={} generation={}",
                         Constants.LOG_TAG, ref, active, generation);
             }
+            return;
+        }
+        if (payload.personalRevision() != 0) {
+            receivePersonalResult(payload);
             return;
         }
         if (payload.simulation() && awaitingInvocation(payload.requestId(), ref)) {
@@ -1262,6 +1415,12 @@ public final class ScenarioSession {
         var ref = payload.ref();
         var table = ref.address().tableId();
         if (!active || ref.generation() != generation) return;
+        String failure = payload.reason().name().toLowerCase(Locale.ROOT);
+        if (personalPending != null && personalPending.id() == payload.requestId() && personal != null
+                && personal.ref().equals(ref) && personal.inputKey().equals(payload.inputKey())) {
+            failPersonal(failure);
+            return;
+        }
         if (awaitingInvocation(payload.requestId(), ref)) {
             earlyInvocationOutcomes.add(payload);
             return;
@@ -1273,7 +1432,7 @@ public final class ScenarioSession {
         if (!payload.inputKey().isEmpty() && !key.input().equals(payload.inputKey())) return;
         state.PENDING.remove(key);
         publishMeasurement(key, null);
-        state.FAILURES.put(key, payload.reason().name().toLowerCase(Locale.ROOT));
+        state.FAILURES.put(key, failure);
         if (payload.currentGeneration() != generation || payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH) {
             refreshCatalog.run();
         }
@@ -1284,6 +1443,9 @@ public final class ScenarioSession {
     public @Nullable ScenarioMeasurementDelta result(ResourceLocation table, String input) {
         var ref = visibleInvocation(table);
         if (ref == null) return null;
+        if (personalSelected(table, input)) {
+            return personalReading;
+        }
         var found = state.RESULTS.get(new ResultKey(ref, input));
         return found == null ? null : found.delta();
     }
@@ -1545,6 +1707,9 @@ public final class ScenarioSession {
      */
     public void tick() {
         applyDetailLookup();
+        if (personalPending != null && expired(personalPending.started(), SIMULATION_TIMEOUT_MS)) {
+            failPersonal(TIMEOUT);
+        }
         long now = clock.getAsLong();
         if (detailRequest != null && detailAssembly.expired(now, detailRequest.started())) recoverDetail(detailRequest);
         if (descriptionRequest != null && invocationAssembly.expired(now, descriptionRequest.started())) {
@@ -1679,6 +1844,7 @@ public final class ScenarioSession {
     }
 
     public void clear() {
+        closePersonal();
         state = new State();
         visibleTable = null;
         indexedMeasurement = null;

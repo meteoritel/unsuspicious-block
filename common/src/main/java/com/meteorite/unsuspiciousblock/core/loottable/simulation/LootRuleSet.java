@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.Constants;
+import net.minecraft.world.level.storage.loot.LootContext;
+import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper.Equipped;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
@@ -93,6 +96,9 @@ public final class LootRuleSet {
                 scope = scope.union(branch.scope().intersect(restrictedScope(branch.conditions())));
                 if (branch.effect() instanceof InvokeTable) childCalls.set(idx);
             }
+            if (rule.personal() != null) {
+                scope = scope.union(rule.personal().scope());
+            }
             indexScope(scope.intersect(domain.scope()).intersect(restrictedScope(rule.conditions())),
                     idx, global, exact, prefixes);
         }
@@ -103,11 +109,109 @@ public final class LootRuleSet {
      * 按加载顺序返回仍可能改变当前根表的规则。后台模拟读取已覆盖表的只读快照。
      */
     public List<LootModifierRule> forTable(ResourceLocation table) {
-        if (!coveredTables.contains(table)) ensureScope(Set.of(table));
+        return tableRules(table).baseline();
+    }
+
+    /** 公共目录只消费有公共效果的规则。个人视图与真实观测还需要保留个人占位的原始顺序。 */
+    public record TableRules(List<LootModifierRule> baseline, List<LootModifierRule> ordered,
+                             List<LootModifierRule> personal, Set<EquipmentRequirement> equipment) {
+        public static final TableRules EMPTY = new TableRules(List.of(), List.of(), List.of(), Set.of());
+
+        public TableRules {
+            baseline = List.copyOf(baseline);
+            ordered = List.copyOf(ordered);
+            personal = List.copyOf(personal);
+            equipment = Set.copyOf(equipment);
+        }
+    }
+
+    /** 用同一份表域和外层条件筛选结果绑定公共链与个人链。 */
+    public TableRules tableRules(ResourceLocation table) {
+        if (!coveredTables.contains(table)) {
+            ensureScope(Set.of(table));
+        }
         RuleIndex snapshot = this.index;
-        return snapshot.relevant.computeIfAbsent(table, id -> candidates(snapshot, id).stream()
-                .mapToObj(snapshot.rules::get)
-                .filter(rule -> applies(rule, id)).toList());
+        return snapshot.relevant.computeIfAbsent(table, id -> selectRules(snapshot, id));
+    }
+
+    private TableRules selectRules(RuleIndex snapshot, ResourceLocation table) {
+        var baseline = new ArrayList<LootModifierRule>();
+        var ordered = new ArrayList<LootModifierRule>();
+        var personal = new ArrayList<LootModifierRule>();
+        var equipment = new LinkedHashSet<EquipmentRequirement>();
+        var candidates = candidates(snapshot, table);
+        for (int index = candidates.nextSetBit(0); index >= 0; index = candidates.nextSetBit(index + 1)) {
+            var rule = snapshot.rules.get(index);
+            if (outsideScope(rule, table)) {
+                continue;
+            }
+            var branches = matchingBranches(rule, table);
+            boolean hasPersonal = rule.personal() != null && rule.personal().scope().includes(table);
+            if (hasPersonal) {
+                personal.add(rule);
+            }
+            if (!branches.isEmpty()) {
+                baseline.add(rule);
+                collectEquipment(branches, equipment);
+            }
+            if (hasPersonal || !branches.isEmpty()) {
+                ordered.add(rule);
+            }
+        }
+        return new TableRules(baseline, ordered, personal, equipment);
+    }
+
+    /** 仅在真实抽取入公共桶前核对装备，保持物品结算与观测资格独立。 */
+    public @Nullable String observationRisk(ResourceLocation table, LootContext context) {
+        var rules = tableRules(table);
+        for (var requirement : rules.equipment()) {
+            var player = requirement.player(context);
+            if (player == null) {
+                continue;
+            }
+            var presence = Services.ACCESSORY.presence(requirement.provider(), player, requirement.item());
+            if (presence != Equipped.ABSENT) {
+                return presence == Equipped.PRESENT ? "equipment_present" : "equipment_unavailable";
+            }
+        }
+        for (var rule : rules.personal()) {
+            var personal = Objects.requireNonNull(rule.personal());
+            var equipment = personal.equipment();
+            var player = equipment.player(context);
+            if (player == null) {
+                continue;
+            }
+            var presence = Services.ACCESSORY.presence(equipment.provider(), player, equipment.item());
+            if (presence == Equipped.UNAVAILABLE) {
+                return "personal_unavailable";
+            }
+            try {
+                if (presence == Equipped.PRESENT && personal.reader().mayAffect(player, context)) {
+                    return "personal_effect";
+                }
+            } catch (RuntimeException | LinkageError | AssertionError failure) {
+                Constants.LOG.debug("{}Personal observation check failed for {}", Constants.LOG_TAG, rule.id(), failure);
+                return "personal_unknown";
+            }
+        }
+        return null;
+    }
+
+    private static void collectEquipment(List<IndexedBranch> branches, Set<EquipmentRequirement> needed) {
+        for (var indexed : branches) {
+            var branch = indexed.branch();
+            for (var requirement : branch.requirements()) {
+                if (requirement instanceof ContextRequirement.RequiresEquipment(var equipment)) {
+                    needed.add(equipment);
+                }
+            }
+            for (var note : branch.notes().conditions()) {
+                var equipment = EquipmentRequirement.from(note);
+                if (equipment != null) {
+                    needed.add(equipment);
+                }
+            }
+        }
     }
 
     /**
@@ -573,7 +677,7 @@ public final class LootRuleSet {
         List<InjectionEdge> result = new ArrayList<>();
         for (int idx = tableCalls.nextSetBit(0); idx >= 0; idx = tableCalls.nextSetBit(idx + 1)) {
             LootModifierRule rule = snapshot.rules.get(idx);
-            if (!applies(rule, table)) continue;
+            if (outsideScope(rule, table)) continue;
             for (var indexed : matchingBranches(rule, table)) {
                 if (!(indexed.branch().effect() instanceof InvokeTable effect)) continue;
                 var conditions = new ArrayList<>(describeBranch(table, rule, indexed, null));
@@ -641,11 +745,10 @@ public final class LootRuleSet {
                 new ConditionSemantics.Unknown("previous_drops"));
     }
 
-    private boolean applies(LootModifierRule rule, ResourceLocation id) {
-        if (rule.conditions().stream().anyMatch(condition -> truth(condition, id) == Truth.FALSE)) return false;
-        var domain = rule.domain();
-        return domain.scope().includes(id) && !domain.scope().intersect(restrictedScope(rule.conditions())).isEmpty()
-                && !matchingBranches(rule, id).isEmpty();
+    private boolean outsideScope(LootModifierRule rule, ResourceLocation id) {
+        var scope = rule.domain().scope();
+        return !scope.includes(id) || scope.intersect(restrictedScope(rule.conditions())).isEmpty()
+                || rule.conditions().stream().anyMatch(condition -> truth(condition, id) == Truth.FALSE);
     }
 
     /** 仅供有完整入口且没有其他调用路径的表计算分母。条件、列表测试或环境假设均须对全部输入成立。 */
@@ -738,7 +841,7 @@ public final class LootRuleSet {
         private final BitSet childCalls;
         private final Map<ResourceLocation, BitSet> exact;
         private final Map<TableScope.Prefix, BitSet> prefixes;
-        private final Map<ResourceLocation, List<LootModifierRule>> relevant = new ConcurrentHashMap<>();
+        private final Map<ResourceLocation, TableRules> relevant = new ConcurrentHashMap<>();
         private final Map<ResourceLocation, List<InjectionEdge>> edges = new ConcurrentHashMap<>();
 
         private RuleIndex(List<LootModifierRule> rules, BitSet global, BitSet childCalls,

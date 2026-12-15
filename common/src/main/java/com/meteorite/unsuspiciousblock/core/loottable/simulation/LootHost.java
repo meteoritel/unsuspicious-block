@@ -157,6 +157,19 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return new LootHost(parameters, boundFacts, actor, bound, values);
     }
 
+    /** 只向场景中已绑定为本人的角色签发佩戴资格。 */
+    public @Nullable EquipmentRequirement.Role playerRole(EquipmentRequirement.Role requested) {
+        if (requested != EquipmentRequirement.Role.ATTACKING_ENTITY
+                && player(ContextRequirement.PlayerRole.THIS_ENTITY).equals(Gate.ALWAYS)) {
+            return EquipmentRequirement.Role.THIS_ENTITY;
+        }
+        if (requested != EquipmentRequirement.Role.THIS_ENTITY
+                && player(ContextRequirement.PlayerRole.ATTACKING_ENTITY).equals(Gate.ALWAYS)) {
+            return EquipmentRequirement.Role.ATTACKING_ENTITY;
+        }
+        return null;
+    }
+
     Gate test(ContextRequirement requirement) {
         return switch (requirement) {
             case ContextRequirement.RequiresOrigin ignored -> presence(originFact(), UnknownReason.WORLD_FACT);
