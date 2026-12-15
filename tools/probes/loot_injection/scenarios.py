@@ -183,6 +183,8 @@ def _packages(args, expected, needs, fixture_cache):
 
 
 def assemble(args, fixture_cache=None):
+    if isinstance(args.scenario, list):
+        args.scenario = args.scenario[0] if args.scenario else None
     preset = SCENARIOS[args.scenario] if args.scenario else Preset()
     if args.scenario:
         args.expect = SOURCE / f'{args.scenario}.json'
@@ -296,7 +298,15 @@ def assemble(args, fixture_cache=None):
 
 
 def render_plan(args):
-    if args.scenario or args.expect:
+    names = args.scenario if isinstance(args.scenario, list) else [args.scenario] if args.scenario else []
+    if names:
+        fixture_cache = {}
+        plans = []
+        for name in names:
+            options = deepcopy(args)
+            options.scenario = name
+            plans.append(assemble(options, fixture_cache).plan)
+    elif args.expect:
         plans = [assemble(args).plan]
     else:
         plans = []

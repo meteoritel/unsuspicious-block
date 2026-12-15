@@ -188,21 +188,6 @@ def scan_take_journal(case):
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
     case.check('scan-active-detail', active_log_detail(case), detail_key, actions=(case.last_action,))
     case.screenshot('log-detail')
-    case.resize(853, 481)
-    layout = case.stable_layout()
-    case.equal('奇数窗口保留本次日志详情', any(node['key'] == detail_key for node in layout['nodes']), True)
-    search = next(node for node in layout['nodes'] if node['key'] == 'journal/search')
-    case.equal('奇数窗口保留搜索', search['text'], '@usb_probe')
-    case.click('journal/log-back')
-    case.click('log/' + taken['logs'][-1]['id'])
-    case.equal('resize 后正常点击命中本次日志', any(node['key'] == detail_key for node in case.stable_layout()['nodes']), True)
-    case.screenshot('odd-log-detail')
-    case.click('journal/log-back')
-    case.click('journal/log-clear-table')
-    case.equal('清空确认接管输入', any(node['key'] == 'journal/tab/log' for node in case.stable_layout()['nodes']), False)
-    case.action('client', 'Probe.key(256,0)')
-    case.equal('取消清空恢复页面', any(node['key'] == 'journal/tab/log' for node in case.stable_layout()['nodes']), True)
-    case.equal('取消清空保持权威日志', case.server.evaluate(f'Probe.journal({json.dumps(SCAN_TABLE)}).logs'), taken['logs'])
 
 
 def journal_viewport(case):

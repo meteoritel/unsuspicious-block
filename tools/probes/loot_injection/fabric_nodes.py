@@ -5,6 +5,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from probelib.report import render_subcommand
 from probelib.runtime import ProbeError, digest, gradle, write_json
 from loot_injection.packages import install_pack, invocation_files, pack_files, write_files
 
@@ -66,7 +67,27 @@ def verify(run, shared):
                         and 'minecraft:emerald' in draws['artifacts_completion']
                         and sorted(row['type'] for row in reports['unknown']['drafts']) ==
                         shared_expectation['explain'][PREFIX + 'unknown']['drafts'])
-    write_json(run / 'result.json', result)
+    result['status'] = 'pass' if result['passed'] else 'fail'
+    result['failureClass'] = None if result['passed'] else 'assertion'
+    result['exitCode'] = 0 if result['passed'] else 1
     if not result['passed']:
-        raise ProbeError('Fabric 原生抽取、完成分母或生效表声明不匹配，见 result.json')
-    return 0
+        result['failure'] = 'Fabric 原生抽取、完成分母或生效表声明不匹配，见 result.json'
+    write_json(run / 'result.json', result)
+    render_subcommand(
+        run,
+        title='neoforge-loot-fabric-nodes',
+        exit_code=result['exitCode'],
+        primary_file='result.json',
+        cases=[dict(
+            name='loot-fabric-nodes',
+            surface='server',
+            status=result['status'],
+            message=result.get('failure', ''),
+            assertions=[],
+            actions=[],
+            screenshots=[],
+            checks=[dict(id='fabric-nodes', basis='Fabric 原生抽取、完成分母与生效表声明',
+                         source='result.json', passed=bool(result['passed']))],
+        )],
+    )
+    return result['exitCode']

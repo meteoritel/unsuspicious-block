@@ -40,7 +40,7 @@ python tools/probes/run.py inspect-tooltips --background --artifact build/probes
 
 宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本轮证据目录。运行目录和临时脚本遵循[运行目录与证据](../../docs/guides/probes.md#运行目录与证据)。
 
-运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行自动功能回归和配方导出。`--validate` 输出会话计划。
+运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非资产、非手动的自动功能用例；配方卡片等发布素材由 `--suite assets` 或 `--only recipe-card-export` 单独运行。`--validate` 输出会话计划。
 
 已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)。脚本以字面量传入 Java 类名，在关键调用点用 `@java` 标出构造器、方法的擦除签名或字段类型。门禁核对仓内声明，也识别 Python 内嵌表达式中的字面量类名。发现漂移时，运行器报告脚本行号并中止启动。每次运行命令检查一次。
 
@@ -105,6 +105,8 @@ flowchart TD
 UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scripts/ui_scenarios.js` 装配注册配置对应的真实 Screen。`probelib/desktop.py` 管理独立 desktop，`probelib/windows_process.py` 持有 Windows 进程树。Runtime 关闭客户端后释放 desktop。`manifest.json` 保存运行进程、退出码和 desktop 状态。
 
 `probe-run.json` 保存判定，HTML 与 JUnit 从它派生。全部探针运行入口（含 `loot-injection`、`benchmark` 与 `inspect-tooltips`）均在各自运行目录生成 `index.html` 与 `junit.xml`，并将进程标准输出（`.log`）、标准错误（`.err.log`）、RPC 交换（`.jsonl`）、静态门禁及 Spark 证据收入同一文件索引。必验项的 `actionIds` 指向实际提交，HTML 链接到对应动作或会话证据。业务通过要求每个登记的必验项完成且相等，GUI 还需目标 PNG。缺项、准备、协议或清理错误归工具错误，停止后例。清理成功时，发生业务失败的运行可继续其他用例。正常重启在同一服务端存档中进行，通过空缓存客户端验证恢复。
+
+专项会话使用 `probelib/execution.py` 的唯一结果对象落盘 `result.json` 并派生报告：状态分为 `pass`、`fail`、`error`、`skipped`、`not_covered`，退出码规则为任一项 `error` 或清理失败返回 2、否则任一项 `fail` 返回 1、其余返回 0。动作记录带 `channel`、`status`、`submittedAt`/`completedAt` 与失败分类；控制台命令与重载/重建纳入同一事件集合。
 
 ## 核心用例与选择
 

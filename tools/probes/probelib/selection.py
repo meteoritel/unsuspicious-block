@@ -193,14 +193,15 @@ SUITES = {
     'core': ('runtime-artifact', 'scan-take-journal', 'journal-restart', 'panning-settlement', 'cat-player-journey'),
     'journal-catalog': ('journal-catalog-loading', 'simulation-reload'),
     'journal-ui': ('scan-take-journal', 'journal-viewport', 'ui-member-tree', 'ui-form-bodies'),
-    'all': tuple(name for name, spec in CASES.items() if not spec.asset and not spec.manual) + ('recipe-card-export',),
+    'all': tuple(name for name, spec in CASES.items() if not spec.asset and not spec.manual),
     'assets': tuple(name for name, spec in CASES.items() if spec.asset and not spec.manual),
 }
 
 def sessions(selected, languages=('en_us',)):
     def session_key(name):
-        needs = CASES[name].needs
-        return name if needs.own_world else needs
+        spec = CASES[name]
+        needs = spec.needs
+        return name if needs.own_world else needs.session_key()
 
     plan = []
     for _, group in groupby(selected, session_key):

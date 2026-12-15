@@ -55,6 +55,10 @@ class LaunchNeeds:
     def script_sides(self):
         return self.sides if self.autojs is None else self.autojs
 
+    def session_key(self):
+        """显式声明可共享会话的材料键；世界归属仍由 own_world 单独判定。"""
+        return self
+
     def describe(self):
         return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
                     recipeCards=self.recipe_cards, ownWorld=self.own_world,

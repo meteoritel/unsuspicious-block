@@ -9,6 +9,7 @@ class Metrics:
         self.stages = {}
         self.rpc = {}
         self.preparations = []
+        self.events = []
         self.game_jvms = 0
         self.reloads = 0
         self.gradle_calls = 0
@@ -35,6 +36,7 @@ class Metrics:
         self.reloads += session.reloads
         self.gradle_calls += session.gradle_calls
         self.preparations.extend(session.preparations)
+        self.events.extend(session.events)
         for name, values in session.stages.items():
             stage = self.stages.setdefault(name, dict(calls=0, elapsedMs=0))
             stage['calls'] += values['calls']
@@ -47,4 +49,4 @@ class Metrics:
     def summary(self):
         return dict(elapsedMs=round((monotonic() - self.started) * 1000, 3), stages=self.stages,
                     gradleCalls=self.gradle_calls, gameJvms=self.game_jvms, reloads=self.reloads,
-                    rpc=self.rpc, preparations=self.preparations)
+                    rpc=self.rpc, preparations=self.preparations, events=self.events)

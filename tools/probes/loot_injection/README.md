@@ -6,10 +6,11 @@
 
 ## 启动
 
-查看仓内断言场景时可直接运行纯静态预览。省略 `--scenario` 会列出全部命名场景。预览只读取输入并向标准输出写 JSON，跳过环境连接、Gradle、会话创建和游戏启动。独立子命令（如 `fabric-nodes`、`hosts` 和 `observation`）使用各自的入口。
+查看仓内断言场景时可直接运行纯静态预览。省略 `--scenario` 会列出全部命名场景。预览只读取输入并向标准输出写 JSON，跳过环境连接、Gradle、会话创建和游戏启动。`--scenario` 可重复，多个具名场景在同一批次内串行执行并共享只读准备材料（launch、bridge、fixture），每个场景仍使用独立进程、世界、模组副本、缓存与结果目录；输入变化或缓存键不命中时自动回退独立准备。独立子命令（如 `fabric-nodes`、`hosts` 和 `observation`）使用各自的入口。
 
 ```powershell
 python tools/probes/run.py loot-injection --plan --scenario negated-ability
+python tools/probes/run.py loot-injection --plan --scenario deepening --scenario collection-weights --scenario negated-ability
 python tools/probes/run.py loot-injection --plan --scenario condition-compat --compatibility-live-only
 python tools/probes/run.py loot-injection --plan --fixture --expect tools/probes/loot_injection/joint-input.json
 ```

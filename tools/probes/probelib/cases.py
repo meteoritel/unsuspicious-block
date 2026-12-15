@@ -150,25 +150,35 @@ class Case:
     def action(self, side, expression):
         self.record['phase'] = side + '-action'
         control = self.client if side == 'client' else self.server
-        entry = self._record_action(side, expression)
+        entry = self._record_action(side, expression, channel='autojs.action')
         key = entry['id']
-        value = control.action(key, expression)
-        entry['result'] = value
+        try:
+            value = control.action(key, expression)
+        except Exception as error:
+            entry.update(status='error', failureClass='tool', error=str(error), completedAt=time.time())
+            raise
+        entry.update(result=value, status='completed', completedAt=time.time())
         return value
 
     def commands(self, *commands):
         self.record['phase'] = 'server-command'
-        entry = self._record_action('server', list(commands))
-        self.runtime.console.command(*commands)
+        entry = self._record_action('server', list(commands), channel='console')
+        try:
+            self.runtime.console.command(*commands)
+        except Exception as error:
+            entry.update(status='error', failureClass='tool', error=str(error), completedAt=time.time())
+            raise
+        entry.update(status='submitted', completedAt=time.time())
         return entry['id']
 
     @property
     def last_action(self):
         return self.record['actions'][-1]['id']
 
-    def _record_action(self, side, expression):
+    def _record_action(self, side, expression, *, channel='autojs'):
         actions = self.record.setdefault('actions', [])
-        entry = dict(id=f'{self.record["name"]}/{len(actions)}', side=side, expression=expression)
+        entry = dict(id=f'{self.record["name"]}/{len(actions)}', side=side, expression=expression,
+                     channel=channel, status='pending', submittedAt=time.time())
         actions.append(entry)
         return entry
 

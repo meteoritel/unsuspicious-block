@@ -41,7 +41,7 @@ setblock 8 100 10 minecraft:chest
 - **AutoJS。** Python 通过 `Probe.*` 编排动作和读回，JS 负责指定执行端、投递动作和解码结果。`Probe.command(...)` 以控制台身份执行，抑制游戏输出，其 `true` 只表示调用返回。[命令与游戏入口](../../tools/probes/scripts/server.js) · [共享观察](../../tools/probes/scripts/shared.js)
 - **Java 桥接。** 宿主状态的观察和夹具操作写入 `tools/probes/bridge/` 下对应领域的静态适配器。每个入口提供完整的观察结果或执行一个明确的夹具动作，在 Javadoc 说明执行端、就绪条件和缺失值。使用宿主当前状态和活动 Screen 采集证据。Java 按报告需要投影 JSON，跨端传递的 Java `long` 用十进制字符串表示。会话使用所选宿主发布 JAR 编译桥接，仅在启用 AutoJS 的端装入，并将双方的 SHA-256 记入会话清单。[桥接工程](../../tools/probes/bridge/build.gradle) · [会话装配](../../tools/probes/probelib/runtime.py)
 - **脚本契约。** 将类名字面量传给 `Probe.type`，在 JS 和 Python 调用点用 `@java` 声明适配器成员。数据包重载期间需要轮询时，用 `Java.loadClass` 直接访问适配器，待状态就绪后恢复脚本作用域。目录编译与投影、性能基准和区块加载专项直接观察生产类型时，按脚本路径、类名和用途登记例外。脚本契约检查报告新增直连的调用行，并提示清理已失效的登记。[静态门禁](../../tools/checks/checkslib/probe_contracts.py) · [重载代次查询](../../tools/probes/probelib/cases.py)
-- **一次动作。** 有副作用的表达式走 `case.action(side, expression)`。`eval_js` 超时后游戏线程仍可能完成动作，现有接口按动作 ID 回查，结果不明则结束实例。轮询使用只读条件。重载、重建、发包和截图等先提交一次，再用 Python 等待新的代次、回包或帧回执。单次 AutoJS 同步求值上限为 3 秒，批量观察按这个上限拆分。[动作回查](../../tools/probes/probelib/autojs.py) · [重载观测](../../tools/probes/loot_injection/frequency.py)
+- **一次动作。** 有副作用的表达式走 `case.action(side, expression)`。每次动作写入统一记录，包含 `channel`（如 `autojs.action`/`console`）、`status`（`pending`/`submitted`/`completed`/`error`）、`submittedAt`/`completedAt` 与失败分类。`eval_js` 超时后游戏线程仍可能完成动作，现有接口按动作 ID 回查，结果不明则结束实例。轮询使用只读条件。重载、重建、发包和截图等先提交一次，再用 Python 等待新的代次、回包或帧回执。单次 AutoJS 同步求值上限为 3 秒，批量观察按这个上限拆分。[动作回查](../../tools/probes/probelib/autojs.py) · [重载观测](../../tools/probes/loot_injection/frequency.py)
 - **实际界面。** 用 `case.click(...)` 或 `case.hover(...)` 按稳定业务 key 或唯一语义选择器操作活动布局。等待输入目标可见并命中，操作后核对实际页面、字段或服务端结果。验证 Tab、滚轮或右键时投递对应输入。通过 `case.screenshot(...)` 采集完成帧，同页能显示的关键状态合并到一张图，结构化断言记录各值。[界面用例](../../tools/probes/probelib/ui_cases.py) · [截图接口](../../tools/probes/probelib/screenshots.py)
 
 **完成条件**　每个动作的执行端、入口和提交次数可追踪。每个异步结果有独立读回条件，超时可区分动作结果不明和业务状态未达到预期。
@@ -49,7 +49,7 @@ setblock 8 100 10 minecraft:chest
 ## 4. 登记判定和清理
 
 - **登记。** 核心用例在 `selection.py` 通过 `ProbeSpec` 声明启动端、AutoJS 需求、夹具和 `Check`。需要保留独立世界、修改全局世界状态或验证重启时使用 `own_world=True`。声明为 `gui` 的用例需要实际 PNG，失败诊断图只用于定位问题。[用例登记](../../tools/probes/probelib/selection.py) · [判定入口](../../tools/probes/run.py)
-- **判定。** 使用 `case.check` 或 `case.await_check` 完成必验项。动作提交后立即保存 `case.last_action`，通过 `actions=(action_id,)` 关联到使用该动作结果的检查。纯观察用例直接记录观察。若比较值取自更大的原始结果，可用 `observation=` 保留该结果。用 `case.expect` 等待业务结果，用 `wait_for` 等待启动或场景前置。[断言模块](../../tools/probes/probelib/verdicts.py) · [取物与重复输入对照](../../tools/probes/probelib/journal_cases.py)
+- **判定。** 使用 `case.check` 或 `case.await_check` 完成必验项。动作提交后立即保存 `case.last_action`，通过 `actions=(action_id,)` 关联到使用该动作结果的检查。纯观察用例直接记录观察。若比较值取自更大的原始结果，可用 `observation=` 保留该结果。用 `case.expect` 等待业务结果，用 `wait_for` 等待启动或场景前置。专项结果统一归入 `pass`/`fail`/`error`/`skipped`/`not_covered`，由 `probelib/execution.py` 决定退出码并派生报告。[断言模块](../../tools/probes/probelib/verdicts.py) · [统一结果](../../tools/probes/probelib/execution.py)
 - **清理。** 在布景或修改玩家前调用 `case.own_scene()`，登记维度、位置、朝向、模式、生命和 op 权限的恢复。`case.own_table(...)` 接管专属表，`load_area` 释放本用例新增的强制加载票据。场景自有实体和其他资源在取得时用 `case.defer(...)` 登记清理。专项在 `finally` 中先清理用例，再调用 `Runtime.close()`。[场景所有权](../../tools/probes/probelib/cases.py) · [共享场景模块](../../tools/probes/probelib/scenes.py)
 
 **完成条件**　每个必验项有判定和原始观察，每项共享状态改动有归属及恢复动作。专属会话持有自己的世界和运行目录。

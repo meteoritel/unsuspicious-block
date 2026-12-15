@@ -10,7 +10,7 @@ from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
 from probelib.cases import Case, catalog_generation
 from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
-from probelib.report import render_subcommand
+from probelib.execution import scenario_result
 from probelib.runtime import write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
@@ -433,7 +433,8 @@ def parse(argv):
     add_session_arguments(parser, include_heap=True)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--expect', type=Path)
-    selection.add_argument('--scenario', choices=sorted(SCENARIOS), help='按仓内场景名装配常用夹具与专项参数')
+    selection.add_argument('--scenario', action='append', choices=sorted(SCENARIOS),
+                          help='按仓内场景名装配常用夹具与专项参数；可重复以在同批次共享只读准备材料')
     parser.add_argument('--plan', action='store_true', help='输出纯静态输入清单与预期摘要，不启动游戏')
     parser.add_argument('--fixture', action='store_true', help='构建并加载本模块的 GLM 夹具')
     parser.add_argument('--mod', action='append', type=Path, default=[])
@@ -523,19 +524,61 @@ def main(argv):
     try:
         if args.plan:
             return render_plan(args)
-        scenario = assemble(args)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'场景装配失败: {error}', file=sys.stderr)
         return 2
+    names = args.scenario or [None]
+    if len(names) > 1:
+        return run_batch(args, names)
+    args.scenario = names[0]
+    return run_single(args, None)
+
+
+def run_batch(args, names):
+    from copy import deepcopy
+    from datetime import datetime
+    from probelib.preparation import PreparationBatch
+
+    base = ROOT / '.local/probes/runs' / f'loot-batch-{datetime.now():%Y%m%d-%H%M%S-%f}'
+    base.mkdir(parents=True)
+    batch = PreparationBatch(base / 'prepared')
+    codes = []
+    results = {}
+    for name in names:
+        options = deepcopy(args)
+        options.scenario = name
+        subdir = base / name
+        options.run_dir = subdir
+        code, result = _execute(options, batch)
+        codes.append(code)
+        results[name] = result
+        if code == 2:
+            break
+    write_json(base / 'batch.json', dict(scenarios=names, exitCodes=codes, results=results))
+    return 2 if 2 in codes else 1 if 1 in codes else 0
+
+
+def run_single(args, batch):
+    code, _ = _execute(args, batch)
+    return code
+
+
+def _execute(args, batch):
+    try:
+        scenario = assemble(args)
+    except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f'场景装配失败: {error}', file=sys.stderr)
+        return 2, dict(status='error', failureClass='scene', failure=str(error))
     expected = scenario.expected
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
-    runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true')
+    runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
     if 'phases' in expected:
         runtime.config = {**runtime.config, 'sparkJar': None}
     result = dict(expected=expected)
     if excluded := scenario.plan['excludedPhases']:
         result['excludedPhases'] = excluded
+    failure = None
     try:
         write_json(runtime.directory / 'plan.json', scenario.plan)
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=scenario.mods,
@@ -553,35 +596,27 @@ def main(argv):
             result['passed'] = True
         else:
             verify_existing_expectations(args, expected, scenario.frequency, runtime, server, expected['tables'], result)
+        result['passed'] = True
     except Exception as error:
+        failure = error
         result['failure'] = str(error)
-        raise
     finally:
         result['cleanupErrors'] = runtime.close()
         result['metrics'] = runtime.manifest['metrics']
         write_json(runtime.directory / 'result.json', result)
-        exit_code = 2 if result['cleanupErrors'] else (0 if result.get('passed') else 1)
-        client_case = result.get('clientCase', {})
-        render_subcommand(
-            runtime.directory,
-            title='neoforge-loot-injection',
-            exit_code=exit_code,
-            primary_file='result.json',
-            cases=[dict(
-                name='loot-injection',
-                surface='gui' if 'client' in expected or blackbox_fixture or linked_ui else 'server',
-                status='error' if result['cleanupErrors'] else ('pass' if result.get('passed') else 'fail'),
-                message=result.get('failure') or '; '.join(result['cleanupErrors']),
-                assertions=client_case.get('assertions', []),
-                actions=client_case.get('actions', []),
-                screenshots=client_case.get('screenshots') or [
-                    dict(relative=shot) for shot in result.get('screenshots', []) if isinstance(shot, str)
-                ],
-                checks=[dict(id='loot-injection-expect', basis=str(args.expect),
-                             source='result.json', passed=bool(result.get('passed')))],
-            )],
-        )
-    return 2 if result['cleanupErrors'] else 0
+    result['artifactDir'] = str(runtime.directory)
+    client_case = result.get('clientCase', {})
+    result['assertions'] = client_case.get('assertions', [])
+    result['actions'] = client_case.get('actions', [])
+    result['screenshots'] = client_case.get('screenshots') or [
+        dict(relative=shot) for shot in result.get('screenshots', []) if isinstance(shot, str)
+    ]
+    result['checks'] = [dict(id='loot-injection-expect', basis=str(args.expect),
+                             source='result.json', passed=bool(result.get('passed')))]
+    surface = 'gui' if 'client' in expected or blackbox_fixture or linked_ui else 'server'
+    execution = scenario_result('loot-injection', surface, result, runtime)
+    code = execution.finish(failure, result['cleanupErrors'])
+    return code, result
 
 
 def inspect_explanations(runtime, server, result, expectations):

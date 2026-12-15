@@ -14,7 +14,7 @@ from probelib.loot_ui_cases import (
     _active_control, _invocation, _label, _natural_presets, _open_and_take_chest, _open_journal_screen,
     _select_table_via_ui, _settle, _snapshot,
 )
-from probelib.report import render_subcommand
+from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
 from probelib.spark import save_profile_evidence, start_profile
@@ -334,7 +334,8 @@ def main(argv):
                       'relics-unified', loot_profile='true')
     result = {'name': 'relics-unified', 'actions': [], 'assertions': [], 'screenshots': []}
     case = Case(runtime, result)
-    exit_code = 0
+    failure = None
+    section_failed = False
     try:
         runtime.prepare(args.artifact, extra_mods=tuple(args.mod), offline=args.offline)
         shutil.copytree(SOURCE / 'relics-unified', runtime.directory / 'server/world/datapacks/relics-unified')
@@ -358,37 +359,27 @@ def main(argv):
                 runtime.require_live_processes()
                 result.setdefault('sectionErrors', {})[name] = traceback.format_exc()
                 print(f'Relics {name} 采集异常 {error}', flush=True)
-                exit_code = 1
+                section_failed = True
             write_json(runtime.directory / 'result.json', result)
     except (ProbeError, OSError, AssertionError, ValueError) as error:
+        failure = error
         result['error'] = traceback.format_exc()
         print(f'Relics 会话失败 {error}', flush=True)
-        exit_code = 2
     finally:
         if all(process.poll() is None for process in runtime.processes.values()):
             if case.cleanup():
-                exit_code = 2
+                failure = failure or ProbeError('用例清理失败')
         result['runtimeCleanupErrors'] = runtime.close()
-        if result['runtimeCleanupErrors']:
-            exit_code = 2
-        result['passed'] = exit_code == 0
-        result['exitCode'] = exit_code
         write_json(runtime.directory / 'result.json', result)
-        render_subcommand(
-            runtime.directory,
-            title='neoforge-relics-unified',
-            exit_code=exit_code,
-            primary_file='result.json',
-            cases=[dict(
-                name='relics-unified',
-                surface='gui',
-                status={0: 'pass', 1: 'fail'}.get(exit_code, 'error'),
-                message=result.get('error') or '; '.join(result['runtimeCleanupErrors']),
-                assertions=result.get('assertions', []),
-                actions=result.get('actions', []),
-                screenshots=result.get('screenshots', []),
-                checks=[dict(id='relics-unified', basis='Relics 联合规则与场景交互验收',
-                             source='result.json', passed=exit_code == 0)],
-            )],
-        )
-    return exit_code
+        if result['runtimeCleanupErrors']:
+            failure = failure or ProbeError('运行时清理失败')
+        if section_failed and failure is None:
+            result['failureClass'] = 'assertion'
+            result['passed'] = False
+        elif failure is None:
+            result['passed'] = True
+    result['artifactDir'] = str(runtime.directory)
+    result['checks'] = [dict(id='relics-unified', basis='Relics 联合规则与场景交互验收',
+                             source='result.json', passed=bool(result.get('passed')))]
+    execution = scenario_result('relics-unified', 'gui', result, runtime)
+    return execution.finish(failure, result['runtimeCleanupErrors'])

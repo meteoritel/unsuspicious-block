@@ -10,14 +10,21 @@ class ServerConsole:
         self.process, self.log = process, log
         self.metrics = metrics
         self.offset = 0
+        self.events = []
 
     def command(self, *commands):
         pipe = self.process.stdin
         pipe.write('\n'.join(commands) + '\n')
         pipe.flush()
+        for command in commands:
+            self.events.append(dict(channel='console', command=command, status='submitted'))
         if self.metrics is not None:
-            self.metrics.reloads += sum(command.strip() == 'reload' or command.startswith(
-                ('datapack enable ', 'datapack disable ')) for command in commands)
+            self.metrics.reloads += sum(
+                command.strip() == 'reload'
+                or command.startswith(('datapack enable ', 'datapack disable '))
+                or command.strip().startswith('usb journal catalog rebuild')
+                for command in commands)
+            self.metrics.events.extend(dict(channel='console', command=command) for command in commands)
 
     def wait(self, observe, *, timeout, description):
         deadline = time.monotonic() + timeout

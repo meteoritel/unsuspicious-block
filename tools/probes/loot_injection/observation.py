@@ -15,7 +15,7 @@ from loot_injection.observation_fixture import (
 )
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
 from probelib.cases import Case, catalog_generation
-from probelib.report import render_subcommand
+from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, read_artifact, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
 from probelib.screenshots import capture_frame
@@ -72,6 +72,16 @@ def discover_via_gameplay(case):
     for table in TABLES:
         wait_for(lambda t=table: case.client.evaluate(f'Probe.journal({json.dumps(t)})'),
                  lambda value: value['unlocked'], timeout=30)
+
+
+def catalog_input(case, tables=TABLES):
+    """为指定表写入档案输入，避免依赖夹具专属的真实发现流程。"""
+    case.commands('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
+    for table in tables:
+        case.commands(f'execute as UsbProbe run usb journal unlock tables {table}',
+                      f'execute as UsbProbe run usb journal unlock items {table}')
+    wait_for(lambda: case.client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
+             lambda item: 'archaeology_journal' in item, timeout=60)
 
 
 def open_table(case, table, *, search='@' + NAMESPACE):
@@ -447,6 +457,7 @@ def main(argv=None):
                       'loot-observation', loot_profile='true')
     record = dict(name='loot-observation', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
+    failure = None
     try:
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(args.mod),
                         offline=args.offline)
@@ -460,29 +471,15 @@ def main(argv=None):
         run(case, pack, record)
         record['passed'] = True
     except Exception as error:
+        failure = error
         record['failure'] = str(error)
         case.diagnostic_screenshot()
-        raise
     finally:
         case.cleanup()
         record['runtimeCleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', record)
-        exit_code = 2 if record['runtimeCleanupErrors'] or record.get('cleanupErrors') else (0 if record.get('passed') else 1)
-        render_subcommand(
-            runtime.directory,
-            title='neoforge-loot-observation',
-            exit_code=exit_code,
-            primary_file='result.json',
-            cases=[dict(
-                name='loot-observation',
-                surface='gui',
-                status='error' if exit_code == 2 else ('pass' if record.get('passed') else 'fail'),
-                message=record.get('failure') or '; '.join(record['runtimeCleanupErrors'] + record.get('cleanupErrors', [])),
-                assertions=record.get('assertions', []),
-                actions=record.get('actions', []),
-                screenshots=record.get('screenshots', []),
-                checks=[dict(id='loot-observation', basis='原生抽取、图集与重启恢复',
-                             source='result.json', passed=bool(record.get('passed')))],
-            )],
-        )
-    return 2 if record['runtimeCleanupErrors'] or record.get('cleanupErrors') else 0
+    record['artifactDir'] = str(runtime.directory)
+    record['checks'] = [dict(id='loot-observation', basis='原生抽取、图集与重启恢复',
+                             source='result.json', passed=bool(record.get('passed')))]
+    execution = scenario_result('loot-observation', 'gui', record, runtime)
+    return execution.finish(failure, record['runtimeCleanupErrors'] + record.get('cleanupErrors', []))

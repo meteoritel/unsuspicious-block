@@ -4,7 +4,7 @@ from json import dumps
 from pathlib import Path
 
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, observe, session
-from probelib.report import render_subcommand
+from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 from probelib.verdicts import Check, Verdict, wait_for
 
@@ -36,6 +36,7 @@ def main(argv):
                        Check('enchantment', 'I 级附魔的原生与场景门槛', '客户端回包和固定种子抽取'),
                        Check('lootr', '首次生成并复用同一个 Lootr 箱子', '操作状态和玩家笔记')])
     result = {}
+    failure = None
     try:
         runtime.prepare(args.artifact, extra_mods=(args.lootr,), offline=args.offline)
         fixture(runtime.directory / 'server')
@@ -68,24 +69,14 @@ def main(argv):
                       (['minecraft:gold_ingot'], True, True, True))
         verdict.complete()
         result['passed'] = True
+    except Exception as error:
+        failure = error
+        result['failure'] = str(error)
     finally:
         result['assertions'] = list(verdict.results.values())
         result['cleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', result)
-        exit_code = 2 if result['cleanupErrors'] else (0 if result.get('passed') else 1)
-        render_subcommand(
-            runtime.directory,
-            title='neoforge-loot-hosts',
-            exit_code=exit_code,
-            primary_file='result.json',
-            cases=[dict(
-                name='loot-hosts',
-                surface='gui',
-                status='error' if exit_code == 2 else ('pass' if result.get('passed') else 'fail'),
-                message='; '.join(result['cleanupErrors']),
-                assertions=[],
-                checks=result['assertions'],
-                screenshots=[],
-            )],
-        )
-    return 2 if result['cleanupErrors'] else 0
+    result['artifactDir'] = str(runtime.directory)
+    result['checks'] = list(verdict.results.values())
+    execution = scenario_result('loot-hosts', 'gui', result, runtime)
+    return execution.finish(failure, result['cleanupErrors'])

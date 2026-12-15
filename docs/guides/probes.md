@@ -63,13 +63,13 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --background --suite journal-catalog
 python tools/probes/run.py --background --suite core
 
-# 使用同一发布物运行自动功能回归与配方导出
+# 使用同一发布物运行全部非资产、非手动的自动功能回归
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite all
 ```
 
 判定与输出约定：
 
-- 退出码：`0` 为选定用例全通过，`1` 为业务断言失败，`2` 为配置、MCP 协议、截图采集或环境错误。
+- 退出码：`0` 为选定用例全通过或仅有 skipped/not_covered，`1` 为业务断言失败，`2` 为配置、准备、MCP 协议、动作未完成、截图采集或清理错误；任一项 error 或清理失败优先于 fail。
 - 判定源为 `probe-run.json`（专项命令分别为 `result.json`、`benchmark.json` 或 `tooltip-report.json`）。每个会话目录保存 `manifest.json`、分离的标准输出 `.log` 与标准错误 `.err.log`、RPC 记录 `.jsonl` 与 PNG，统一派生 `index.html` 与 `junit.xml`。
 - 定向选跑映射表与核心用例职责见[核心探针](../../tools/probes/README.md)。
 

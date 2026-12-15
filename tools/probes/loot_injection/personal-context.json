@@ -16,6 +16,6 @@
     }
   },
   "draws": {
-    "usb_loot_probe:chests/personal": ["minecraft:apple:1", "minecraft:bread:1", "minecraft:lapis_lazuli:1"]
+    "usb_loot_probe:chests/personal": ["minecraft:bread:1", "minecraft:apple:1", "minecraft:lapis_lazuli:1"]
   }
 }
