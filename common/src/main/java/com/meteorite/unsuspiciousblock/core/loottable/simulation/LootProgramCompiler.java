@@ -194,8 +194,8 @@ final class LootProgramCompiler {
                         List.of(), 1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
                 case RuleEffect.RemoveItem(var item) -> new LootProgram.Effect(gate, Operation.REMOVE_ITEM, List.of(),
                         List.of(), 1, tests, item, owner, unreadable, List.of(), List.of(), causes, null);
-                case RuleEffect.WeightedSelect(var choices, var merge) -> new LootProgram.Effect(gate, operation(merge),
-                        List.of(), List.of(), 1, tests, null, owner, unreadable, List.of(), weightedSelection(choices), causes, null);
+                case RuleEffect.WeightedSelect selection -> new LootProgram.Effect(gate, operation(selection.mergeMode()),
+                        List.of(), List.of(), 1, tests, null, owner, unreadable, List.of(), weightedSelection(query, selection), causes, null);
                 case InvokeTable call -> new LootProgram.Effect(gate, operation(call.mergeMode()), List.of(),
                         List.of(compileCall(LootRuleSet.call(id, rule.id(), indexed.index(), call),
                                 call.freshContext(), input, depth + 1)),
@@ -216,9 +216,19 @@ final class LootProgramCompiler {
                 sequential, domain.provenance());
     }
 
-    private List<LootProgram.WeightedDraw> weightedSelection(List<RuleEffect.Choice> choices) {
+    private List<LootProgram.WeightedDraw> weightedSelection(ResourceLocation query, RuleEffect.WeightedSelect selection) {
+        var masks = rules.eligibility(query, selection);
+        if (masks != null) {
+            var draw = masks.select(environment, host);
+            if (draw != null) {
+                return draw;
+            }
+        }
         var eligible = new ArrayList<LootProgram.WeightedChoice>();
-        for (var choice : choices) {
+        for (var choice : selection.choices()) {
+            if (!rules.eligible(choice, query)) {
+                continue;
+            }
             var gate = all(choice.conditions());
             if (gate.impossible()) continue;
             eligible.add(new LootProgram.WeightedChoice(gate, choice.weight(), choice.items()));

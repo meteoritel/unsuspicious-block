@@ -193,7 +193,9 @@ final class LootProgramEvaluator {
 
     private Vector evaluateBoundChain(LootProgram program, TableUse use) {
         requestedObservations = Set.copyOf(additionalObservations);
-        Vector result = table(program.root(), use);
+        var initialQueries = requestedObservations;
+        Vector root = table(program.root(), use);
+        Vector result = root;
         var retained = new ArrayList<LootProgram.Modifier>();
         var proof = use.path().isEmpty() && collectSignatureItems ? new RemovalProof() : null;
         for (var modifier : program.modifiers()) {
@@ -211,7 +213,7 @@ final class LootProgramEvaluator {
                     : result.combine(changed, (before, after) -> before.envelope(after, outer.reason()));
         }
         if (!retained.isEmpty()) {
-            result = projectListReads(new LootProgram(program.root(), retained, program.splitRoot()), result, use);
+            result = projectListReads(new LootProgram(program.root(), retained, program.splitRoot()), result, use, root, initialQueries);
         }
         if (proof != null) {
             var witnesses = proof.finish(result);
@@ -457,7 +459,7 @@ final class LootProgramEvaluator {
             Vector output = Vector.ZERO;
             var choiceUse = use.withUnreadableCondition(choice.gate().unreadableCondition());
             for (var item : choice.items()) output = output.union(stack(item, choiceUse));
-            if (gate.equals(Gate.ALWAYS)) {
+            if (gate.known() && !gate.estimated() && gate.lower() == 1) {
                 fixedWeight += choice.weight();
                 guaranteed.add(output, choice.weight());
             } else {
@@ -471,9 +473,7 @@ final class LootProgramEvaluator {
             unknown = UnknownReason.BOUNDED_TRIGGER;
         }
         if (unknown != null) {
-            var possible = fixed;
-            for (var option : options) possible = possible.unionConservative(option.output());
-            return possible.isolate(unknown);
+            return uncertainSelection(fixed, fixedWeight, options, unknown);
         }
         if (options.size() > 1 && options.stream().allMatch(option -> independentChoice(option.gate()))) {
             try {
@@ -484,12 +484,42 @@ final class LootProgramEvaluator {
             }
         }
         if (options.size() >= Integer.numberOfTrailingZeros(MAX_POOL_WEIGHT_WORK)) {
-            var possible = fixed;
-            for (var option : options) possible = possible.unionConservative(option.output());
             weightLimits++;
-            return possible.isolate(UnknownReason.BUDGET_EXHAUSTED);
+            return uncertainSelection(fixed, fixedWeight, options, UnknownReason.BUDGET_EXHAUSTED);
         }
         return selectEligible(options, 0, fixedWeight, fixed);
+    }
+
+    private static Vector uncertainSelection(Vector fixed, double fixedWeight, List<EligibleOutput> options,
+                                             UnknownReason reason) {
+        var contributions = new Sum();
+        var eligibility = new Sum();
+        double possibleWeight = 0;
+        for (var option : options) {
+            possibleWeight += option.weight();
+            var chance = Bounds.chance(option.gate());
+            contributions.add(option.output(), chance.scale(option.weight()));
+            if (fixedWeight == 0) eligibility.add(option.output(), chance);
+        }
+        double maximumWeight = fixedWeight + possibleWeight;
+        if (fixedWeight == 0) {
+            // 空池没有可用的分母下界。命中至少需要一张对应票入选，按入选事件的并集上界收紧。
+            return contributions.finish().combine(eligibility.finish(), (weighted, eligible) -> {
+                double lower = weighted.lower() / maximumWeight;
+                double upper = Math.min(1, eligible.upper());
+                return new Bounds(lower, Math.max(lower, upper), reason, Bounds.IntervalProof.CONDITION,
+                        weighted.estimated(), weighted.marginal());
+            });
+        }
+        return fixed.combine(contributions.finish(), (certain, optional) -> {
+            // 总权重至多为全部票重。上界只保留有利票，由 (a+x)/(b+x) 的凹性代入期望命中票重。
+            // 同一观测的多张票在除法前累加，相关资格也只用一阶矩。
+            double lower = (certain.lower() + optional.lower()) / maximumWeight;
+            double denominator = fixedWeight + optional.upper();
+            double upper = (certain.upper() + optional.upper()) / denominator;
+            return new Bounds(lower, Math.max(lower, upper), reason, Bounds.IntervalProof.CONDITION,
+                    certain.estimated() || optional.estimated());
+        });
     }
 
     private static boolean independentChoice(Gate gate) {
@@ -609,7 +639,8 @@ final class LootProgramEvaluator {
         return output.map(bound -> bound.upper() == 0 ? Bounds.ZERO : Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION));
     }
 
-    private Vector projectListReads(LootProgram program, Vector fallback, TableUse use) {
+    private Vector projectListReads(LootProgram program, Vector fallback, TableUse use,
+                                    Vector initialRoot, Set<Event> initialQueries) {
         Set<Query> goals = new LinkedHashSet<>(childQueries.values());
         goals.addAll(callQueries.values());
         goals.add(Query.RAW);
@@ -624,7 +655,7 @@ final class LootProgramEvaluator {
             var projection = new LootListProjection(program.modifiers(), goals);
             for (Query query : projection.observations()) observeQuery(query);
             requestedObservations = Set.copyOf(additionalObservations);
-            Vector root = table(program.root(), use);
+            Vector root = covers(initialRoot, initialQueries) ? initialRoot : table(program.root(), use);
             var additions = new IdentityHashMap<LootProgram.Effect, Vector>();
             var exact = projection.evaluate(query -> hits(root, query), effect -> query ->
                     hits(additions.computeIfAbsent(effect, path -> generatedSafely(path, use)), query),
@@ -791,10 +822,47 @@ final class LootProgramEvaluator {
         return facts.isEmpty() ? gate : gate.resolve(facts);
     }
 
+    // 只有新增观测确实可能命中这棵子树才重新求值。入口、空栈和未封闭输出保留完整依赖。
+    private boolean covers(Vector previous, Set<Event> measured) {
+        if (measured.containsAll(requestedObservations)) {
+            return true;
+        }
+        if (!previous.items().impossible() || !previous.gaps().targets().isEmpty()
+                || previous.gaps().excluded() || !previous.get(UNCERTAIN_OUTPUT).impossible()) {
+            return false;
+        }
+        for (var event : requestedObservations) {
+            if (measured.contains(event)) {
+                continue;
+            }
+            var query = event.query();
+            if (query.raw() || query.nonEmpty() || query.entrance() != null || query.group() != null
+                    || query.signature() != null || query.identity() != null) {
+                return false;
+            }
+            for (var item : query.items()) {
+                if (!previous.get(Event.forQuery(Query.identity(item, null))).impossible()) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private Vector table(LootProgram.Table table, TableUse use) {
         var query = new ObservationQuery(use, requestedObservations, collectSignatureItems, factReads(table, use));
         var variants = memo.get(table);
         var cached = variants == null ? null : variants.get(query);
+        if (cached == null && variants != null) {
+            for (var variant : variants.entrySet()) {
+                var previous = variant.getKey();
+                if (previous.collectSignatureItems() == collectSignatureItems && previous.use().equals(use)
+                        && previous.factReads().equals(query.factReads()) && covers(variant.getValue().result(), previous.events())) {
+                    cached = variant.getValue();
+                    break;
+                }
+            }
+        }
         var caller = observing;
         if (cached != null) {
             var outputs = cached.outputs();

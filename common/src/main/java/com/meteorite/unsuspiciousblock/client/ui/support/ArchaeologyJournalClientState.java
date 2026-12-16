@@ -169,9 +169,9 @@ public final class ArchaeologyJournalClientState {
                 approximateCounts.merge(signature.itemId(), progress.getCount(), Integer::sum);
                 if (progress.getCount() > 0 && BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
                     collectedIds.add(signature.itemId());
-                    if (signature.similarInjectionSource() != null) {
-                        similarItems.add(signature);
-                    }
+                }
+                if (signature.similarInjectionSource() != null && BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
+                    similarItems.add(signature);
                 }
                 if (stored == projected && (signature.type() == LootResultSignature.SignatureType.PLAIN || signature.isDisplayReference())) {
                     historical.put(signature, progress.getCount());

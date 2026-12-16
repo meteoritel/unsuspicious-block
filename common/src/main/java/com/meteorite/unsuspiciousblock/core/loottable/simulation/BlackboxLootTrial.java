@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import java.util.function.Supplier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.loot.LootContext;
 import java.util.Set;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -31,12 +34,41 @@ import java.util.function.Predicate;
 
 /** 平台单步试抽使用的场景快照、合成工具与输入栈。 */
 public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, Site site, int draw,
-                               ItemStack tool, float luck, RandomSource random, Session session) {
-    /** 每抽独占工作列表，供有序槽位复用。 */
+                               LootHost host, SimulationProfile profile, RandomSource random,
+                               Session session, Access access) {
+    /** 同一槽位在全批次内读取过的输入。 */
+    public static final class Access {
+        boolean biome;
+        boolean tool;
+        boolean luck;
+        boolean origin;
+    }
+
+    /** 每个任务独占假人，每抽独占上下文。 */
     public static final class Session {
         private final ObjectArrayList<ItemStack> items = new ObjectArrayList<>();
 
+        private @Nullable ServerPlayer actor;
+        private @Nullable LootContext context;
+
+        /** 延迟构造本任务的空装角色。 */
+        public ServerPlayer actor(Supplier<ServerPlayer> factory) {
+            if (actor == null) {
+                actor = factory.get();
+            }
+            return actor;
+        }
+
+        /** 同一抽的修改器共享上下文与随机流。 */
+        public LootContext context(Supplier<LootContext> factory) {
+            if (context == null) {
+                context = factory.get();
+            }
+            return context;
+        }
+
         void begin() {
+            context = null;
             items.clear();
         }
 
@@ -138,8 +170,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         if (environment == Environment.CONCRETE && synced != null) {
             return chooseSite(server, synced.dimension(), request, synced, List.of());
         }
-        var biomes = environment == Environment.NATURAL ? world.naturalBiomes()
-                : environment == Environment.CONCRETE ? selection.originDomain(Axis.BIOME) : List.<ResourceLocation>of();
+        var biomes = environment == Environment.NATURAL ? world.naturalBiomes() : selection.originDomain(Axis.BIOME);
         if (dimensions.isEmpty() || dimensions.contains(request.dimension().location())) {
             var site = chooseSite(server, request.dimension(), request, null, biomes);
             if (site != null) return site;
@@ -164,7 +195,12 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         }
 
         var registry = level.registryAccess().registryOrThrow(Registries.BIOME);
-        var biomes = biomeIds.stream().distinct().sorted()
+        // 没有显式群系列表时，使用目标维度生成器的可达域。同步位置在上方绑定真实单点。
+        var ids = biomeIds.isEmpty()
+                ? level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes().stream()
+                        .flatMap(holder -> holder.unwrapKey().stream()).map(ResourceKey::location)
+                : biomeIds.stream();
+        var biomes = ids.distinct().sorted()
                 .<Holder<Biome>>mapMulti((id, holder) -> registry.getHolder(id).ifPresent(holder)).toList();
         Vec3 origin = loadedRepresentative(level);
         if (origin == null && request.dimension().equals(dimension)) {

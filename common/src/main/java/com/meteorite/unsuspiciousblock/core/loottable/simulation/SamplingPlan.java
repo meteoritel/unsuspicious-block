@@ -21,6 +21,11 @@ final class SamplingPlan {
         tail = ERROR / (2.0 * units * CHECKS);
     }
 
+    /** 调用方已为当前目标、检查点与两侧分别支付错误率。 */
+    SamplingPlan(double tail) {
+        this.tail = tail;
+    }
+
     static int checkpoint(int available) {
         return available < FIRST ? available : Integer.highestOneBit(Math.min(LAST, available));
     }

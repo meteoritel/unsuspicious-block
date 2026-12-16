@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence.Dependencies;
 import java.util.Set;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.Area;
@@ -171,6 +172,10 @@ public final class BlackboxLootData {
         }
         var buffer = new FriendlyByteBuf(Unpooled.buffer(256, MAX_BODY_BYTES));
         try {
+            var reads = evidence.dependencies();
+            buffer.writeBoolean(reads.tool()).writeBoolean(reads.luck()).writeBoolean(reads.biome())
+                    .writeBoolean(reads.origin()).writeBoolean(evidence.mixedBiomes());
+            buffer.writeCollection(evidence.pruned(), FriendlyByteBuf::writeResourceLocation);
             buffer.writeVarInt(evidence.modifiers().size());
             for (var modifier : evidence.modifiers().stream().sorted().toList()) {
                 buffer.writeUtf(modifier.toString(), MAX_TEXT_LENGTH);
@@ -196,6 +201,12 @@ public final class BlackboxLootData {
     private static BlackboxLootEvidence decode(byte[] data) {
         var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
         try {
+            var reads = new Dependencies(buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
+            boolean mixed = buffer.readBoolean();
+            var pruned = new LinkedHashSet<ResourceLocation>();
+            for (int index = 0, count = readCount(buffer); index < count; index++) {
+                pruned.add(buffer.readResourceLocation());
+            }
             var modifiers = new LinkedHashSet<ResourceLocation>();
             for (int index = 0, count = readCount(buffer); index < count; index++) {
                 var modifier = readIdentifier(buffer);
@@ -228,7 +239,7 @@ public final class BlackboxLootData {
                 throw new DecoderException("Invalid blackbox evidence");
             }
             return new BlackboxLootEvidence(discoveries, modifiers, experiments,
-                    new BlackboxLootEvidence.Batch(0, "COMPLETE", Set.of()));
+                    new BlackboxLootEvidence.Batch(0, "COMPLETE", Set.of()), reads, mixed, pruned);
         } finally {
             buffer.release();
         }

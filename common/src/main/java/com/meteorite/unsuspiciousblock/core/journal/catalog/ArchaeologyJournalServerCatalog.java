@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet.OutputOrigins;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
@@ -23,7 +24,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableForma
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
@@ -107,9 +107,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
@@ -152,23 +150,24 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
+    /** 账本与目录使用同一代次的活跃槽位和产物归属。 */
+    public static @Nullable OutputOrigins outputOrigins(MinecraftServer server, ResourceLocation table,
+                                                        ResourceLocation modifier) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server)) {
+            return null;
+        }
+        return generation.ruleInputs().modifiers().tableRules(table).origins().get(modifier);
+    }
+
     /** 查询真实修改器边是否已经确定为黑箱。 */
     public static @Nullable String blackBoxOwner(MinecraftServer server, ResourceLocation table,
-                                                  ResourceLocation modifier, @Nullable ResourceLocation child) {
+                                                  ResourceLocation modifier, ResourceLocation child) {
         var generation = currentGeneration();
         if (generation == null || !generation.matchesResources(server)) {
             return null;
         }
         return generation.ruleInputs().modifiers().blackBoxOwner(table, modifier, child);
-    }
-
-    /** 返回真实活跃槽位的规范来源，用于同次抽取的来源组计数。 */
-    public static @Nullable String lootModifierOwner(MinecraftServer server, ResourceLocation table,
-                                                      ResourceLocation modifier) {
-        var generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server)) return null;
-        return generation.ruleInputs().modifiers().forTable(table).stream().filter(rule -> rule.id().equals(modifier))
-                .map(LootModifierRule::owner).findFirst().orElse(null);
     }
 
     /** 查询已声明的子表调用边及其原生输出可读性。 */
@@ -227,73 +226,35 @@ public final class ArchaeologyJournalServerCatalog {
         return generation == null || generation.markDiagnosticLogged(new LootrUnavailableKey(table, inventoryType));
     }
 
-    /** 按根入口的宿主角色、工具和幸运记录真实终表结果。 */
-    public static void recordLootObservation(MinecraftServer server, ResourceLocation table, LootContext context,
-                                             Set<LootResultSignature> hits, Set<String> sources,
-                                             Set<ResourceLocation> ambiguous) {
-        recordLootObservation(server, table, context, hits, sources, ambiguous, 0L);
-    }
-
-    /** 按根入口记录真实终表结果，并在开启运行期追踪时关联本次抽取的 traceId。 */
-    public static void recordLootObservation(MinecraftServer server, ResourceLocation table, LootContext context,
-                                             Set<LootResultSignature> hits, Set<String> sources,
-                                             Set<ResourceLocation> ambiguous, long traceId) {
+    /** 将确定存活的类似物品发布给当前调用的所有场景。 */
+    public static void recordLootWitnesses(MinecraftServer server, List<ResourceLocation> path,
+                                           Set<LootResultSignature> hits, long traceId) {
+        var table = path.getLast();
         var generation = currentGeneration();
         if (generation == null || !generation.matchesResources(server)) {
-            logObservationSkip(generation, table, "resources", traceId, "");
+            logObservationSkip(generation, table, "resources", traceId);
             return;
         }
-        var entry = generation.entries(table, ignored -> true);
-        if (entry == null || entry.defaultRef() == null || !entry.defaultRef().address().path().isEmpty()) {
-            logObservationSkip(generation, table, "root_entry", traceId, "");
-            return;
-        }
-        var bound = generation.resolve(entry.defaultRef(), ignored -> true);
+        var ref = generation.witnessRef(path);
+        var bound = ref == null ? null : generation.resolve(ref, ignored -> true);
         if (bound == null) {
-            logObservationSkip(generation, table, "unresolved_entry", traceId, "");
+            logObservationSkip(generation, table, "unresolved_entry", traceId);
             return;
         }
-        float luck = context.getLuck();
-        if (!bound.ref().address().mode().runsModifiers() || !Float.isFinite(luck)
-                || luck < LuckGrid.MIN_LUCK || luck > LuckGrid.MAX_LUCK
-                || !bound.context().host().matchesObservation(context)) {
-            logObservationSkip(generation, table, "context", traceId,
-                    " host=" + bound.context().host() + " luck=" + luck);
-            return;
-        }
-        String risk = generation.ruleInputs().modifiers().observationRisk(table, context);
-        if (risk != null) {
-            logObservationSkip(generation, table, risk, traceId, "");
-            return;
-        }
-        String structure = generation.observationStructure(table);
+        String structure = generation.observationStructure(path);
         if (structure == null) {
-            logObservationSkip(generation, table, "structure", traceId, "");
+            logObservationSkip(generation, table, "structure", traceId);
             return;
         }
-        var tool = context.getParamOrNull(LootContextParams.TOOL);
-        var key = generation.observationKey(bound, context.hasParam(LootContextParams.THIS_ENTITY),
-                tool == null ? ItemStack.EMPTY : tool, luck);
-        if (key == null) {
-            logObservationSkip(generation, table, "unsupported_input", traceId, "");
+        if (!generation.observationStore().record(path, structure, hits)) {
             return;
         }
-        boolean recorded = generation.observationStore().record(key, structure, hits, sources, ambiguous);
-        if (!recorded) return;
         if (Constants.LOOT_TRACE_ENABLED) {
-            Constants.LOG.info("{}Runtime observation recorded: trace={} table={} generation={} bucket={} hits={} ambiguous={}",
-                    Constants.LOG_TAG, traceId, table, generation.generation(), key.bucket(), hits.size(), ambiguous.size());
+            Constants.LOG.info("{}Runtime loot witness: trace={} path={} generation={} signatures={}",
+                    Constants.LOG_TAG, traceId, path, generation.generation(), hits);
         }
         for (var watcher : generation.watchers(bound).entrySet()) {
             var input = watcher.getValue();
-            var watcherKey = generation.observationKey(bound, input);
-            if (!key.equals(watcherKey)) {
-                if (Constants.LOOT_TRACE_ENABLED) {
-                    Constants.LOG.info("{}Runtime observation skipped for watcher: trace={} table={} player={} bucket={} watcher_bucket={}",
-                            Constants.LOG_TAG, traceId, table, watcher.getKey(), key.bucket(), watcherKey);
-                }
-                continue;
-            }
             var playerId = watcher.getKey();
             var player = server.getPlayerList().getPlayer(playerId);
             if (player == null) {
@@ -315,13 +276,13 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     private static void logObservationSkip(@Nullable CatalogGeneration generation, ResourceLocation table,
-                                           String reason, long traceId, String extra) {
+                                           String reason, long traceId) {
         if (Constants.LOOT_TRACE_ENABLED) {
-            Constants.LOG.info("{}Runtime observation skipped: trace={} table={} reason={}{}",
-                    Constants.LOG_TAG, traceId, table, reason, extra);
+            Constants.LOG.info("{}Runtime observation skipped: trace={} table={} reason={}",
+                    Constants.LOG_TAG, traceId, table, reason);
         } else if (generation != null && generation.markDiagnosticLogged(new ObservationSkipKey(table, reason))) {
-            Constants.LOG.debug("{}Runtime observation skipped: table={} reason={}{}",
-                    Constants.LOG_TAG, table, reason, extra);
+            Constants.LOG.debug("{}Runtime observation skipped: table={} reason={}",
+                    Constants.LOG_TAG, table, reason);
         }
     }
 

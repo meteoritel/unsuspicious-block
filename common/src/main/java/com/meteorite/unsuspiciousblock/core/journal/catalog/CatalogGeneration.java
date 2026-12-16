@@ -3,9 +3,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet.TableRules;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
@@ -62,7 +60,6 @@ import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompressi
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogStreamCodec;
 import com.meteorite.unsuspiciousblock.platform.Services;
-import com.mojang.serialization.DynamicOps;
 import java.io.OutputStream;
 import java.security.DigestOutputStream;
 import java.util.ArrayList;
@@ -82,15 +79,10 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind.TABLE_DETAIL;
@@ -220,7 +212,7 @@ public final class CatalogGeneration {
     ScenarioMeasurementDelta delta(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
         reading.discoveredSignatures().values().forEach(this::registerTarget);
         return CatalogDisplayDerivation.delta(bound.staticProjection().table(), bound.planningTable(),
-                bound.constraints(), input, withObservations(bound, input, reading), status, signaturePreviews.ops());
+                bound.constraints(), input, withObservations(bound, reading), status, signaturePreviews.ops());
     }
 
     private void registerTarget(LootResultSignature signature) {
@@ -246,29 +238,47 @@ public final class CatalogGeneration {
         return null;
     }
 
-    private SimulationMeasurement withObservations(BoundInvocation bound, SimulationInput input,
-                                                   SimulationMeasurement reading) {
+    private SimulationMeasurement withObservations(BoundInvocation bound, SimulationMeasurement reading) {
         var address = bound.ref().address();
-        if (!address.equals(observationAddress(address.tableId()))) return reading;
-        String structure = observationStructure(address.tableId());
-        if (structure == null) return reading;
-        var key = observationKey(bound, input);
-        if (key == null) return reading;
-        var samples = observationStore().read(key, structure);
-        return samples == null ? reading : samples.apply(reading, bound.planningTable());
+        if (address.kind() != Kind.ENTRY) {
+            return reading;
+        }
+        var path = new ArrayList<ResourceLocation>();
+        path.add(address.rootTable());
+        address.path().forEach(call -> path.add(call.target()));
+        var ref = witnessRef(path);
+        return ref != null && address.equals(ref.address()) ? observationStore().apply(path, reading) : reading;
     }
 
-    private @Nullable LootInvocationAddress observationAddress(ResourceLocation table) {
-        var entries = entries(table, ignored -> true);
-        if (entries == null || entries.defaultRef() == null) return null;
-        var address = entries.defaultRef().address();
-        return address.path().isEmpty() && address.mode().runsModifiers() ? address : null;
+    /** 实机账本只携带表路径。同一路径指向多个物理位点时只保留根表见证。 */
+    @Nullable LootInvocationRef witnessRef(List<ResourceLocation> path) {
+        var entries = entries(path.getFirst(), ignored -> true);
+        var ref = entries == null ? null : entries.defaultRef();
+        if (ref == null || !ref.address().path().isEmpty() || !ref.address().mode().runsModifiers()) {
+            return null;
+        }
+        for (int i = 1; i < path.size(); i++) {
+            var child = path.get(i);
+            var group = callGroups(ref.address()).stream().filter(entry -> entry.tableId().equals(child))
+                    .findFirst().orElse(null);
+            if (group == null || group.calls().size() != 1) {
+                return null;
+            }
+            ref = group.calls().getFirst();
+        }
+        return ref;
     }
 
-    @Nullable String observationStructure(ResourceLocation table) {
+    @Nullable String observationStructure(List<ResourceLocation> path) {
+        if (witnessRef(path) == null) {
+            return null;
+        }
+        return observationStructure(path.getFirst());
+    }
+
+    private @Nullable String observationStructure(ResourceLocation table) {
         return observationStructures.computeIfAbsent(table, id -> {
-            var address = observationAddress(id);
-            if (address == null) return Optional.empty();
+            var address = Objects.requireNonNull(witnessRef(List.of(id))).address();
             return Optional.ofNullable(MeasurementInputs.observationStructure(simulationLevel(), ruleInputs(), address))
                     .map(LootCacheDigest::toString);
         }).orElse(null);
@@ -277,35 +287,6 @@ public final class CatalogGeneration {
     @SuppressWarnings("resource") // 存档属于服务端生命周期。
     LootRuntimeObservationStore observationStore() {
         return LootRuntimeObservationStore.get(simulationLevel().getServer());
-    }
-
-    @Nullable LootRuntimeObservationStore.Key observationKey(BoundInvocation bound, boolean hasEntity, ItemStack tool,
-                                                             float luck) {
-        DynamicOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, registries);
-        var normalized = tool.isEmpty() ? ItemStack.EMPTY : tool.copyWithCount(1);
-        var encoded = ItemStack.OPTIONAL_CODEC.encodeStart(ops, normalized).result().orElse(null);
-        if (encoded == null) return null;
-        var bucket = LootCacheDigest.of(writer -> {
-            writer.text(bound.ref().address().entryId().toString());
-            writer.text(bound.context().host().actor().name());
-            writer.integer(hasEntity ? 1 : 0);
-            writer.integer(Float.floatToIntBits(LuckGrid.quantize(luck)));
-            writer.tag(encoded);
-        });
-        return new LootRuntimeObservationStore.Key(bound.ref().address().tableId(), bucket.toString());
-    }
-
-    @Nullable LootRuntimeObservationStore.Key observationKey(BoundInvocation bound, SimulationInput input) {
-        // 真实抽取没有排除来源，也未按自选地点和额外条件分层。
-        if (!input.disabledMods().isEmpty()) return null;
-        var defaults = bound.constraints().baselineInput();
-        boolean aggregate = input.environment() == SimulationInput.Environment.ALL && input.enabledConditions().isEmpty();
-        if (!aggregate && (input.environment() != defaults.environment()
-                || !input.enabledConditions().equals(defaults.enabledConditions()))) return null;
-        var plan = bound.plan(input);
-        var params = input.params();
-        return observationKey(bound, plan.host().fact(LootContextParams.THIS_ENTITY) == LootHost.Fact.PRESENT,
-                params.createToolStack(registries), params.luck());
     }
 
     synchronized boolean matchesDetail(ResourceLocation id, String hash) {
@@ -643,11 +624,11 @@ public final class CatalogGeneration {
         if (remembered != null) {
             return remembered.batch().reusable() ? remembered : null;
         }
-        var fingerprint = BlackboxProbeFingerprint.capture(request.fingerprint(), target);
+        var fingerprint = MeasurementInputs.probeInputs(simulationLevel(), request);
         if (fingerprint == null) {
             return null;
         }
-        var evidence = BlackboxLootData.get(server).lookup(fingerprint);
+        var evidence = fingerprint.lookup(BlackboxLootData.get(server));
         if (evidence == null || hasDifferentModifiers(evidence, target.key())) {
             return null;
         }
@@ -667,9 +648,9 @@ public final class CatalogGeneration {
         }
         rememberBlackboxEvidence(ProbeScenario.from(request), evidence);
         if (converged) {
-            var fingerprint = BlackboxProbeFingerprint.capture(request.fingerprint(), target);
+            var fingerprint = MeasurementInputs.probeInputs(simulationLevel(), request);
             if (fingerprint != null) {
-                BlackboxLootData.get(server).put(fingerprint, evidence);
+                BlackboxLootData.get(server).put(fingerprint.fingerprint(evidence.dependencies()), evidence);
             }
         }
     }
@@ -864,7 +845,7 @@ public final class CatalogGeneration {
         }
         var bound = baseline.bound();
         return CatalogDisplayDerivation.derive(bound.planningTable(), bound.constraints(), baseline.input(),
-                withObservations(bound, baseline.input(), reading), EvaluationStatus.COMPLETE, signaturePreviews.ops());
+                withObservations(bound, reading), EvaluationStatus.COMPLETE, signaturePreviews.ops());
     }
 
     /**

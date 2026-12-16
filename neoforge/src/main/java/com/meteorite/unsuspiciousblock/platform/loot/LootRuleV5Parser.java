@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement.EntityRole;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -61,7 +62,7 @@ final class LootRuleV5Parser {
             "target_modifier", "target_modifier_type",
             "mod_version", "mod_version_range",
             "tables", "branch_model", "no_op_mass",
-            "context_requirements", "requires_origin", "requires_player", "player_role",
+            "context_requirements", "requires_origin", "requires_entity", "entity_role", "requires_player", "player_role",
             "requires_block_state", "requires_tool",
             "branches", "candidates"
     );
@@ -75,12 +76,12 @@ final class LootRuleV5Parser {
     );
 
     private static final Set<String> CONTEXT_REQUIREMENT_KEYS = Set.of(
-            "requires_origin", "requires_player", "player_role", "requires_block_state", "requires_tool"
+            "requires_origin", "requires_entity", "entity_role", "requires_player", "player_role", "requires_block_state", "requires_tool"
     );
 
     private static final Set<String> BRANCH_ALLOWED_KEYS = Set.of(
             "id", "tables", "conditions", "location_structures",
-            "context_requirements", "requires_origin", "requires_player", "player_role",
+            "context_requirements", "requires_origin", "requires_entity", "entity_role", "requires_player", "player_role",
             "requires_block_state", "requires_tool",
             "assumption", "necessary_equipped_item", "completes_trigger", "world_conditions",
             "probability", "counts_for_completion",
@@ -380,6 +381,14 @@ final class LootRuleV5Parser {
         List<ContextRequirement> requirements = new ArrayList<>();
         if (optionalBoolean(requirementJson, "requires_origin", false, context)) {
             requirements.add(new ContextRequirement.RequiresOrigin());
+        }
+
+        String entity = optionalString(requirementJson, "entity_role", context);
+        if (optionalBoolean(requirementJson, "requires_entity", entity != null, context)) {
+            var role = entity == null ? EntityRole.THIS_ENTITY : parseEnum(EntityRole.class, entity, "entity_role", context);
+            requirements.add(new ContextRequirement.RequiresEntity(role));
+        } else if (entity != null) {
+            throw context.fail("entity_role conflicts with requires_entity: false");
         }
 
         String rawRole = optionalString(requirementJson, "player_role", context);

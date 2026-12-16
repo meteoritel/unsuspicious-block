@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootScope;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
@@ -43,6 +44,9 @@ public final class NeoForgeLootTracking {
     /** 在 raw 之前建立完整抽取帧，避免将它自身的 raw 误判为 GLM 子表调用。 */
     public static ObjectArrayList<ItemStack> drawFull(@Nullable ResourceLocation table, LootContextParamSet parameters,
                                                       LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
+        if (BlackboxLootScope.active()) {
+            return original.call(context);
+        }
         boolean newDiscoveryScope = DISCOVER_TABLES.get() == null && supportedHost(parameters, context);
         if (!newDiscoveryScope) {
             return trackFull(table, context, original);
@@ -144,7 +148,7 @@ public final class NeoForgeLootTracking {
                 roll.ledger.rootOutput(roll.last);
                 if (DISCOVER_TABLES.get() != null
                         && ArchaeologyJournalServerCatalog.observesLoot(context.getLevel().getServer(), roll.table())) {
-                    roll.ledger.observeRoot(context, context.getQueriedLootTableId());
+                    roll.ledger.observeRoot();
                 }
             }
             succeeded = true;
@@ -201,7 +205,20 @@ public final class NeoForgeLootTracking {
         try {
             ObjectArrayList<ItemStack> result = original.call(modifier, loot, context);
             Kind kind = modifierId == null ? Kind.UNRESOLVED_MODIFIER : Kind.MODIFIER;
-            host.last = roll.ledger.advance(before, result, new Source(kind, roll.path, modifierId, blackBoxSource(roll, step, context, null)));
+            var inherited = new Source(kind, roll.path, modifierId, roll.blackBoxSource);
+            var origins = modifierId == null || roll.blackBoxSource != null ? null
+                    : ArchaeologyJournalServerCatalog.outputOrigins(context.getLevel().getServer(),
+                    context.getQueriedLootTableId(), modifierId);
+            host.last = roll.ledger.advance(before, result, stack -> {
+                if (origins == null) {
+                    return inherited;
+                }
+                return switch (origins.classify(stack)) {
+                    case NORMAL -> inherited;
+                    case SIMILAR -> new Source(kind, roll.path, modifierId, origins.owner());
+                    case AMBIGUOUS -> new Source(Kind.AMBIGUOUS, roll.path, modifierId, null);
+                };
+            });
             if (step.calls() != null && host.last != null && host.last.mutation() != null) {
                 LootRuntimeObservation.publish(new LootRuntimeObservation.Step(roll.table(), context.getQueriedLootTableId(),
                         index, modifierId, modifierId == null, host.last.mutation(), step.calls()));
@@ -216,7 +233,8 @@ public final class NeoForgeLootTracking {
 
     private static void finishOutside(Roll roll, LootContext context, ObjectArrayList<ItemStack> output,
                                       @Nullable Boundary before) {
-        roll.last = roll.ledger.advance(before, output, new Source(Kind.OUT_OF_BAND, roll.path, null, roll.blackBoxSource));
+        var source = new Source(Kind.OUT_OF_BAND, roll.path, null, roll.blackBoxSource);
+        roll.last = roll.ledger.advance(before, output, ignored -> source);
         var delta = roll.last == null ? null : roll.last.mutation();
         if (delta != null && delta.changed()) {
             LootRuntimeObservation.publish(new LootRuntimeObservation.DispatchDelta(
@@ -288,7 +306,7 @@ public final class NeoForgeLootTracking {
 
     private static @Nullable String blackBoxSource(Roll roll, @Nullable Step step,
                                                    LootContext context, @Nullable ResourceLocation child) {
-        if (roll.blackBoxSource != null || step == null || step.modifierId() == null) {
+        if (roll.blackBoxSource != null || step == null || step.modifierId() == null || child == null) {
             return roll.blackBoxSource;
         }
         return ArchaeologyJournalServerCatalog.blackBoxOwner(context.getLevel().getServer(), context.getQueriedLootTableId(),

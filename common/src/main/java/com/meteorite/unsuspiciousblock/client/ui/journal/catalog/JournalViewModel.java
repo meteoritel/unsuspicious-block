@@ -923,6 +923,26 @@ public class JournalViewModel {
                 }
             }
         }
+        Map<String, Probability> groups = new LinkedHashMap<>();
+        if (definition != null) {
+            groups.putAll(definition.sourceGroups());
+        }
+        if (progress != null && !progress.collectedSimilarItems().isEmpty()) {
+            var shown = new HashSet<LootResultSignature>();
+            for (var entry : gridItems) {
+                if (entry instanceof ItemGridPanel.GridItem item) {
+                    shown.add(item.signature());
+                }
+            }
+            for (var signature : progress.collectedSimilarItems()) {
+                String owner = Objects.requireNonNull(signature.similarInjectionSource());
+                groups.putIfAbsent(owner, Probability.Witness.INSTANCE);
+                if (!shown.contains(signature)) {
+                    var placement = new Placement(false, List.of(GroupKey.source(owner)));
+                    gridItems.add(buildSimilarGridItem(signature, Probability.Witness.INSTANCE, progress, placement, null));
+                }
+            }
+        }
         gridItems.sort(Comparator.comparing(
                 entry -> entry instanceof ItemGridPanel.GridItem item ? item.reading().evidence() : null,
                 Comparator.nullsLast(JournalProbability.ORDER)));
@@ -958,7 +978,7 @@ public class JournalViewModel {
         var required = ArchaeologyJournalClientState.completionSignatures(table);
         int parsedCount = progress == null ? 0 : (int) required.stream().filter(progress::isItemUnlocked).count();
         return new BuildGridResult(table, List.copyOf(gridItems), List.copyOf(childEntries),
-                definition == null ? Map.of() : definition.sourceGroups(),
+                Map.copyOf(groups),
                 buildIntroItems(table, progress), parsedCount, required.size(), summary.candidatesComplete());
     }
 
@@ -1124,7 +1144,9 @@ public class JournalViewModel {
         var name = BuiltInRegistries.ITEM.get(itemId).getDescription();
         int count = progress.getItemCountExact(signature);
         boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(itemId, name.getString());
-        return new ItemGridPanel.GridItem(itemId, name, null, probability, null,
+        var evidence = probability instanceof Probability.Unknown || probability instanceof Probability.Excluded
+                ? Probability.Witness.INSTANCE : probability;
+        return new ItemGridPanel.GridItem(itemId, name, null, evidence, null,
                 placement, count, signature, Focus.of(highlighted), List.of(), true, List.of(), List.of(), null, excludedOwner);
     }
 

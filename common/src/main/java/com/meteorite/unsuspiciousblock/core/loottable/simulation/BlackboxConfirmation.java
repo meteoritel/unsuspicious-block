@@ -19,14 +19,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import org.jetbrains.annotations.Nullable;
 
 /** 只将冻结目标在独立确认批中的完整终表计入分母。 */
 final class BlackboxConfirmation {
-    private static final int MAX_CELLS = 4096;
-    private static final int RESPONSES_PER_CELL = 2;
+    // 已知前缀的分层响应与空子层时的无条件响应共享全局错误率。
+    private static final int RESPONSES_PER_CELL = 3;
     private final Map<String, ResourceLocation> signatures = new LinkedHashMap<>();
     private final Set<String> groups = new HashSet<>();
-    private final Map<Stratum, Map<String, Counts>> layers = new LinkedHashMap<>();
+    private final Map<Stratum, Layer> layers = new LinkedHashMap<>();
+    private final Map<String, List<Probability.Layer>> completed = new LinkedHashMap<>();
     private final Function<ItemStack, LootResultSignature> classify;
     private final Map<String, Double> masses = new HashMap<>();
 
@@ -51,66 +53,89 @@ final class BlackboxConfirmation {
         }
     }
 
-    enum Coverage { EMPTY_PLAN, DUPLICATE_LAYER, CELL_LIMIT, MISSING_LAYER, SHORT_BATCH, COMPLETE }
+    private long responses;
 
-    private Coverage coverage = Coverage.EMPTY_PLAN;
-
-    boolean freeze(Set<LootResultSignature> discoveries, List<Stratum> strata,
-                   SimulationMeasurement base, boolean exactPrefix) {
-        if (strata.isEmpty()) {
-            return false;
+    void freeze(Set<LootResultSignature> discoveries, List<Stratum> strata,
+                SimulationMeasurement base, boolean exactPrefix, int round) {
+        // 迟到目标另开独立分母。已收敛的目标只保留读数，不因后来发现而反复估计。
+        if (!layers.isEmpty()) {
+            publish(completed);
+            layers.clear();
+            masses.clear();
         }
-        if (new HashSet<>(strata).size() != strata.size()) {
-            coverage = Coverage.DUPLICATE_LAYER;
-            return false;
-        }
+        base.discoveredSignatures().values().forEach(this::register);
+        groups.addAll(base.groupProbabilities().keySet());
         discoveries.forEach(this::register);
         var targets = new HashSet<String>();
+        base.identityProbabilities().keySet().forEach(id -> targets.add("identity:" + id));
         for (var entry : signatures.entrySet()) {
             targets.add("item:" + entry.getKey());
             targets.add("identity:" + entry.getValue());
         }
         for (var group : groups) targets.add("group:" + group);
-        if ((long) targets.size() * strata.size() > MAX_CELLS) {
-            coverage = Coverage.CELL_LIMIT;
-            return false;
-        }
-        coverage = Coverage.MISSING_LAYER;
+        targets.removeAll(completed.keySet());
+        // 轮间再按 1/(r(r+1)) 分配错误率，新增目标数不必预先给定。
+        responses = (long) targets.size() * strata.size() * RESPONSES_PER_CELL * round * (round + 1L);
         if (exactPrefix) {
             base.identityProbabilities().forEach((id, evidence) -> {
-                if (evidence instanceof Probability.Baseline baseline && !baseline.estimated()
+                if (targets.contains("identity:" + id) && evidence instanceof Probability.Baseline baseline
+                        && !baseline.estimated()
                         && baseline.lower() == baseline.upper() && baseline.referenceReason() == null) {
                     masses.put("identity:" + id, baseline.lower());
                 }
             });
         }
         for (var stratum : strata) {
-            var counts = new LinkedHashMap<String, Counts>();
-            for (var target : targets) counts.put(target, new Counts());
-            layers.put(stratum, counts);
+            var layer = new Layer();
+            for (var target : targets) {
+                layer.counts.put(target, new Counts());
+            }
+            layers.put(stratum, layer);
         }
-        return true;
     }
 
     Set<String> prefix(List<Drop> output) {
-        return events(output, Set.of()).confirmed().keySet();
+        if (masses.isEmpty()) {
+            return Set.of();
+        }
+        var present = new HashSet<String>();
+        for (var drop : output) {
+            present.add("identity:" + BuiltInRegistries.ITEM.getKey(drop.item()));
+        }
+        return present;
     }
 
-    void commit(Stratum stratum, Set<String> prefix, List<Drop> output, Set<ItemStack> uncertain) {
+    boolean commit(Stratum stratum, Set<String> prefix, List<Drop> output, Set<ItemStack> uncertain) {
+        var layer = layers.get(stratum);
         var events = events(output, uncertain);
-        layers.get(stratum).forEach((key, counts) -> {
-            long quantity = events.confirmed().getOrDefault(key, 0L);
-            counts.draws++;
-            if (prefix.contains(key)) counts.prefix++;
-            if (quantity > 0) {
+        for (var key : prefix) {
+            if (masses.containsKey(key)) {
+                layer.counts.get(key).prefix++;
+            }
+        }
+        events.confirmed().forEach((key, quantity) -> {
+            var counts = layer.counts.get(key);
+            if (counts != null) {
                 counts.confirmed++;
                 counts.possible++;
                 counts.quantity += quantity;
-                if (prefix.contains(key)) counts.retained++;
-            } else if (events.ambiguous().contains(key)) {
-                counts.possible++;
+                if (masses.containsKey(key) && prefix.contains(key)) {
+                    counts.retained++;
+                }
             }
         });
+        for (var key : events.ambiguous()) {
+            var counts = layer.counts.get(key);
+            if (counts != null && !events.confirmed().containsKey(key)) counts.possible++;
+        }
+
+        if (++layer.draws != layer.next) {
+            return false;
+        }
+        var plan = new SequentialEstimate(layer.draws, responses);
+        layer.counts.forEach((key, counts) -> counts.assess(plan, layer.draws, masses.getOrDefault(key, -1.0)));
+        layer.next = plan.next(layer.draws);
+        return layer.next == 0;
     }
 
     private Events events(List<Drop> output, Set<ItemStack> uncertain) {
@@ -137,73 +162,71 @@ final class BlackboxConfirmation {
         return new Events(confirmed, ambiguous);
     }
 
-    Coverage coverage() {
-        if (layers.isEmpty()) {
-            return coverage;
-        }
-        boolean ready = true;
-        for (var layer : layers.values()) {
-            if (layer.isEmpty()) {
-                continue;
-            }
-            int draws = layer.values().iterator().next().draws;
-            if (draws == 0) {
-                return Coverage.MISSING_LAYER;
-            }
-            ready &= draws >= SamplingPlan.FIRST && SamplingPlan.checkpoint(draws) == draws;
-        }
-        return ready ? Coverage.COMPLETE : Coverage.SHORT_BATCH;
-    }
-
     boolean registered(LootResultSignature signature) {
         return signatures.containsKey(signature.toStoredKey());
     }
 
     Map<String, List<Probability.Layer>> results() {
-        var output = new LinkedHashMap<String, List<Probability.Layer>>();
-        int cells = layers.values().stream().mapToInt(Map::size).sum();
-        if (cells == 0) return Map.of();
-        var plan = new SamplingPlan(cells * RESPONSES_PER_CELL);
-        for (var layer : layers.entrySet()) {
-            var stratum = layer.getKey();
-            for (var target : layer.getValue().entrySet()) {
-                var counts = target.getValue();
-                if (counts.draws == 0) {
-                    continue;
-                }
-                var key = target.getKey();
-                double mass = masses.getOrDefault(key, -1.0);
-                var interval = counts.draws >= SamplingPlan.FIRST && SamplingPlan.checkpoint(counts.draws) == counts.draws
-                        ? counts.interval(plan, mass) : null;
-                var reading = new Probability.Layer(stratum.biome(), stratum.region(), counts.confirmed, counts.possible,
-                        counts.draws, counts.quantity, counts.prefix, counts.retained, mass, interval);
-                output.computeIfAbsent(key, ignored -> new ArrayList<>()).add(reading);
-            }
-        }
+        var output = new LinkedHashMap<>(completed);
+        publish(output);
         return output;
+    }
+
+    private void publish(Map<String, List<Probability.Layer>> output) {
+        for (var entry : layers.entrySet()) {
+            var stratum = entry.getKey();
+            var layer = entry.getValue();
+            if (layer.next != 0) {
+                continue;
+            }
+            layer.counts.forEach((key, counts) -> {
+                var reading = new Probability.Layer(stratum.biome(), stratum.region(), counts.confirmed,
+                        counts.possible, layer.draws, counts.quantity, counts.prefix, counts.retained,
+                        masses.getOrDefault(key, -1.0), counts.confidence);
+                output.computeIfAbsent(key, ignored -> new ArrayList<>()).add(reading);
+            });
+        }
     }
 
     record Stratum(ResourceLocation biome, int region) {}
 
     private record Events(Map<String, Long> confirmed, Set<String> ambiguous) {}
 
-    private static final class Counts {
+    private static final class Layer {
+        private final Map<String, Counts> counts = new LinkedHashMap<>();
         private int draws;
+        private int next = SequentialEstimate.FIRST;
+    }
+
+    private static final class Counts {
+        private double previousLower = Double.NaN;
+        private double previousUpper = Double.NaN;
+        private Probability.@Nullable Confidence confidence;
         private int confirmed;
         private int possible;
         private long quantity;
         private int prefix;
         private int retained;
 
-        private Probability.Confidence interval(SamplingPlan plan, double mass) {
-            if (mass < 0) {
-                return new Probability.Confidence(plan.interval(confirmed, draws).lower(), plan.interval(possible, draws).upper());
+        private void assess(SequentialEstimate plan, int draws, double mass) {
+            double lower = (double) confirmed / draws;
+            double upper = (double) possible / draws;
+            if (mass >= 0 && prefix > 0 && prefix < draws) {
+                var present = plan.bounds(retained, prefix);
+                var absent = plan.bounds(confirmed - retained, draws - prefix);
+                lower = mass * retained / prefix + (1 - mass) * (confirmed - retained) / (draws - prefix);
+                upper = lower;
+                confidence = new Probability.Confidence(mass * present.lower() + (1 - mass) * absent.lower(),
+                        mass * present.upper() + (1 - mass) * absent.upper());
+            } else {
+                confidence = new Probability.Confidence(plan.bounds(confirmed, draws).lower(),
+                        plan.bounds(possible, draws).upper());
             }
-            // 精确前缀质量只用于无来源歧义的物品级事件，空子层保留整个单位区间。
-            var present = plan.interval(retained, prefix);
-            var absent = plan.interval(confirmed - retained, draws - prefix);
-            return new Probability.Confidence(mass * present.lower() + (1 - mass) * absent.lower(),
-                    mass * present.upper() + (1 - mass) * absent.upper());
+            // 来源歧义本身不会随样本增加消失，分别控制两端的抽样误差。
+            plan.assess(draws, lower, previousLower, lower - confidence.lower());
+            plan.assess(draws, upper, previousUpper, confidence.upper() - upper);
+            previousLower = lower;
+            previousUpper = upper;
         }
     }
 }

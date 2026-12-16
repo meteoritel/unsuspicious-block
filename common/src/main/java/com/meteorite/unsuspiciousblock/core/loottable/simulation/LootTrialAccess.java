@@ -53,6 +53,7 @@ public final class LootTrialAccess {
 
     /** 记录条件对参数的读取，包括只检查参数是否存在的调用。 */
     public static void readParameter(LootContextParam<?> parameter) {
+        BlackboxLootScope.read(parameter);
         var trial = current();
         if (trial == null || !trial.parametersRead.add(parameter)) {
             return;
@@ -67,6 +68,7 @@ public final class LootTrialAccess {
 
     /** 记录条件对幸运值的读取。 */
     public static void readLuck() {
+        BlackboxLootScope.readLuck();
         read(Input.LUCK);
     }
 

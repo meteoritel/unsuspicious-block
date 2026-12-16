@@ -37,6 +37,7 @@ public final class JournalProbability {
     public static final Comparator<Probability> ORDER = Comparator
             .comparingDouble(JournalProbability::displayUpper)
             .thenComparingDouble(JournalProbability::displayLower)
+            .thenComparing(value -> value instanceof Probability.Witness)
             .thenComparing(Probability::isZeroHit).reversed();
 
     /** 保留完整证据供详情展开，数值、排序与操作只读取主证据。 */
@@ -99,15 +100,7 @@ public final class JournalProbability {
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
-            case Probability.Observed observed -> {
-                if (observed.isZeroHit()) {
-                    yield text("probability_miss");
-                }
-                String value = observed.confirmed() == observed.possible()
-                        ? percent(observed.lowerBound(), RoundingMode.HALF_UP)
-                        : range(observed.lowerBound(), observed.upperBound());
-                yield text("probability_approximate", value);
-            }
+            case Probability.Witness ignored -> text("witness");
             case Probability.Unknown(var reason) -> text(switch (reason) {
                 case NOT_SIMULATED -> "probability_waiting";
                 case SIMULATION_FAILED -> "probability_failed";
@@ -134,7 +127,7 @@ public final class JournalProbability {
         return switch (evidence.level()) {
             case IMPOSSIBLE -> JournalTextColors.PROB_IMPOSSIBLE;
             case EXACT -> evidence instanceof Probability.Baseline ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_DEFAULT;
-            case BOUNDED -> JournalTextColors.PROB_RUNTIME;
+            case BOUNDED, WITNESSED -> JournalTextColors.PROB_RUNTIME;
             case ESTIMATE -> JournalTextColors.PROB_PROBABILISTIC;
             case UNKNOWN -> JournalTextColors.PROB_UNKNOWN;
         };
@@ -153,7 +146,7 @@ public final class JournalProbability {
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
-            case Probability.Observed observed -> card(observed).copy().withStyle(TooltipBuilder.ACCENT);
+            case Probability.Witness witness -> card(witness).copy().withStyle(TooltipBuilder.ACCENT);
             case Probability.Unknown ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.Excluded ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.NeedsCondition ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
@@ -195,7 +188,17 @@ public final class JournalProbability {
         List<Detail> out = new ArrayList<>();
         switch (probability) {
             case Probability.Joint joint -> {
-                if (!advanced) return details(joint.primary());
+                if (joint.mixedBiomes()) {
+                    out.add(new Detail(text("joint_mixed_hint"), TooltipBuilder.HINT));
+                }
+                if (!advanced) {
+                    if (joint.primary() == joint.model()) {
+                        out.addAll(details(joint.model()));
+                    } else if (joint.primary().isZeroHit()) {
+                        out.add(new Detail(text("probability_miss_hint"), TooltipBuilder.HINT));
+                    }
+                    return out;
+                }
                 if (!(joint.model() instanceof Probability.Unknown)) {
                     out.addAll(details(joint.model()));
                 }
@@ -203,7 +206,7 @@ public final class JournalProbability {
                     String value = layer.lower() == layer.upper()
                             ? percent(layer.lower(), RoundingMode.HALF_UP) : range(layer.lower(), layer.upper());
                     Component estimate = layer.possible() == 0 ? text("probability_miss") : text("probability_approximate", value);
-                    out.add(new Detail(text("joint_layer", layer.biome().toString(), layer.region() + 1, estimate,
+                    out.add(new Detail(text("joint_layer", joint.mixedBiomes() ? text("joint_mixed") : layer.biome().toString(), layer.region() + 1, estimate,
                             layer.confirmed(), layer.possible(), layer.draws(), layer.quantity()), TooltipBuilder.HINT));
                     if (layer.stratified()) {
                         out.add(new Detail(text("joint_weights", percent(layer.prefixMass(), RoundingMode.HALF_UP),
@@ -220,7 +223,6 @@ public final class JournalProbability {
                     }
                 }
                 out.add(new Detail(text("joint_budget"), TooltipBuilder.HINT));
-                if (joint.observation() != null) out.addAll(details(joint.observation()));
             }
             case Probability.Exact ignored -> {
             }
@@ -255,17 +257,7 @@ public final class JournalProbability {
             }
             case Probability.Estimated estimated -> out.add(new Detail(
                     text(estimated.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
-            case Probability.Observed(var confirmed, var possible, var draws) -> {
-                if (!advanced) {
-                    out.add(new Detail(text(possible == 0 ? "probability_miss_hint"
-                            : confirmed == possible ? "observed_hint" : "observed_range_hint"), TooltipBuilder.HINT));
-                    return out;
-                }
-                Component counts = confirmed == possible
-                        ? text("probability_observed", confirmed, draws)
-                        : text("probability_observed_range", confirmed, possible, draws);
-                out.add(new Detail(counts, TooltipBuilder.HINT));
-            }
+            case Probability.Witness ignored -> out.add(new Detail(text("witness_hint"), TooltipBuilder.HINT));
             case Probability.Unknown(var reason) -> {
                 if (reason != UnknownReason.NOT_SIMULATED && reason != UnknownReason.SIMULATION_FAILED) {
                     out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));

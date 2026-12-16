@@ -9,9 +9,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gat
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
-import net.minecraft.world.level.storage.loot.LootContext;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -133,22 +130,6 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
                 && fact(LootContextParams.THIS_ENTITY) == Fact.UNBOUND;
     }
 
-    /** 检查实机实体角色和原点与场景输入相符。 */
-    public boolean matchesObservation(LootContext context) {
-        var entity = context.getParamOrNull(LootContextParams.THIS_ENTITY);
-        if (origin() && !context.hasParam(LootContextParams.ORIGIN)) {
-            return false;
-        }
-        var fact = fact(LootContextParams.THIS_ENTITY);
-        if (entity == null) return fact != Fact.PRESENT;
-        if (fact == Fact.ABSENT) return false;
-        return switch (actor()) {
-            case PLAYER -> entity instanceof Player;
-            case FISHING_HOOK -> entity instanceof FishingHook;
-            case OTHER, UNRESOLVED -> false;
-        };
-    }
-
     LootHost bindScenario(SimulationProfile profile) {
         if (actor != Actor.PLAYER || fact(LootContextParams.THIS_ENTITY) != Fact.UNBOUND) return this;
         var boundFacts = new HashMap<>(facts);
@@ -175,6 +156,10 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
             case ContextRequirement.RequiresOrigin ignored -> presence(originFact(), UnknownReason.WORLD_FACT);
             case ContextRequirement.RequiresBlockState ignored -> presence(fact(LootContextParams.BLOCK_STATE), UnknownReason.WORLD_FACT);
             case ContextRequirement.RequiresTool ignored -> presence(toolFact(), UnknownReason.WORLD_FACT);
+            case ContextRequirement.RequiresEntity(var role) -> presence(fact(switch (role) {
+                case THIS_ENTITY -> LootContextParams.THIS_ENTITY;
+                case ATTACKING_ENTITY -> LootContextParams.ATTACKING_ENTITY;
+            }), UnknownReason.WORLD_FACT);
             case ContextRequirement.RequiresPlayer(var role) -> player(role);
             case ContextRequirement.RequiresEquipment(var equipment) ->
                     player(ContextRequirement.PlayerRole.valueOf(equipment.role().name()));

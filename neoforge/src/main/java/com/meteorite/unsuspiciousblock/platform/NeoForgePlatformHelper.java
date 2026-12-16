@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
+import java.util.function.Function;
+import java.util.Optional;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
@@ -54,6 +57,11 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     public @Nullable LootModifierDiagnostics.DraftSource lootModifierDraft(MinecraftServer server,
                                                                             ResourceLocation identifier) {
         return NeoForgeLootProbabilityRules.draft(server, identifier);
+    }
+
+    @Override
+    public Optional<Function<BlackboxLootTrial, Optional<List<ItemStack>>>> isolatedLootReplay() {
+        return Optional.of(NeoForgeLootProbabilityRules::probe);
     }
 
     @Override

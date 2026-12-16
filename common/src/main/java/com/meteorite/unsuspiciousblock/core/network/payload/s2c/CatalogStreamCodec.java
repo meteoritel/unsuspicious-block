@@ -705,7 +705,7 @@ public final class CatalogStreamCodec {
     private static final int PROB_BASELINE = 5;
     private static final int PROB_EXCLUDED = 6;
     private static final int PROB_ESTIMATED = 7;
-    private static final int PROB_OBSERVED = 8;
+    private static final int PROB_WITNESS = 8;
     private static final int PROB_JOINT = 9;
 
     private static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
@@ -723,22 +723,13 @@ public final class CatalogStreamCodec {
                 buf.writeDouble(lower);
                 buf.writeDouble(upper);
             }
-            case Probability.Joint(var model, var layers, var observation) -> {
+            case Probability.Joint(var model, var layers, var mixedBiomes) -> {
                 buf.writeByte(PROB_JOINT);
                 writeProbability(buf, model);
                 buf.writeCollection(layers, LootMeasurementCodec::writeLayer);
-                buf.writeNullable(observation, (out, counts) -> {
-                    out.writeVarInt(counts.confirmed());
-                    out.writeVarInt(counts.possible());
-                    out.writeVarInt(counts.draws());
-                });
+                buf.writeBoolean(mixedBiomes);
             }
-            case Probability.Observed(var confirmed, var possible, var draws) -> {
-                buf.writeByte(PROB_OBSERVED);
-                buf.writeVarInt(confirmed);
-                buf.writeVarInt(possible);
-                buf.writeVarInt(draws);
-            }
+            case Probability.Witness ignored -> buf.writeByte(PROB_WITNESS);
             case Probability.Sampled sampled -> {
                 buf.writeByte(PROB_SAMPLED);
                 buf.writeVarInt(sampled.hits());
@@ -791,8 +782,7 @@ public final class CatalogStreamCodec {
         int count = readCount(buf);
         var layers = new ArrayList<Probability.Layer>(count);
         for (int index = 0; index < count; index++) layers.add(LootMeasurementCodec.readLayer(buf));
-        var observed = buf.readNullable(in -> new Probability.Observed(in.readVarInt(), in.readVarInt(), in.readVarInt()));
-        return new Probability.Joint(model, layers, observed);
+        return new Probability.Joint(model, layers, buf.readBoolean());
     }
 
     private static Probability readSimpleProbability(RegistryFriendlyByteBuf buf, int kind) {
@@ -800,7 +790,7 @@ public final class CatalogStreamCodec {
             case PROB_UNKNOWN -> Probability.unknown(buf.readEnum(UnknownReason.class));
             case PROB_EXACT -> new Probability.Exact(buf.readDouble());
             case PROB_ESTIMATED -> new Probability.Estimated(buf.readDouble(), buf.readDouble());
-            case PROB_OBSERVED -> new Probability.Observed(buf.readVarInt(), buf.readVarInt(), buf.readVarInt());
+            case PROB_WITNESS -> Probability.Witness.INSTANCE;
             case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt(),
                     buf.readNullable(in -> new Probability.Confidence(in.readDouble(), in.readDouble())));
             case PROB_NEEDS_CONDITION -> Probability.needsCondition(readPathHints(buf));

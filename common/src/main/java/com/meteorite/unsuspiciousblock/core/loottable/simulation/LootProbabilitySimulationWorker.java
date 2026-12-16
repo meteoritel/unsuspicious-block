@@ -92,7 +92,6 @@ public final class LootProbabilitySimulationWorker {
      * 每玩家在途请求计数——入队时加、完成时减；玩家退出时残留由上限自行收敛。
      */
     private final Map<UUID, Integer> playerInFlight = new HashMap<>();
-    private final Map<ResourceLocation, Integer> slowProbeCalls = new HashMap<>();
     private final Set<CaptureWarning> captureWarnings = new HashSet<>();
     private final Set<ResourceLocation> fusedModifiers = new HashSet<>();
     private final ExecutorService computation = Executors.newSingleThreadExecutor(task -> {
@@ -290,7 +289,6 @@ public final class LootProbabilitySimulationWorker {
         current = null;
         enqueued.clear();
         playerInFlight.clear();
-        slowProbeCalls.clear();
         fusedModifiers.clear();
         captureWarnings.clear();
         pendingPlayerTasks = 0;
@@ -491,16 +489,21 @@ public final class LootProbabilitySimulationWorker {
                 if (item.probe == null) {
                     item.probe = new BlackboxLootProbe(item.request, target, item.job.probePrograms(),
                             completedResult.measurement(), item.job.completeCapture(),
-                            slowProbeCalls, fusedModifiers, id -> {
+                            fusedModifiers, id -> {
                         fusedModifiers.add(id);
                         ArchaeologyJournalServerCatalog.invalidateBlackboxEvidence(server, item.request.generation(), id);
                     });
                 }
                 long probeDeadline = Math.min(deadlineNanos, System.nanoTime() + BlackboxLootProbe.TICK_BUDGET_NANOS);
                 if (!item.probe.advance(probeDeadline)) {
-                    if (!item.previewDelivered) {
+                    boolean discoveries = item.probe.takePreview();
+                    if (discoveries || !item.previewDelivered) {
+                        var reading = completedResult.measurement();
+                        if (discoveries) {
+                            reading = item.probe.evidence().apply(reading);
+                        }
                         publishPreview(server, item, new LootProbabilitySimulator.SimResult(
-                                completedResult.tableId(), completedResult.input(), completedResult.measurement(), true, false));
+                                completedResult.tableId(), completedResult.input(), reading, true, false));
                     }
                     return false;
                 }

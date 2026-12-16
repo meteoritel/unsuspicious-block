@@ -13,7 +13,10 @@ import java.util.Set;
 
 /** 一次场景试抽中观察到的当步新增候选。后续修改器仍可能移除或替换产物。 */
 public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<ResourceLocation> modifiers,
-                                   Map<String, List<Probability.Layer>> experiments, Batch batch) {
+                                   Map<String, List<Probability.Layer>> experiments, Batch batch,
+                                   Dependencies dependencies, boolean mixedBiomes, Set<ResourceLocation> pruned) {
+    /** 活跃槽位的上下文读集。即使早筛剪枝也保留实际读取的轴。 */
+    public record Dependencies(boolean tool, boolean luck, boolean biome, boolean origin) {}
     /** 后到目标只在下一次独立确认中登记，缺层读数只供服务端诊断。 */
     public record Batch(int index, String status, Set<LootResultSignature> late) {
         public Batch {
@@ -21,7 +24,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
         }
 
         public boolean complete() {
-            return status.equals(BlackboxConfirmation.Coverage.COMPLETE.name());
+            return status.equals("COMPLETE");
         }
 
         public boolean reusable() {
@@ -32,6 +35,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
     private static final Probability.Unknown STEP_ONLY = Probability.unknown(UnknownReason.STEP_ONLY);
 
     public BlackboxLootEvidence {
+        pruned = Set.copyOf(pruned);
         discoveries = Set.copyOf(discoveries);
         modifiers = Set.copyOf(modifiers);
         var layers = new LinkedHashMap<String, List<Probability.Layer>>();
@@ -68,12 +72,12 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
         identities.replaceAll((id, model) -> combine("identity:" + id, model));
         return new SimulationMeasurement(items, base.childProbabilities(), groups, signatures,
                 base.discoveredDirectly(), base.discoveredChildSources(), sources, base.possibleUnlisted(),
-                identities, base.callProbabilities(), base.causes(), Map.of(), base.excludedEntries());
+                identities, base.callProbabilities(), base.causes(), base.removals(), base.excludedEntries());
     }
 
     private Probability.Evidence combine(String key, Probability.Evidence model) {
         var layers = experiments.get(key);
-        return !batch.complete() || layers == null ? model : new Probability.Joint(model, layers, null);
+        return !batch.complete() || layers == null ? model : new Probability.Joint(model, layers, mixedBiomes);
     }
 
     private static Probability.Evidence keepReading(Probability.Evidence current, Probability.Evidence candidate) {

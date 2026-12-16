@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
+import java.util.Optional;
+import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.PersonalBinding;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
@@ -55,6 +58,7 @@ import org.jetbrains.annotations.Nullable;
 public final class NeoForgeLootPipeline {
     private static final String SEMANTIC_VERSION = "1";
     private final Generation generation;
+    private final Map<ResourceLocation, IGlobalLootModifier> modifiers;
     private final LootRuleCapture capture;
     private volatile ActiveRules diagnosticSource;
 
@@ -64,6 +68,7 @@ public final class NeoForgeLootPipeline {
         var spi = LootSemanticsRegistry.snapshot();
         var conditions = NeoForgeLootConditionSemantics.capture(context, spi);
         var active = (ActiveLootModifierAccess) LootModifierManagerAccess.unsuspiciousblock$getLootModifierManager();
+        modifiers = Map.copyOf(active.unsuspiciousblock$rules());
         var slots = new ArrayList<Slot>();
         active.unsuspiciousblock$rules().forEach((id, modifier) ->
                 slots.add(new Slot(slots.size(), id, modifier, new NeoForgeLootCodec(modifier, ops))));
@@ -73,6 +78,11 @@ public final class NeoForgeLootPipeline {
         var phases = generation.slots().stream().map(slot -> new PhaseSlot(slot, captureOuter(slot, conditions))).toList();
         diagnosticSource = new ActiveRules(conditions, phases, revision);
         capture = new LootRuleCapture(diagnosticSource);
+    }
+
+    Optional<List<ItemStack>> probe(BlackboxLootTrial trial) {
+        var modifier = modifiers.get(trial.modifier());
+        return modifier == null ? Optional.empty() : NeoForgeBlackboxLootProbe.apply(modifier, trial);
     }
 
     /** 在服务端线程登记生效槽位。由公共目录通过引用闭包逐次激活。 */

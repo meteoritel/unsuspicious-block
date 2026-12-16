@@ -1,8 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.Constants;
-import net.minecraft.world.level.storage.loot.LootContext;
-import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper.Equipped;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.HashSet;
+import net.minecraft.core.component.DataComponentMap;
+import java.util.HashMap;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
@@ -114,14 +116,14 @@ public final class LootRuleSet {
 
     /** 公共目录只消费有公共效果的规则。个人视图与真实观测还需要保留个人占位的原始顺序。 */
     public record TableRules(List<LootModifierRule> baseline, List<LootModifierRule> ordered,
-                             List<LootModifierRule> personal, Set<EquipmentRequirement> equipment) {
-        public static final TableRules EMPTY = new TableRules(List.of(), List.of(), List.of(), Set.of());
+                             List<LootModifierRule> personal, Map<ResourceLocation, OutputOrigins> origins) {
+        public static final TableRules EMPTY = new TableRules(List.of(), List.of(), List.of(), Map.of());
 
         public TableRules {
             baseline = List.copyOf(baseline);
             ordered = List.copyOf(ordered);
             personal = List.copyOf(personal);
-            equipment = Set.copyOf(equipment);
+            origins = Map.copyOf(origins);
         }
     }
 
@@ -138,7 +140,7 @@ public final class LootRuleSet {
         var baseline = new ArrayList<LootModifierRule>();
         var ordered = new ArrayList<LootModifierRule>();
         var personal = new ArrayList<LootModifierRule>();
-        var equipment = new LinkedHashSet<EquipmentRequirement>();
+        var origins = new HashMap<ResourceLocation, OutputOrigins>();
         var candidates = candidates(snapshot, table);
         for (int index = candidates.nextSetBit(0); index >= 0; index = candidates.nextSetBit(index + 1)) {
             var rule = snapshot.rules.get(index);
@@ -152,66 +154,13 @@ public final class LootRuleSet {
             }
             if (!branches.isEmpty()) {
                 baseline.add(rule);
-                collectEquipment(branches, equipment);
+                origins.put(rule.id(), outputOrigins(rule, table, branches));
             }
             if (hasPersonal || !branches.isEmpty()) {
                 ordered.add(rule);
             }
         }
-        return new TableRules(baseline, ordered, personal, equipment);
-    }
-
-    /** 仅在真实抽取入公共桶前核对装备，保持物品结算与观测资格独立。 */
-    public @Nullable String observationRisk(ResourceLocation table, LootContext context) {
-        var rules = tableRules(table);
-        for (var requirement : rules.equipment()) {
-            var player = requirement.player(context);
-            if (player == null) {
-                continue;
-            }
-            var presence = Services.ACCESSORY.presence(requirement.provider(), player, requirement.item());
-            if (presence != Equipped.ABSENT) {
-                return presence == Equipped.PRESENT ? "equipment_present" : "equipment_unavailable";
-            }
-        }
-        for (var rule : rules.personal()) {
-            var personal = Objects.requireNonNull(rule.personal());
-            var equipment = personal.equipment();
-            var player = equipment.player(context);
-            if (player == null) {
-                continue;
-            }
-            var presence = Services.ACCESSORY.presence(equipment.provider(), player, equipment.item());
-            if (presence == Equipped.UNAVAILABLE) {
-                return "personal_unavailable";
-            }
-            try {
-                if (presence == Equipped.PRESENT && personal.reader().mayAffect(player, context)) {
-                    return "personal_effect";
-                }
-            } catch (RuntimeException | LinkageError | AssertionError failure) {
-                Constants.LOG.debug("{}Personal observation check failed for {}", Constants.LOG_TAG, rule.id(), failure);
-                return "personal_unknown";
-            }
-        }
-        return null;
-    }
-
-    private static void collectEquipment(List<IndexedBranch> branches, Set<EquipmentRequirement> needed) {
-        for (var indexed : branches) {
-            var branch = indexed.branch();
-            for (var requirement : branch.requirements()) {
-                if (requirement instanceof ContextRequirement.RequiresEquipment(var equipment)) {
-                    needed.add(equipment);
-                }
-            }
-            for (var note : branch.notes().conditions()) {
-                var equipment = EquipmentRequirement.from(note);
-                if (equipment != null) {
-                    needed.add(equipment);
-                }
-            }
-        }
+        return new TableRules(baseline, ordered, personal, origins);
     }
 
     /**
@@ -410,44 +359,109 @@ public final class LootRuleSet {
 
     /** 只为存在未量化效果的调用积累实机概率。 */
     public boolean observesBlackBox(ResourceLocation table) {
-        for (var rule : forTable(table)) {
-            if (blackBoxOwner(table, rule.id(), null) != null) {
-                return true;
-            }
-        }
-        return false;
+        return tableRules(table).origins().values().stream().anyMatch(OutputOrigins::hasBlackBox);
     }
 
-    /** 返回活跃修改器在该物理调用的黑箱所有者。 */
-    public @Nullable String blackBoxOwner(ResourceLocation table, ResourceLocation modifier,
-                                          @Nullable ResourceLocation child) {
-        for (var rule : forTable(table)) {
-            if (!rule.id().equals(modifier)) {
-                continue;
+    /** 子调用只沿实际命中的调用边继承黑箱来源。 */
+    public @Nullable String blackBoxOwner(ResourceLocation table, ResourceLocation modifier, ResourceLocation child) {
+        var origins = tableRules(table).origins().get(modifier);
+        return origins != null && (origins.opaque || origins.children.contains(child)) ? origins.owner : null;
+    }
+
+    /** 物理槽位的增量产物分类，组件相同的可读和不可读产物保留歧义。 */
+    public static final class OutputOrigins {
+        private final String owner;
+        private final Map<Item, Map<DataComponentMap, Origin>> outputs = new HashMap<>();
+        private final Set<ResourceLocation> children = new HashSet<>();
+        private boolean opaque;
+        private boolean unreadable;
+
+        private OutputOrigins(String owner) {
+            this.owner = owner;
+        }
+
+        private void add(List<ItemStack> items, boolean hidden) {
+            unreadable |= hidden;
+            for (var stack : items) {
+                if (stack.isEmpty()) {
+                    continue;
+                }
+                var byComponents = outputs.computeIfAbsent(stack.getItem(), ignored -> new HashMap<>());
+                byComponents.merge(stack.getComponents(), hidden ? Origin.SIMILAR : Origin.NORMAL,
+                        (first, second) -> first == second ? first : Origin.AMBIGUOUS);
             }
-            boolean unreadableOuter = hasUnreadableConditions(rule.conditions());
-            for (var indexed : matchingBranches(rule, table)) {
-                var branch = indexed.branch();
-                boolean unreadable = unreadableOuter || hasUnreadableConditions(branch.conditions());
-                switch (branch.effect()) {
-                    case RuleEffect.OpaqueEffect ignored -> {
-                        return rule.owner();
+        }
+
+        private boolean hasBlackBox() {
+            return opaque || unreadable || !children.isEmpty();
+        }
+
+        /** 对最终增量使用真实栈组件查询，未声明的任意变更沿用槽位的开放性。 */
+        public Origin classify(ItemStack stack) {
+            var variants = outputs.get(stack.getItem());
+            if (variants == null) {
+                return opaque ? Origin.SIMILAR : Origin.NORMAL;
+            }
+            var origin = variants.get(stack.getComponents());
+            if (origin == null) {
+                if (variants.containsValue(Origin.AMBIGUOUS)
+                        || variants.containsValue(Origin.SIMILAR) && variants.containsValue(Origin.NORMAL)) {
+                    return Origin.AMBIGUOUS;
+                }
+                return variants.containsValue(Origin.SIMILAR) || opaque ? Origin.SIMILAR : Origin.NORMAL;
+            }
+            return opaque && origin == Origin.NORMAL ? Origin.AMBIGUOUS : origin;
+        }
+
+        public String owner() {
+            return owner;
+        }
+    }
+
+    /** 同物品可区分时按各自栈签名结算，歧义只保留全来源事件。 */
+    public enum Origin { NORMAL, SIMILAR, AMBIGUOUS }
+
+    private OutputOrigins outputOrigins(LootModifierRule rule, ResourceLocation table, List<IndexedBranch> branches) {
+        var origins = new OutputOrigins(rule.owner());
+        boolean outer = hasUnreadableConditions(rule.conditions());
+        for (var indexed : branches) {
+            var branch = indexed.branch();
+            boolean hidden = outer || hasUnreadableConditions(branch.conditions());
+            switch (branch.effect()) {
+                case RuleEffect.OpaqueEffect ignored -> origins.opaque = true;
+                case InvokeTable call -> {
+                    if (hidden) {
+                        origins.children.add(call.table());
                     }
-                    case InvokeTable call when child != null && child.equals(call.table()) -> {
-                        if (unreadable) return rule.owner();
-                    }
-                    default -> {
-                        if (unreadable && child == null) return rule.owner();
-                        if (child == null && branch.effect() instanceof RuleEffect.WeightedSelect weighted
-                                && weighted.choices().stream().allMatch(choice -> hasUnreadableConditions(choice.conditions()))) {
-                            return rule.owner();
+                }
+                case RuleEffect.AppendItems(var items) -> origins.add(items, hidden);
+                case RuleEffect.ReplaceAll(var items) -> origins.add(items, hidden);
+                case RuleEffect.WeightedSelect selection -> {
+                    for (var choice : selection.choices()) {
+                        if (eligible(choice, table)) {
+                            origins.add(choice.items(), hidden || hasUnreadableConditions(choice.conditions()));
                         }
                     }
                 }
+                case RuleEffect.RemoveItem ignored -> {}
+                case RuleEffect.NoOp ignored -> {}
             }
-            return null;
         }
-        return null;
+        return origins;
+    }
+
+    @Nullable WeightedEligibility eligibility(ResourceLocation table, RuleEffect.WeightedSelect pool) {
+        var pools = index.eligibility.computeIfAbsent(table, ignored -> Collections.synchronizedMap(new IdentityHashMap<>()));
+        return pools.computeIfAbsent(pool, selection -> Optional.ofNullable(
+                WeightedEligibility.compile(this, table, selection))).orElse(null);
+    }
+
+    boolean certain(LootItemCondition condition, ResourceLocation table) {
+        return truth(condition, table) == Truth.TRUE;
+    }
+
+    boolean eligible(RuleEffect.Choice choice, ResourceLocation table) {
+        return choice.conditions().stream().noneMatch(condition -> truth(condition, table) == Truth.FALSE);
     }
 
     boolean hasUnreadableConditions(List<LootItemCondition> conditions) {
@@ -623,8 +637,9 @@ public final class LootRuleSet {
                 var choices = selection.choices();
                 for (int index = 0; index < choices.size(); index++) {
                     var choice = choices.get(index);
-                    if (choice.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE))
+                    if (!eligible(choice, table)) {
                         continue;
+                    }
                     var eligibility = new ArrayList<>(conditions);
                     eligibility.addAll(describeConditions(choice.conditions(), branchPosition(rule, indexed) + "/choices/" + index));
                     boolean unreadableChoice = unreadable || hasUnreadableConditions(choice.conditions());
@@ -708,8 +723,7 @@ public final class LootRuleSet {
         for (var requirement : branch.requirements()) {
             if (requirement instanceof ContextRequirement.RequiresEquipment(var equipment)) {
                 result.add(equipment.condition(rule.id()));
-            } else if (requirement instanceof ContextRequirement.RequiresPlayer(var role)
-                    && role != ContextRequirement.PlayerRole.ATTACKING_ENTITY) {
+            } else if (dependsOnContainerActor(requirement)) {
                 var representative = host != null ? host : LootHost.representative(table, "", sources.table(table).getParamSet());
                 if (representative.scenarioBindable(EntityTarget.THIS)) {
                     result.add(new LootConditionInfo(rule.id(), Component.translatable(
@@ -720,6 +734,15 @@ public final class LootRuleSet {
             }
         }
         return List.copyOf(result);
+    }
+
+    // 通用容器的场景开关在玩家开启与无实体开启之间切换，鱼钩等固定实体不提供该开关。
+    private static boolean dependsOnContainerActor(ContextRequirement requirement) {
+        return switch (requirement) {
+            case ContextRequirement.RequiresEntity(var role) -> role == ContextRequirement.EntityRole.THIS_ENTITY;
+            case ContextRequirement.RequiresPlayer(var role) -> role != ContextRequirement.PlayerRole.ATTACKING_ENTITY;
+            default -> false;
+        };
     }
 
     private List<LootConditionInfo> describeConditions(List<LootItemCondition> conditions, String position) {
@@ -841,6 +864,8 @@ public final class LootRuleSet {
         private final BitSet childCalls;
         private final Map<ResourceLocation, BitSet> exact;
         private final Map<TableScope.Prefix, BitSet> prefixes;
+        private final Map<ResourceLocation, Map<RuleEffect.WeightedSelect, Optional<WeightedEligibility>>> eligibility =
+                new ConcurrentHashMap<>();
         private final Map<ResourceLocation, TableRules> relevant = new ConcurrentHashMap<>();
         private final Map<ResourceLocation, List<InjectionEdge>> edges = new ConcurrentHashMap<>();
 

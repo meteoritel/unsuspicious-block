@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
+import java.util.Optional;
+import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
@@ -27,6 +30,16 @@ public final class NeoForgeLootProbabilityRules {
     public static @Nullable NeoForgeLootConditionSemantics conditions() {
         var snapshot = current;
         return snapshot == null ? null : snapshot.pipeline().conditions();
+    }
+
+    /** 只回放请求所属服务端当前代次的活跃槽。 */
+    @SuppressWarnings("resource")
+    public static Optional<List<ItemStack>> probe(BlackboxLootTrial trial) {
+        var snapshot = current;
+        if (snapshot == null || snapshot.server() != trial.site().level().getServer()) {
+            return Optional.empty();
+        }
+        return snapshot.pipeline().probe(trial);
     }
 
     /** 诊断读取保持加载顺序，既有目录无需为查询新增解析工作。 */

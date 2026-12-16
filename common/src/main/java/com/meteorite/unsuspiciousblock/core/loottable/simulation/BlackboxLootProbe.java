@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import java.util.SplittableRandom;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
@@ -35,87 +36,86 @@ import java.util.function.Consumer;
 /** 在服务端按抽次及有序修改器槽位推进隔离试抽。 */
 final class BlackboxLootProbe {
     static final long TICK_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
-    private static final long COLD_LIMIT_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
-    private static final long SEVERE_CALL_NANOS = TimeUnit.MILLISECONDS.toNanos(40);
-    private static final int SEVERE_CALLS = 3;
-    private static final int INITIAL_EMPTY_DRAWS = 96;
-    private static final int MAX_DRAWS = 1024;
-    private static final int CALL_BUDGET = 2048;
+    private static final int STRATIFIED_BIOMES = 8;
+    private static final double SCREEN_ERROR = 0.05;
+    private static final double SCREEN_RATE = 0.025;
+    private static final ResourceLocation MIXED = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "mixed_biomes");
+
+    private enum Phase { SCREEN, EXPLORE, CONFIRM, COMPLETE }
+    private final List<Scenario> scenarios = new ArrayList<>();
+    private final List<Layer> layers = new ArrayList<>();
+    private final Set<LootResultSignature> candidates = new HashSet<>();
+    private final SplittableRandom pilot;
+    private final SplittableRandom exploration;
+    private final SplittableRandom estimation;
+    private final int pilotDraws;
+    private Phase phase = Phase.SCREEN;
+    private int cursor;
+    private int round;
+    private int completed;
+    private boolean mixed;
+    private boolean collapsed;
+    private boolean preview;
+    private boolean unavailable;
+    private long calls;
+    private long draws;
 
     private final SimulationRequest request;
     private final Target target;
-    private final List<Scenario> scenarios;
     private final BlackboxLootTrial.Session session = new BlackboxLootTrial.Session();
     private final Set<ItemStack> uncertain = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<LootResultSignature> discoveries = new HashSet<>();
-    private final BlackboxConfirmation confirmation;
+    private BlackboxConfirmation confirmation;
     private final SimulationMeasurement base;
     private final boolean completeCapture;
-    private final int explorationDraws;
-    private final int drawLimit;
-    private boolean changed;
-    private boolean confirming;
     private Set<String> prefix = Set.of();
-    private final Map<ResourceLocation, Integer> slowCalls;
     private final Set<ResourceLocation> fused;
     private final Consumer<ResourceLocation> trip;
     private final Map<ResourceLocation, Step> steps = new LinkedHashMap<>();
-    private final ItemStack tool;
     private final ResourceLocation query;
-    private final long batchSeed;
-    private int calls;
-    private int draws;
     private int nextModifier;
     private @Nullable Scenario activeScenario;
     private @Nullable List<Drop> output;
-    private boolean unavailable;
 
     @SuppressWarnings("resource") // 试抽站点借用服务端管理的世界。
     BlackboxLootProbe(SimulationRequest request, Target target, List<Region> programs,
                       SimulationMeasurement base, boolean completeCapture,
-                      Map<ResourceLocation, Integer> slowCalls, Set<ResourceLocation> fused, Consumer<ResourceLocation> trip) {
+                      Set<ResourceLocation> fused, Consumer<ResourceLocation> trip) {
         this.request = request;
         this.base = base;
         this.completeCapture = completeCapture;
         confirmation = BlackboxConfirmation.forRequest(request, target.site().level().registryAccess());
         this.target = target;
-        this.slowCalls = slowCalls;
         this.fused = fused;
         this.trip = trip;
         query = request.plan().modifierTable();
-        tool = request.input().params().createToolStack(target.site().level().registryAccess());
         discoveries.addAll(target.batch().candidates());
-        batchSeed = LootCacheDigest.of(writer -> {
+        long batchSeed = LootCacheDigest.of(writer -> {
             writer.text(request.ref().address().toString());
             writer.text(request.input().key());
             writer.text(target.key().dimension().location().toString());
             writer.integer(target.batch().index());
         }).first();
-        var budget = new LootProgramSampler.ReplayBudget();
+        var streams = new SplittableRandom(batchSeed);
+        pilot = streams.split();
+        exploration = streams.split();
+        estimation = streams.split();
+        pilotDraws = (int) Math.ceil(Math.log(SCREEN_ERROR / target.modifiers().size()) / Math.log1p(-SCREEN_RATE));
+
         var features = target.site().level().enabledFeatures();
-        var owners = new HashMap<ResourceLocation, String>();
-        target.modifiers().forEach(rule -> owners.put(rule.id(), rule.owner()));
+        for (var rule : target.modifiers()) {
+            steps.put(rule.id(), new Step(rule));
+        }
         var compiled = new LinkedHashMap<Region, Replay>();
         for (var region : programs.stream().sorted(Comparator.comparing(Region::stableKey)).toList()) {
             var program = region.program();
             var sampler = new LootProgramSampler(program, stack -> stack.isItemEnabled(features),
-                    request.catalogView(), batchSeed ^ region.stableKey().hashCode(), budget);
-            int slots = 0;
-            for (int index = 0; index < program.modifiers().size(); index++) {
-                var modifier = program.modifiers().get(index);
-                String owner = owners.get(modifier.id());
-                if (owner != null && modifier.provenance().tier() == Tier.OPAQUE_FALLBACK) {
-                    steps.computeIfAbsent(modifier.id(), id -> new Step(owner));
-                    slots++;
-                }
-            }
-            compiled.put(region, new Replay(program.modifiers(), sampler, slots));
+                    request.catalogView(), batchSeed, null);
+            compiled.put(region, new Replay(program.modifiers(), sampler));
         }
         var dimension = target.key().dimension().location();
         var inDimension = compiled.entrySet().stream().filter(entry -> entry.getKey().matches(Axis.DIMENSION, dimension))
                 .toList();
-        var planned = new ArrayList<Scenario>();
-        int maxSlots = 1;
         for (int biome = 0; biome < target.replayBiomes().size(); biome++) {
             var id = target.replayBiomes().get(biome).unwrapKey().orElseThrow().location();
             var matches = inDimension.stream().filter(entry -> entry.getKey().matches(Axis.BIOME, id))
@@ -123,22 +123,95 @@ final class BlackboxLootProbe {
             if (matches.isEmpty()) unavailable = true;
             for (int region = 0; region < matches.size(); region++) {
                 var replay = matches.get(region);
-                maxSlots = Math.max(maxSlots, replay.slots());
-                planned.add(new Scenario(new BlackboxConfirmation.Stratum(id, region), biome, replay));
+                scenarios.add(new Scenario(new BlackboxConfirmation.Stratum(id, region), biome, replay));
             }
         }
-        // 只在已编译的合法组合内，先覆盖基准和单轴变化，再补跨群系的区域组合。
-        if (!planned.isEmpty()) {
-            var anchor = planned.getFirst();
-            planned.sort(Comparator.comparingInt((Scenario scenario) -> scenario.distance(anchor))
-                    .thenComparingInt(scenario -> scenario.stratum().region()));
-        }
-        scenarios = List.copyOf(planned);
-        explorationDraws = Math.max(SamplingPlan.FIRST, scenarios.size());
-        int capacity = Math.min(MAX_DRAWS, CALL_BUDGET / maxSlots);
-        int perLayer = Math.max(0, capacity - explorationDraws) / Math.max(1, scenarios.size());
-        drawLimit = perLayer == 0 ? capacity : explorationDraws + SamplingPlan.checkpoint(perLayer) * scenarios.size();
         unavailable |= scenarios.isEmpty() || steps.isEmpty();
+    }
+
+    private void startExploration() {
+        if (steps.values().stream().allMatch(step -> step.skipped)) {
+            phase = Phase.COMPLETE;
+            return;
+        }
+        int biomes = target.replayBiomes().size();
+        boolean readsBiome = steps.values().stream().anyMatch(step -> step.access.biome);
+        collapsed = !readsBiome && biomes > 1 && samePrograms(biomes);
+        mixed = !collapsed && biomes > STRATIFIED_BIOMES;
+        var grouped = new LinkedHashMap<BlackboxConfirmation.Stratum, List<Scenario>>();
+        for (var scenario : scenarios) {
+            if (collapsed && scenario.biomeIndex() != 0) {
+                continue;
+            }
+            var key = scenario.stratum();
+            if (mixed) {
+                key = new BlackboxConfirmation.Stratum(MIXED, key.region());
+            }
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(scenario);
+        }
+        grouped.forEach((key, choices) -> layers.add(new Layer(key, choices, grouped.size())));
+        phase = Phase.EXPLORE;
+    }
+
+    private boolean samePrograms(int biomes) {
+        // 每个程序在每个群系中至多出现一次。只有程序集合完全一致才可合层。
+        var coverage = new IdentityHashMap<Replay, Integer>();
+        for (var scenario : scenarios) coverage.merge(scenario.replay(), 1, Integer::sum);
+        return coverage.values().stream().allMatch(count -> count == biomes);
+    }
+
+    @SuppressWarnings("resource") // 世界由服务端持有。
+    private void finishDraw(Scenario scenario) {
+        draws++;
+        nextModifier = 0;
+        if (phase == Phase.SCREEN) {
+            if (draws >= pilotDraws) {
+                startExploration();
+            }
+        } else if (collapsed && steps.values().stream().anyMatch(step -> step.access.biome)) {
+            // 延迟到随机门控之后的首次读取使合层失效。保留候选，重新使用独立的分层样本。
+            layers.clear();
+            completed = 0;
+            cursor = 0;
+            confirmation = BlackboxConfirmation.forRequest(request, target.site().level().registryAccess());
+            startExploration();
+        } else {
+            var layer = layers.get(cursor);
+            boolean done = phase == Phase.EXPLORE ? layer.exploration.observe(candidates)
+                    : confirmation.commit(layer.stratum, prefix, Objects.requireNonNull(output), uncertain);
+            if (done) {
+                layer.finished = true;
+                completed++;
+            }
+            if (completed == layers.size()) {
+                boolean nextBatch = phase == Phase.EXPLORE
+                        || discoveries.stream().anyMatch(item -> !confirmation.registered(item));
+                if (completeCapture && nextBatch) {
+                    var strata = layers.stream().map(entry -> entry.stratum).toList();
+                    boolean plain = layers.size() == 1 && !mixed && scenario.replay().modifiers().size() == 1
+                            && scenario.replay().modifiers().getFirst().provenance().tier() == Tier.OPAQUE_FALLBACK;
+                    confirmation.freeze(discoveries, strata, base, plain, ++round);
+                    layers.forEach(entry -> entry.finished = false);
+                    completed = 0;
+                    preview = !discoveries.isEmpty();
+                    phase = Phase.CONFIRM;
+                } else {
+                    phase = Phase.COMPLETE;
+                }
+            }
+            if (phase != Phase.COMPLETE) {
+                do {
+                    cursor = (cursor + 1) % layers.size();
+                } while (layers.get(cursor).finished);
+            }
+        }
+        output = null;
+    }
+
+    boolean takePreview() {
+        boolean pending = preview;
+        preview = false;
+        return pending;
     }
 
     boolean advance(long deadline) {
@@ -155,49 +228,35 @@ final class BlackboxLootProbe {
     }
 
     private boolean finished() {
-        if (unavailable || draws >= drawLimit) return true;
-        if (output != null || changed || draws < Math.max(INITIAL_EMPTY_DRAWS, explorationDraws)) return false;
-        int completed = draws - explorationDraws;
-        int perLayer = completed / scenarios.size();
-        return !confirming || completed % scenarios.size() == 0 && perLayer >= SamplingPlan.FIRST
-                && SamplingPlan.checkpoint(perLayer) == perLayer;
-    }
-
-    static long drawSeed(long batchSeed, BlackboxConfirmation.Stratum stratum, boolean confirming, int ordinal) {
-        return LootCacheDigest.of(writer -> {
-            writer.text(Long.toString(batchSeed));
-            writer.text(confirming ? "confirmation" : "exploration");
-            writer.text(stratum.biome().toString());
-            writer.integer(stratum.region());
-            writer.integer(ordinal);
-        }).first();
+        return unavailable || phase == Phase.COMPLETE;
     }
 
     private void advanceStep() {
-        if (!target.site().loaded()) throw new Unavailable("site_unloaded");
+        if (!target.site().loaded()) {
+            throw new Unavailable("site_unloaded");
+        }
         if (output == null) {
-            if (draws == explorationDraws && completeCapture) {
-                var strata = scenarios.stream().map(Scenario::stratum).toList();
-                boolean plainPrefix = scenarios.size() == 1 && scenarios.getFirst().replay().modifiers().stream()
-                        .allMatch(slot -> slot.provenance().tier() == Tier.OPAQUE_FALLBACK);
-                confirming = confirmation.freeze(discoveries, strata, base, plainPrefix);
-            }
-            int index = confirming ? draws - explorationDraws : draws;
-            var selected = scenarios.get(index % scenarios.size());
+            var random = switch (phase) {
+                case SCREEN -> pilot;
+                case EXPLORE -> exploration;
+                case CONFIRM -> estimation;
+                case COMPLETE -> throw new IllegalStateException("Completed trial");
+            };
+            var choices = phase == Phase.SCREEN ? scenarios : layers.get(cursor).choices;
+            var selected = choices.get(random.nextInt(choices.size()));
             activeScenario = selected;
             session.begin();
             uncertain.clear();
-            long seed = drawSeed(batchSeed, selected.stratum(), confirming, index / scenarios.size());
-            output = selected.replay().sampler().startProbeDraw(seed);
-            if (confirming) prefix = confirmation.prefix(output);
+            candidates.clear();
+            output = selected.replay().sampler().startProbeDraw(random.nextLong());
+            if (phase == Phase.CONFIRM) {
+                prefix = confirmation.prefix(output);
+            }
         }
         var scenario = Objects.requireNonNull(activeScenario);
         var replay = scenario.replay();
         if (nextModifier == replay.modifiers().size()) {
-            if (confirming) confirmation.commit(scenario.stratum(), prefix, output, uncertain);
-            draws++;
-            nextModifier = 0;
-            output = null;
+            finishDraw(scenario);
             return;
         }
 
@@ -207,31 +266,28 @@ final class BlackboxLootProbe {
             return;
         }
         var step = steps.get(modifier.id());
-        if (step == null || fused.contains(modifier.id()) || calls >= CALL_BUDGET) {
+        if (step == null || fused.contains(modifier.id())) {
             throw new Unavailable("incomplete_chain:" + modifier.id());
         }
-        run(modifier.id(), step, output, scenario);
+        if (!step.skipped) {
+            run(modifier.id(), step, output, scenario);
+        }
     }
 
     private void run(ResourceLocation modifier, Step step, List<Drop> previous, Scenario scenario) {
-        var prior = new IdentityHashMap<ItemStack, Drop>();
         var input = new ArrayList<ItemStack>(previous.size());
-        var remaining = new IdentityHashMap<ItemStack, Integer>();
         var nativeItems = session.items();
         nativeItems.clear();
         for (var drop : previous) {
             var stack = drop.stack();
-            var snapshot = stack.copy();
             nativeItems.add(stack);
-            input.add(snapshot);
-            remaining.merge(stack, 1, Integer::sum);
-            prior.put(stack, new Drop(snapshot, drop.route()));
+            input.add(stack.copy());
         }
-        var trial = new BlackboxLootTrial(modifier, query, target.site(), scenario.biomeIndex(), tool,
-                request.input().params().luck(), scenario.replay().sampler().drawRandom(), session);
+        var trial = new BlackboxLootTrial(modifier, query, target.site(), scenario.biomeIndex(),
+                request.plan().host(), request.plan().scenario().profile(), scenario.replay().sampler().drawRandom(),
+                session, step.access);
         calls++;
-        boolean cold = !slowCalls.containsKey(modifier);
-        long start = System.nanoTime();
+        long start = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         List<ItemStack> result;
         try {
             var reading = Services.PLATFORM.isolatedLootReplay().flatMap(replay -> replay.apply(trial));
@@ -243,32 +299,35 @@ final class BlackboxLootProbe {
             }
             result = reading.get();
         } catch (RuntimeException | LinkageError | AssertionError failure) {
-            fuse(modifier, "exception", System.nanoTime() - start, failure);
+            unavailable = true;
+            trip.accept(modifier);
+            Constants.LOG.warn("{}Blackbox loot probe fused: table={} modifier={}",
+                    Constants.LOG_TAG, request.tableId(), modifier, failure);
             return;
         }
-        long elapsed = System.nanoTime() - start;
-        if (Constants.LOOT_PROFILE_ENABLED) step.nanos += elapsed;
-        if (cold) {
-            slowCalls.put(modifier, 0);
-            if (elapsed > COLD_LIMIT_NANOS) {
-                Constants.LOG.warn("{}Slow blackbox loot probe cold start: table={} modifier={} elapsed_ms={}",
-                        Constants.LOG_TAG, request.tableId(), modifier, TimeUnit.NANOSECONDS.toMillis(elapsed));
-            }
-        } else {
-            int consecutive = elapsed > SEVERE_CALL_NANOS ? slowCalls.get(modifier) + 1 : 0;
-            slowCalls.put(modifier, consecutive);
-            if (consecutive >= SEVERE_CALLS) {
-                fuse(modifier, "sustained_blocking", elapsed, null);
-                return;
-            }
+        if (Constants.LOOT_PROFILE_ENABLED) {
+            step.nanos += System.nanoTime() - start;
         }
 
-        var delta = difference(input, result);
-        changed |= delta.removed() || !delta.added().isEmpty();
-        for (var item : delta.added()) {
-            discoveries.add(LootResultSignature.similarInjection(item, step.owner));
+        boolean unchanged = sameOrder(input, result);
+        if (phase == Phase.SCREEN && step.broad) {
+            step.changed |= !unchanged;
+            step.skipped = !step.changed && ++step.attempts >= pilotDraws;
+        }
+        if (unchanged && sameStacks(previous, result)) return;
+        for (var item : additions(input, result)) {
+            var signature = LootResultSignature.similarInjection(item, step.owner);
+            discoveries.add(signature);
+            candidates.add(signature);
         }
         // 同名旧栈全部原样留存时，额外的独立栈有确定来源；旧份额消失时保留复制歧义。
+        var prior = new IdentityHashMap<ItemStack, Drop>();
+        var remaining = new IdentityHashMap<ItemStack, Integer>();
+        for (int i = 0; i < previous.size(); i++) {
+            var drop = previous.get(i);
+            remaining.merge(drop.stack(), 1, Integer::sum);
+            prior.put(drop.stack(), new Drop(input.get(i), drop.route()));
+        }
         for (var stack : result) {
             var before = prior.get(stack);
             if (before != null && stack.getItem() == before.item() && stack.getCount() >= before.stack().getCount()) {
@@ -294,17 +353,29 @@ final class BlackboxLootProbe {
         }
     }
 
-    private void fuse(ResourceLocation modifier, String reason, long nanos, @Nullable Throwable failure) {
-        unavailable = true;
-        trip.accept(modifier);
-        Constants.LOG.warn("{}Blackbox loot probe fused: table={} modifier={} reason={} elapsed_ms={}",
-                Constants.LOG_TAG, request.tableId(), modifier, reason, TimeUnit.NANOSECONDS.toMillis(nanos), failure);
+    private static boolean sameStacks(List<Drop> before, List<ItemStack> after) {
+        for (int i = 0; i < before.size(); i++) {
+            if (before.get(i).stack() != after.get(i)) return false;
+        }
+        return true;
+    }
+
+    private static boolean sameOrder(List<ItemStack> before, List<ItemStack> after) {
+        if (before.size() != after.size()) {
+            return false;
+        }
+        for (int index = 0; index < before.size(); index++) {
+            if (!ItemStack.matches(before.get(index), after.get(index))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     BlackboxLootEvidence evidence() {
         var covered = new HashSet<>(target.key().modifiers());
         covered.removeAll(fused);
-        String status = confirmation.coverage().name();
+        String status = phase == Phase.COMPLETE ? "COMPLETE" : "EXPLORING";
         if (unavailable || covered.size() != target.key().modifiers().size()) {
             status = "INCOMPLETE_CHAIN";
         } else if (!completeCapture) {
@@ -313,29 +384,40 @@ final class BlackboxLootProbe {
         var late = new HashSet<>(discoveries);
         late.removeIf(confirmation::registered);
         var batch = new BlackboxLootEvidence.Batch(target.batch().index(), status, late);
-        return new BlackboxLootEvidence(discoveries, covered, confirmation.results(), batch);
+        var reads = new BlackboxLootTrial.Access();
+        var pruned = new HashSet<ResourceLocation>();
+        steps.forEach((id, step) -> {
+            reads.tool |= step.access.tool;
+            reads.luck |= step.access.luck;
+            reads.biome |= step.access.biome;
+            reads.origin |= step.access.origin;
+            if (step.skipped) {
+                pruned.add(id);
+            }
+        });
+        var dependencies = new BlackboxLootEvidence.Dependencies(reads.tool, reads.luck, reads.biome, reads.origin);
+        return new BlackboxLootEvidence(discoveries, covered, confirmation.results(), batch, dependencies, mixed, pruned);
     }
 
     void logFinished() {
         if (!Constants.LOOT_PROFILE_ENABLED) return;
         long nanos = steps.values().stream().mapToLong(step -> step.nanos).sum();
-        Constants.LOG.debug("{}Blackbox loot probe completed: table={} draws={} calls={} unavailable={} strata={} confirmation={} native_us={}",
-                Constants.LOG_TAG, request.tableId(), draws, calls, unavailable, scenarios.size(),
-                confirming ? draws - explorationDraws : 0, TimeUnit.NANOSECONDS.toMicros(nanos));
+        var pruned = steps.entrySet().stream().filter(entry -> entry.getValue().skipped).map(Map.Entry::getKey).toList();
+        Constants.LOG.info("{}Blackbox loot probe completed: table={} draws={} calls={} unavailable={} strata={} mixed={} pruned={} native_us={}",
+                Constants.LOG_TAG, request.tableId(), draws, calls, unavailable, layers.size(), mixed, pruned,
+                TimeUnit.NANOSECONDS.toMicros(nanos));
     }
 
-    private static Difference difference(List<ItemStack> before, List<ItemStack> after) {
+    private static Set<ResourceLocation> additions(List<ItemStack> before, List<ItemStack> after) {
         var shares = new HashMap<StackType, Long>();
         for (var stack : before) if (!stack.isEmpty()) shares.merge(new StackType(stack), (long) stack.getCount(), Long::sum);
         for (var stack : after) if (!stack.isEmpty()) shares.merge(new StackType(stack), -(long) stack.getCount(), Long::sum);
         var added = new HashSet<ResourceLocation>();
-        boolean removed = false;
         for (var entry : shares.entrySet()) {
             long remaining = entry.getValue();
             if (remaining < 0) added.add(BuiltInRegistries.ITEM.getKey(entry.getKey().stack().getItem()));
-            if (remaining > 0) removed = true;
         }
-        return new Difference(added, removed);
+        return added;
     }
 
     private record StackType(ItemStack stack) {
@@ -350,11 +432,19 @@ final class BlackboxLootProbe {
         }
     }
 
-    private record Difference(Set<ResourceLocation> added, boolean removed) {}
-    private record Replay(List<LootProgram.Modifier> modifiers, LootProgramSampler sampler, int slots) {}
-    private record Scenario(BlackboxConfirmation.Stratum stratum, int biomeIndex, Replay replay) {
-        int distance(Scenario anchor) {
-            return (biomeIndex == anchor.biomeIndex ? 0 : 1) + (replay == anchor.replay ? 0 : 1);
+    private record Replay(List<LootProgram.Modifier> modifiers, LootProgramSampler sampler) {}
+    private record Scenario(BlackboxConfirmation.Stratum stratum, int biomeIndex, Replay replay) {}
+
+    private static final class Layer {
+        private final BlackboxConfirmation.Stratum stratum;
+        private final List<Scenario> choices;
+        private final BlackboxExploration exploration;
+        private boolean finished;
+
+        private Layer(BlackboxConfirmation.Stratum stratum, List<Scenario> choices, int strata) {
+            this.stratum = stratum;
+            this.choices = choices;
+            exploration = new BlackboxExploration(strata);
         }
     }
 
@@ -377,10 +467,16 @@ final class BlackboxLootProbe {
 
     private static final class Step {
         private final String owner;
+        private final BlackboxLootTrial.Access access = new BlackboxLootTrial.Access();
+        private final boolean broad;
+        private int attempts;
+        private boolean changed;
+        private boolean skipped;
         private long nanos;
 
-        private Step(String owner) {
-            this.owner = owner;
+        private Step(LootModifierRule rule) {
+            owner = rule.owner();
+            broad = rule.domain().scope() instanceof TableScope.Unrestricted;
         }
     }
 }

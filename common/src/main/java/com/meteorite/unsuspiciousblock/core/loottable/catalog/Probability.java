@@ -9,10 +9,10 @@ import java.util.Objects;
 /** 一次完整抽取至少产出一次的概率，以及目录中的条件提示。 */
 public sealed interface Probability {
     /** 证据强度与玩家的预览开关、调整建议正交。 */
-    enum Level { IMPOSSIBLE, EXACT, BOUNDED, ESTIMATE, UNKNOWN }
+    enum Level { IMPOSSIBLE, EXACT, BOUNDED, ESTIMATE, WITNESSED, UNKNOWN }
 
     /** 对应一次事件的求值或观测证据，实机观测只在展示时叠加。 */
-    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Observed, Estimated, Joint, Unknown {
+    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Witness, Estimated, Joint, Unknown {
         /** 只有完整终态的严格零值可以标作不可能。 */
         default Level level() {
             return switch (this) {
@@ -24,7 +24,7 @@ public sealed interface Probability {
                 }
                 case Joint joint -> joint.primary().level();
                 case Sampled ignored -> Level.ESTIMATE;
-                case Observed ignored -> Level.ESTIMATE;
+                case Witness ignored -> Level.WITNESSED;
                 case Estimated ignored -> Level.ESTIMATE;
                 case Unknown ignored -> Level.UNKNOWN;
             };
@@ -121,19 +121,19 @@ public sealed interface Probability {
         }
     }
 
-    /** 原有解析结论、隔离实验与实机分母各自保留。 */
-    record Joint(Evidence model, List<Layer> layers, @Nullable Observed observation) implements Evidence {
+    /** 保留解析结论和独立确认批，详情按环境层展示。 */
+    record Joint(Evidence model, List<Layer> layers, boolean mixedBiomes) implements Evidence {
         public Joint {
             Objects.requireNonNull(model);
             layers = List.copyOf(layers);
-            if (model instanceof Joint || model instanceof Observed || layers.isEmpty()) {
+            if (model instanceof Joint || model instanceof Witness || layers.isEmpty()) {
                 throw new IllegalArgumentException("Invalid joint evidence");
             }
         }
 
-        /** 未知层权重时取包络，保留模型已有的卡片数值和基线星号。 */
+        /** 数学结论优先；参考基线与未知项按独立确认层展示估算包络。 */
         public Evidence primary() {
-            if (!(model instanceof Unknown)) return model;
+            if (!(model instanceof Unknown || model instanceof Baseline)) return model;
             if (layers.stream().allMatch(layer -> layer.possible() == 0)) {
                 return new Sampled(0, layers.stream().mapToInt(Layer::draws).sum(), null);
             }
@@ -147,14 +147,8 @@ public sealed interface Probability {
         }
     }
 
-    /** 可比实机观测中确认和可能归属于目标的终点抽数，包含来源歧义。 */
-    record Observed(int confirmed, int possible, int draws) implements Evidence {
-        public Observed {
-            if (draws <= 0 || confirmed < 0 || confirmed > possible || possible > draws) {
-                throw new IllegalArgumentException("Invalid observation counts");
-            }
-        }
-    }
+    /** 终态存活的真实发现，仅表示见证，独立于概率数值。 */
+    enum Witness implements Evidence { INSTANCE }
 
     /** 将观测所得的条件触发率代入规则后得到的最终概率。 */
     record Estimated(double lower, double upper) implements Evidence {
@@ -208,7 +202,7 @@ public sealed interface Probability {
             case Exact exact -> exact.fraction();
             case Joint joint -> joint.primary().lowerBound();
             case Sampled sampled -> sampled.fraction();
-            case Observed observed -> (double) observed.confirmed() / observed.draws();
+            case Witness ignored -> -1;
             case Estimated estimated -> estimated.lower();
             case Interval interval -> interval.lower();
             case Unknown ignored -> -1;
@@ -223,7 +217,6 @@ public sealed interface Probability {
         return switch (this) {
             case Interval interval -> interval.upper();
             case Joint joint -> joint.primary().upperBound();
-            case Observed observed -> (double) observed.possible() / observed.draws();
             case Estimated estimated -> estimated.upper();
             default -> lowerBound();
         };
@@ -233,7 +226,6 @@ public sealed interface Probability {
     default boolean isZeroHit() {
         return this instanceof Joint joint && joint.primary().isZeroHit()
                 || this instanceof Sampled sampled && sampled.hits() == 0
-                || this instanceof Observed observed && observed.possible() == 0
                 || this instanceof Estimated estimated && estimated.upper() == 0;
     }
 

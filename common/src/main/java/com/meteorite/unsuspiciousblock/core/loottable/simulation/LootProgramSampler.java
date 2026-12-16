@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import java.util.Objects;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -32,11 +33,11 @@ final class LootProgramSampler {
     private final RandomSource random;
     private final Set<ResourceLocation> children = new HashSet<>();
     private final Set<List<LootCallSite>> calls = new HashSet<>();
-    private final ReplayBudget budget;
+    private final @Nullable ReplayBudget budget;
     private @Nullable String unavailableReason;
 
     LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed,
-                       ReplayBudget budget) {
+                       @Nullable ReplayBudget budget) {
         this.program = program;
         this.enabled = enabled;
         this.catalogView = catalogView;
@@ -46,7 +47,7 @@ final class LootProgramSampler {
 
     int batchSize(int requested) {
         try {
-            int size = new LootSampleBudget(budget.remaining).batchSize(this.program, requested);
+            int size = new LootSampleBudget(Objects.requireNonNull(budget).remaining).batchSize(this.program, requested);
             if (size == 0) this.unavailableReason = "operation_budget_exhausted";
             return size;
         } catch (Unavailable unavailable) {
@@ -402,6 +403,9 @@ final class LootProgramSampler {
     }
 
     private void charge(int amount) {
+        if (budget == null) {
+            return;
+        }
         this.budget.remaining -= amount;
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
         if (this.budget.remaining < 0) throw new Unavailable("operation_budget_exhausted");

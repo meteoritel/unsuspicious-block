@@ -352,7 +352,7 @@ final class LootProbabilitySimulationJob {
         private final List<LootProgram> programs = new ArrayList<>();
         private @Nullable LootConditionTrials.Plan pendingTrials;
         private int nextRegion;
-        private boolean complete;
+        private boolean complete = true;
 
         private Preparation(LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
                             LootHost host, LootEnvironment.Plan plan,
@@ -367,7 +367,6 @@ final class LootProbabilitySimulationJob {
             this.exclusions = exclusions;
             this.features = features;
             this.signatureOps = signatureOps;
-            this.complete = plan.complete();
         }
     }
 

@@ -178,7 +178,7 @@ public final class LootMeasurementCodec {
             }
             case Probability.Excluded ignored -> out.writeByte(EXCLUDED);
             case Probability.Joint ignored -> throw new IllegalArgumentException("Experiments use the blackbox store");
-            case Probability.Observed ignored -> throw new IllegalArgumentException("Runtime observations belong to the observation store");
+            case Probability.Witness ignored -> throw new IllegalArgumentException("Runtime observations belong to the observation store");
             case Probability.NeedsCondition ignored -> throw new IllegalArgumentException("Display hints belong to the current catalog");
         }
     }

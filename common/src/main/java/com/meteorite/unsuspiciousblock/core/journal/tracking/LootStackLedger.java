@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import java.util.function.Function;
+import java.util.LinkedHashMap;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.ChildCall;
@@ -13,7 +15,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
-import net.minecraft.world.level.storage.loot.LootContext;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -173,11 +174,11 @@ public final class LootStackLedger {
     }
 
     /** 同一列表仍有原引用时，允许按组件唯一配对推断局部拷贝。 */
-    public @Nullable Boundary advance(@Nullable Boundary before, List<ItemStack> output, Source source) {
+    public @Nullable Boundary advance(@Nullable Boundary before, List<ItemStack> output, Function<ItemStack, Source> origin) {
         if (before == null || !active()) return null;
         List<ItemStack> order = outputs(output);
         if (order == null) return null;
-        return reconcile(before, output, order, source, false);
+        return reconcile(before, output, order, origin, false);
     }
 
     /** 保存宿主交出的列表，供槽位、成功生成的实体等实际交付进一步收口。 */
@@ -202,8 +203,8 @@ public final class LootStackLedger {
         if (active()) save(original, inherit(original, prior, UNKNOWN));
     }
 
-    /** 在根调用正常返回后交付最终存活证据，包含空结果。 */
-    public void observeRoot(LootContext context, ResourceLocation modifierQuery) {
+    /** 仅在根调用正常返回后保存可以确定归属的存活份额。 */
+    public void observeRoot() {
         var output = rootOutput;
         if (output == null || !active() || !matchesResources()) {
             if (Constants.LOOT_TRACE_ENABLED) {
@@ -212,26 +213,24 @@ public final class LootStackLedger {
             }
             return;
         }
-        Set<LootResultSignature> hits = new LinkedHashSet<>();
-        Set<String> sources = new LinkedHashSet<>();
-        Set<ResourceLocation> ambiguous = new LinkedHashSet<>();
+        var witnesses = new LinkedHashMap<List<ResourceLocation>, Set<LootResultSignature>>();
         for (var stack : output.order()) {
             for (var share : output.stacks().get(stack).shares()) {
-                if (share.source().uncertain()) {
-                    ambiguous.add(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-                } else {
-                    var signature = LootSession.signature(stack, share.source());
-                    hits.add(signature);
-                    String owner = signature.similarInjectionSource();
-                    if (owner == null && share.source().modifierId() != null) {
-                        owner = ArchaeologyJournalServerCatalog.lootModifierOwner(server, modifierQuery,
-                                share.source().modifierId());
+                var source = share.source();
+                if (source.uncertain() || source.blackBoxSource() == null) {
+                    continue;
+                }
+                var signature = LootSession.signature(stack, source);
+                if (signature.similarInjectionSource() != null) {
+                    witnesses.computeIfAbsent(List.of(root), ignored -> new LinkedHashSet<>()).add(signature);
+                    if (source.path().size() > 1) {
+                        witnesses.computeIfAbsent(source.path(), ignored -> new LinkedHashSet<>()).add(signature);
                     }
-                    if (owner != null) sources.add(owner);
                 }
             }
         }
-        ArchaeologyJournalServerCatalog.recordLootObservation(server, root, context, hits, sources, ambiguous, traceId);
+        witnesses.forEach((path, hits) ->
+                ArchaeologyJournalServerCatalog.recordLootWitnesses(server, path, hits, traceId));
     }
 
     /** 交付只保留实际存在的栈。在已知的交付边界容许唯一的拷贝或拆栈。 */
@@ -244,12 +243,12 @@ public final class LootStackLedger {
             // Fabric 的原生子表直接向 Consumer 发货，公共入口只持有已见的子表栈。
             before = new Boundary(List.of(), List.of(), stacks, revision, null);
         }
-        Boundary result = reconcile(before, delivered, order, UNKNOWN, true);
+        Boundary result = reconcile(before, delivered, order, ignored -> UNKNOWN, true);
         return result == null ? Map.of() : result.stacks();
     }
 
     private @Nullable Boundary reconcile(Boundary before, List<ItemStack> output, List<ItemStack> order,
-                                         Source source, boolean delivery) {
+                                         Function<ItemStack, Source> origin, boolean delivery) {
         Map<ItemStack, StackLedger> after = new IdentityHashMap<>();
         List<ItemStack> unowned = new ArrayList<>();
         for (ItemStack stack : order) {
@@ -258,7 +257,7 @@ public final class LootStackLedger {
             if (captured != null && captured.revision() > before.revision()
                     && (previous == null || delivery)) previous = captured;
             if (previous == null) unowned.add(stack);
-            else after.put(stack, inherit(stack, previous, source));
+            else after.put(stack, inherit(stack, previous, origin.apply(stack)));
         }
 
         boolean replaced = before.list() != output;
@@ -282,6 +281,7 @@ public final class LootStackLedger {
             });
             for (CopyCandidates group : candidates.values()) {
                 if (group.donor == null) continue;
+                var source = origin.apply(group.outputs.getFirst());
                 if (!delivery && source.blackBoxSource() != null) {
                     // 跨修改器边界仅能确认超出前序可配对份额的同组件新增数量。
                     long added = Math.max(0, group.units() - group.available);
@@ -328,7 +328,7 @@ public final class LootStackLedger {
             }
         }
         for (ItemStack stack : unowned) {
-            if (!after.containsKey(stack)) after.put(stack, inherit(stack, null, source));
+            if (!after.containsKey(stack)) after.put(stack, inherit(stack, null, origin.apply(stack)));
         }
         MutationSummary mutation = !delivery && LootRuntimeObservation.enabled()
                 ? summarize(before, order, after, inferred, ambiguous, replaced) : null;

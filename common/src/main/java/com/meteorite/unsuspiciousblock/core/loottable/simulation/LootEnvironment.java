@@ -41,8 +41,6 @@ import java.util.stream.Collectors;
 
 /** 场景约束下的有限世界读取域。每个区域贯穿一次完整的表和规则链求值。 */
 record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concrete) {
-    private static final int MAX_REGIONS = 128;
-    private static final int MAX_SHAPES = 4096;
     static final ResourceLocation NO_RAIN = ResourceLocation.withDefaultNamespace("no_rain");
     static final ResourceLocation RAIN = ResourceLocation.withDefaultNamespace("rain");
     static final ResourceLocation THUNDER = ResourceLocation.withDefaultNamespace("thunder");
@@ -64,7 +62,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
     record Test(Read read, Set<ResourceLocation> matches) {}
     private record GuardGroup(List<LootItemCondition> guards, List<Test> tests) {}
 
-    record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables, boolean complete) {}
+    record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables) {}
 
     private record TableCall(ResourceLocation id, @Nullable ResourceLocation modifierQuery) {
         static TableCall draw(ResourceLocation table, LootCallSite.Kind kind, @Nullable LootInvocationPlan.FreshContext fresh,
@@ -75,22 +73,24 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
 
     private static void collectModifiers(ResourceLocation table, List<LootModifierRule> modifiers,
                                          SimulationInput input, @Nullable LootHost host, LootRuleSet rules,
-                                         Consumer<List<LootItemCondition>> recordGroup, ArrayDeque<TableCall> pending,
-                                         ShapeWork work) {
+                                         Consumer<List<LootItemCondition>> recordGroup, ArrayDeque<TableCall> pending) {
         for (var rule : modifiers) {
-            if (work.remaining-- <= 0) return;
             if (input.disabledMods().contains(rule.owner())) continue;
             recordGroup.accept(rule.conditions());
             for (var indexed : rules.matchingBranches(rule, table)) {
-                if (work.remaining-- <= 0) return;
                 var branch = indexed.branch();
                 if (host != null && branch.requirements().stream().anyMatch(value -> host.test(value).chance() == 0)) continue;
                 var conditions = combine(rule.conditions(), branch.conditions());
                 recordGroup.accept(conditions);
                 switch (branch.effect()) {
                     case RuleEffect.InvokeTable call -> pending.add(TableCall.draw(call.table(), call.kind(), call.freshContext(), table));
-                    case RuleEffect.WeightedSelect selection -> selection.choices().forEach(choice ->
-                            recordGroup.accept(combine(conditions, choice.conditions())));
+                    case RuleEffect.WeightedSelect selection -> {
+                        for (var choice : selection.choices()) {
+                            if (rules.eligible(choice, table)) {
+                                recordGroup.accept(combine(conditions, choice.conditions()));
+                            }
+                        }
+                    }
                     case RuleEffect.NoOp ignored -> {}
                     case RuleEffect.AppendItems ignored -> {}
                     case RuleEffect.ReplaceAll ignored -> {}
@@ -113,9 +113,23 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         Consumer<List<LootItemCondition>> recordGroup = conditions -> {
             if (conditions.isEmpty()) return;
             Set<Test> groupTests = new LinkedHashSet<>();
+            Map<Read, Set<ResourceLocation>> conjunction = new LinkedHashMap<>();
             for (var condition : conditions) {
-                collect(condition, profile, sources, predicates, groupTests, fixed);
+                var terms = facts(condition);
+                if (terms.isEmpty()) {
+                    collect(condition, profile, sources, predicates, groupTests, fixed);
+                    continue;
+                }
+                var outcome = profile.conditionOutcome(condition, sources);
+                if (outcome != null) {
+                    fixed.put(condition, outcome);
+                }
+                for (var term : terms) {
+                    conjunction.computeIfAbsent(term.read(), ignored -> new LinkedHashSet<>(term.matches()))
+                            .retainAll(term.matches());
+                }
             }
+            conjunction.forEach((read, ids) -> groupTests.add(new Test(read, Set.copyOf(ids))));
             if (!groupTests.isEmpty()) {
                 allTests.addAll(groupTests);
                 groups.add(new GuardGroup(List.copyOf(conditions), List.copyOf(groupTests)));
@@ -129,15 +143,14 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         var visitedFull = new HashSet<TableCall>();
         Map<ResourceLocation, Set<Read>> directTableReads = new HashMap<>();
         Map<ResourceLocation, Set<ResourceLocation>> callers = new HashMap<>();
-        var work = new ShapeWork();
-        while (!pending.isEmpty() && work.remaining > 0) {
+        while (!pending.isEmpty()) {
             var call = pending.removeFirst();
             var current = call.id();
             var query = call.modifierQuery();
             if (query != null && visitedFull.add(call)) {
                 boolean entry = call.equals(root);
                 var localRules = entry ? invocation.modifiers() : rules.forTable(query);
-                collectModifiers(query, localRules, input, entry ? host : null, rules, recordGroup, pending, work);
+                collectModifiers(query, localRules, input, entry ? host : null, rules, recordGroup, pending);
             }
             if (!visited.add(current)) continue;
             var shape = sources.shape(current);
@@ -153,7 +166,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                     groupTests.forEach(test -> tableReads.add(test.read()));
                     groups.add(new GuardGroup(List.copyOf(conditions), List.copyOf(groupTests)));
                 }
-            }, work);
+            });
             if (!tableReads.isEmpty()) directTableReads.put(current, tableReads);
             for (var site : shape.calls()) {
                 callers.computeIfAbsent(site.target(), ignored -> new HashSet<>()).add(current);
@@ -182,32 +195,23 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                     ? domain : Set.of(representative(read.kind(), domain)));
         }
         Set<ResourceLocation> sensitiveTables = propagateSensitiveTables(directTableReads, callers, domains.keySet());
-        if (work.remaining <= 0) sensitiveTables = Set.copyOf(visited);
-        if (domains.values().stream().anyMatch(Set::isEmpty)) return new Plan(List.of(), sensitiveTables, true);
+        if (domains.values().stream().anyMatch(Set::isEmpty)) return new Plan(List.of(), sensitiveTables);
 
         // 先切分维度与天气，已排除的分支无需继续按群系切分。
         List<LootEnvironment> regions = new ArrayList<>();
         regions.add(new LootEnvironment(Map.copyOf(domains), concrete));
-        boolean complete = work.remaining > 0;
 
         List<Test> worldTests = allTests.stream()
                 .filter(test -> test.read().kind() != Axis.BIOME && domains.containsKey(test.read())).toList();
-        var worldResult = splitRegions(regions, region -> worldTests);
-        regions = worldResult.regions();
-        complete &= worldResult.complete();
-
-        var biomeResult = splitRegions(regions, region -> activeBiomeTests(region, groups, domains.keySet(), predicates));
-        regions = biomeResult.regions();
-        complete &= biomeResult.complete();
+        regions = splitRegions(regions, region -> worldTests);
+        regions = splitRegions(regions, region -> activeBiomeTests(region, groups, domains.keySet(), predicates));
 
         var surviving = regions.stream()
                 .filter(region -> fixed.entrySet().stream().noneMatch(entry ->
                         Boolean.valueOf(!entry.getValue()).equals(region.evaluate(entry.getKey(), predicates))))
                 .toList();
-        return new Plan(surviving, sensitiveTables, complete);
+        return new Plan(surviving, sensitiveTables);
     }
-
-    private record SplitOutcome(List<LootEnvironment> regions, boolean complete) {}
 
     private static List<Test> activeBiomeTests(LootEnvironment region, List<GuardGroup> groups, Set<Read> activeReads,
                                               LootPredicateReferences predicates) {
@@ -231,88 +235,50 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         return false;
     }
 
-    private static SplitOutcome splitRegions(List<LootEnvironment> initial,
-                                             Function<LootEnvironment, List<Test>> testSelector) {
-        boolean complete = true;
+    private static List<LootEnvironment> splitRegions(List<LootEnvironment> initial,
+                                                      Function<LootEnvironment, List<Test>> testSelector) {
         List<LootEnvironment> next = new ArrayList<>();
-        for (int regionIndex = 0; regionIndex < initial.size(); regionIndex++) {
-            var region = initial.get(regionIndex);
-            var tests = testSelector.apply(region);
-            if (tests.isEmpty()) {
-                next.add(region);
-                continue;
-            }
-            int reservedAfter = initial.size() - 1 - regionIndex;
+        for (var region : initial) {
             Map<Read, List<Test>> byRead = new LinkedHashMap<>();
-            for (var test : tests) {
+            for (var test : testSelector.apply(region)) {
                 byRead.computeIfAbsent(test.read(), ignored -> new ArrayList<>()).add(test);
             }
             List<LootEnvironment> expanded = List.of(region);
             for (var entry : byRead.entrySet()) {
-                Read read = entry.getKey();
-                List<Test> readTests = entry.getValue();
-                int budget = MAX_REGIONS - next.size() - reservedAfter;
-                List<LootEnvironment> refined = new ArrayList<>();
-                boolean overflowed = false;
-                for (int candidateIndex = 0; candidateIndex < expanded.size(); candidateIndex++) {
-                    var candidate = expanded.get(candidateIndex);
-                    var buckets = partitionBySignature(candidate.domains().get(read), readTests);
-                    if (buckets.size() <= 1) {
-                        refined.add(candidate);
-                        continue;
-                    }
-                    int remainingCandidates = expanded.size() - 1 - candidateIndex;
-                    if (refined.size() + buckets.size() + remainingCandidates <= budget) {
-                        for (var bucket : buckets) {
-                            refined.add(candidate.with(read, bucket));
-                        }
-                    } else {
-                        overflowed = true;
-                        break;
-                    }
-                }
-                if (!overflowed) {
-                    expanded = refined;
+                var read = entry.getKey();
+                var buckets = partitionBySignature(region.domains().get(read), entry.getValue());
+                if (buckets.size() <= 1) {
                     continue;
                 }
-                // 软上限兜底：逐条切分至上限，无法继续细分的单条测试留待求值阶段按局部世界事实保守处理。
-                List<LootEnvironment> step = expanded;
-                for (var test : readTests) {
-                    List<LootEnvironment> split = new ArrayList<>();
-                    for (var candidate : step) {
-                        var domain = candidate.domains().get(read);
-                        var positive = subset(domain, test.matches(), true);
-                        var negative = subset(domain, test.matches(), false);
-                        if (positive.isEmpty() || negative.isEmpty()) {
-                            split.add(candidate);
-                        } else {
-                            split.add(candidate.with(read, positive));
-                            split.add(candidate.with(read, negative));
-                        }
-                    }
-                    if (split.size() > budget) {
-                        complete = false;
-                    } else {
-                        step = split;
+                List<LootEnvironment> refined = new ArrayList<>();
+                for (var candidate : expanded) {
+                    for (var bucket : buckets) {
+                        refined.add(candidate.with(read, bucket));
                     }
                 }
-                expanded = step;
+                expanded = refined;
             }
             next.addAll(expanded);
         }
-        return new SplitOutcome(next, complete);
+        return next;
     }
 
     static List<Set<ResourceLocation>> partitionBySignature(Set<ResourceLocation> domain, List<Test> tests) {
         if (domain.size() <= 1 || tests.isEmpty()) return List.of(domain);
-        Map<BitSet, Set<ResourceLocation>> buckets = new LinkedHashMap<>();
+        var masks = new LinkedHashMap<ResourceLocation, BitSet>();
         for (var id : domain.stream().sorted().toList()) {
-            BitSet signature = new BitSet(tests.size());
-            for (int index = 0; index < tests.size(); index++) {
-                if (tests.get(index).matches().contains(id)) signature.set(index);
-            }
-            buckets.computeIfAbsent(signature, ignored -> new LinkedHashSet<>()).add(id);
+            masks.put(id, new BitSet());
         }
+        for (int index = 0; index < tests.size(); index++) {
+            for (var id : tests.get(index).matches()) {
+                var mask = masks.get(id);
+                if (mask != null) {
+                    mask.set(index);
+                }
+            }
+        }
+        Map<BitSet, Set<ResourceLocation>> buckets = new LinkedHashMap<>();
+        masks.forEach((id, mask) -> buckets.computeIfAbsent(mask, ignored -> new LinkedHashSet<>()).add(id));
         return buckets.values().stream().map(Set::copyOf).toList();
     }
 
@@ -530,31 +496,28 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                 || predicate.canSeeSky().isPresent();
     }
 
-    private static void scan(TableShape shape, Consumer<List<LootItemCondition>> collect, ShapeWork work) {
-        scan(shape, List.of(), collect, work);
+    private static void scan(TableShape shape, Consumer<List<LootItemCondition>> collect) {
+        scan(shape, List.of(), collect);
     }
 
     private static void scan(TableShape shape, List<LootItemCondition> outer,
-                             Consumer<List<LootItemCondition>> collect, ShapeWork work) {
-        if (--work.remaining < 0) return;
+                             Consumer<List<LootItemCondition>> collect) {
         functions(shape.table().functions, outer, collect);
         for (var pool : shape.pools()) {
-            if (--work.remaining < 0) return;
             var poolGuards = combine(outer, pool.pool().conditions);
             collect.accept(poolGuards);
             functions(pool.pool().functions, poolGuards, collect);
-            for (var entry : pool.entries()) scan(entry, poolGuards, collect, work);
+            for (var entry : pool.entries()) scan(entry, poolGuards, collect);
         }
     }
 
     private static void scan(EntryShape shape, List<LootItemCondition> outer,
-                             Consumer<List<LootItemCondition>> collect, ShapeWork work) {
-        if (--work.remaining < 0) return;
+                             Consumer<List<LootItemCondition>> collect) {
         var entryGuards = combine(outer, shape.entry().conditions);
         collect.accept(entryGuards);
         functions(shape.functions(), entryGuards, collect);
-        if (shape.inline() != null) scan(shape.inline(), entryGuards, collect, work);
-        for (var child : shape.children()) scan(child, entryGuards, collect, work);
+        if (shape.inline() != null) scan(shape.inline(), entryGuards, collect);
+        for (var child : shape.children()) scan(child, entryGuards, collect);
     }
 
     private static void functions(List<LootItemFunction> functions, List<LootItemCondition> outer,
@@ -566,7 +529,4 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         }
     }
 
-    private static final class ShapeWork {
-        int remaining = MAX_SHAPES;
-    }
 }
