@@ -13,6 +13,7 @@ import zipfile
 
 from .autojs import AutoJS, ProbeError
 from .console import ServerConsole
+from . import launch
 from .environment import (
     PORT_DEFAULTS,
     bridge_gradle_args,
@@ -92,7 +93,7 @@ def check_script_contracts(root: Path):
 
 class Runtime:
     def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
-                 loot_profile=None, compatibility_jar=None, neoforge_version=None, batch=None):
+                 loot_profile=None, compatibility_jar=None, neoforge_version=None, batch=None, modules=()):
         self.root, self.config = root, config
         self.directory = resolve_session_directory(root, directory)
         self.needs = needs
@@ -113,6 +114,8 @@ class Runtime:
         self.compatibility_jar = compatibility_jar
         self.loot_profile = 'true' if loot_profile is None and needs.loot_profile else loot_profile
         self.neoforge_version = neoforge_version
+        self.modules = tuple(modules)
+        self.installed_modules = {}
 
     def prepare(self, artifact: Path, *,
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
@@ -224,6 +227,15 @@ class Runtime:
                 dict(path=str(jei), sha256=digest(jei), version=self.launch['jei']),
             ]
         write_json(self.directory / 'manifest.json', self.manifest)
+        if self.modules:
+            self.manifest['scriptModules'] = []
+            for module in self.modules:
+                path = self.root / 'tools/probes' / module.path
+                if not path.is_file():
+                    raise ProbeError(f'声明的脚本模块不存在: {module.path}')
+                self.manifest['scriptModules'].append(
+                    dict(side=module.side, path=module.path, sha256=digest(path)))
+            write_json(self.directory / 'manifest.json', self.manifest)
         for side in self.needs.sides:
             game = self.directory / side
             (game / 'mods').mkdir(parents=True)
@@ -247,24 +259,9 @@ class Runtime:
                            maxResultChars=100000, logEval=False))
         server = self.directory / 'server'
         server.mkdir(exist_ok=True)
-        view_distance = 9 if self.needs.wiki_desert else 3
-        generator = ''
-        if self.needs.wiki_desert:
-            # 沙面延伸到布景以外，远景仍由同一高度的沙地填满。
-            desert = dict(biome='minecraft:desert', lakes=False, features=False, layers=[
-                dict(block='minecraft:bedrock', height=1),
-                dict(block='minecraft:sandstone', height=159),
-                dict(block='minecraft:sand', height=4),
-            ])
-            generator = f'generator-settings={json.dumps(desert, separators=(",", ":"))}\n'
         (server / 'eula.txt').write_text('eula=true\n', encoding='utf-8')
-        level_type = 'normal' if self.needs.normal_world else 'flat'
         (server / 'server.properties').write_text(
-            f'server-ip=127.0.0.1\nserver-port={self.config["gamePort"]}\nonline-mode=false\n'
-            f'level-type=minecraft:{level_type}\nlevel-seed=1\nspawn-protection=0\nview-distance={view_distance}\n'
-            'simulation-distance=3\n'
-            'max-players=1\nallow-flight=true\ngamemode=survival\ndifficulty=peaceful\n'
-            f'function-permission-level=2\n{generator}', encoding='utf-8')
+            launch.server_properties(self.needs, game_port=self.config['gamePort']), encoding='utf-8')
         resources = self.root / 'tools/probes/datapack'
         if world is not None:
             def ignore_world_files(directory, names):
@@ -285,15 +282,9 @@ class Runtime:
         if self.needs.tracked_tables:
             tracking = server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json'
             settings = json.loads(tracking.read_text(encoding='utf-8')) if tracking.exists() else {'schema_version': 1}
-            rules = settings.get('additional_tracking_rules', [])
-            settings['additional_tracking_rules'] = list(dict.fromkeys([*rules, *self.needs.tracked_tables]))
-            write_json(tracking, settings)
+            write_json(tracking, launch.tracking_settings(settings, self.needs))
         if 'client' in self.needs.sides:
-            presentation = 'renderClouds:"false"\nshowAutosaveIndicator:false\nbobView:false\nattackIndicator:0\n'
-            (self.directory / 'client/options.txt').write_text(
-                f'pauseOnLostFocus:false\nguiScale:2\nrenderDistance:{view_distance}\nmaxFps:30\nfullscreen:false\n'
-                f'onboardAccessibility:false\ntutorialStep:none\nlang:{self.needs.language}\n'
-                + (presentation if self.needs.wiki_desert else ''), encoding='utf-8')
+            (self.directory / 'client/options.txt').write_text(launch.client_options(self.needs), encoding='utf-8')
         write_json(self.directory / 'manifest.json', self.manifest)
 
     def installed_launch(self, installed: Path, directory: Path, minecraft: str, version: str):
@@ -338,13 +329,9 @@ class Runtime:
         if side in self.needs.script_sides:
             argv.append(f'-Dautojs.port={self.config[f"{side}McpPort"]}')
         argv.extend(self.launch[side])
-        extra_jvm = []
-        if self.loot_profile is not None:
-            extra_jvm.extend(['-Xlog:gc=info', '-Dusb.loot.profile=' + self.loot_profile])
-        if self.needs.loot_debug:
-            extra_jvm.append('-Dusb.loot.debug=true')
+        extra_jvm = launch.jvm_properties(self.needs, self.loot_profile)
         if extra_jvm:
-            argv[1:1] = extra_jvm
+            argv[1:1] = list(extra_jvm)
         if side == 'client':
             quick_play = ['--quickPlaySingleplayer', singleplayer_world] if singleplayer_world else [
                 '--quickPlayMultiplayer', f'127.0.0.1:{self.config["gamePort"]}']
@@ -409,7 +396,24 @@ class Runtime:
         sources = [(scripts / 'shared.js').read_text(encoding='utf-8'),
                    f'Probe.runId = {json.dumps(self.directory.name)};']
         sources.extend((scripts / name).read_text(encoding='utf-8') for name in names)
+        declared = [module for module in self.modules if module.side in (side, 'both')]
+        for module in declared:
+            path = self.root / 'tools/probes' / module.path
+            if not path.is_file():
+                raise ProbeError(f'声明的脚本模块不存在: {module.path}')
+            sources.append(path.read_text(encoding='utf-8'))
         self.controls[side].install('\n'.join(sources))
+        self.installed_modules[side] = tuple(module.path for module in declared)
+
+    def reinstall(self, sides=None):
+        """在重载后按声明重新安装已连接端的脚本模块。"""
+        selected = tuple(sides) if sides is not None else tuple(
+            side for side in self.controls if side in self.needs.script_sides)
+        for side in selected:
+            if side not in self.controls:
+                raise ProbeError(f'{side} 未连接，无法重新安装脚本')
+        for side in selected:
+            self.install(side)
 
     def require_live_processes(self):
         for side, process in self.processes.items():

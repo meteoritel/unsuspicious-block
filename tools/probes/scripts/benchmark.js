@@ -17,69 +17,14 @@ Probe.benchmarkEnvironment = function() {
             tickRate: this.server().tickRateManager().tickrate()};
 };
 
-Probe.benchmarkCatalog = function() {
-    return this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-};
-
 Probe.codecSample = function() {
-    var catalog = this.benchmarkCatalog();
-    // @java static ArchaeologyJournalServerCatalog#readSnapshot() -> CatalogReadSnapshot
-    var snapshot = catalog.readSnapshot();
-    var registries = this.server().registryAccess();
-    // 冻结线路只对发送队列开放。基准读取该版本实际发送的内容，并将解码排除在编码计时外。
-    // @java static LootCatalogProbe#decodeSnapshot(CatalogReadSnapshot,RegistryAccess) -> CatalogIndexData
-    var payload = this.lootCatalogBridge().decodeSnapshot(snapshot, registries);
-    var buffer = new (this.type('net.minecraft.network.RegistryFriendlyByteBuf'))(
-            this.type('io.netty.buffer.Unpooled').buffer(), registries);
-    // @java field JournalCatalogData#STREAM_CODEC() -> StreamCodec
-    // @java method CatalogIndexData#catalog() -> List
-    var codec = this.type('com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogData').STREAM_CODEC;
-    var rows = payload.catalog().iterator(), members = [];
-    while (rows.hasNext()) members.push(String(rows.next().id()));
-    try {
-        var sample = this.clockSample(function() { codec.encode(buffer, payload); });
-        return {ns: sample.ns, bytes: buffer.readableBytes(), members: members.sort()};
-    } finally {
-        buffer.release();
-    }
+    return JSON.parse(String(this.benchmarkBridge().codecSample(this.server())));
 };
 
 Probe.simulationWorkload = function(tableIds) {
-    var catalog = this.benchmarkCatalog();
-    var probe = this, workload = {};
-    tableIds.forEach(function(tableId) {
-        // @java static ArchaeologyJournalServerCatalog#displayTable(ResourceLocation) -> TableDefinition
-        var table = catalog.displayTable(probe.id(tableId)), items = [], children = [];
-        if (table === null) throw new Error('未发布基准表 ' + tableId);
-        table.items().forEach(function (item) { items.push(String(item.signature().toStoredKey())); });
-        table.childTables().forEach(function (child) { children.push(String(child)); });
-        workload[String(table.id())] = {
-            status: String(table.evaluationStatus()), items: items.sort(), children: children.sort()
-        };
-    });
-    return workload;
+    return JSON.parse(String(this.benchmarkBridge().simulationWorkload(JSON.stringify(tableIds))));
 };
 
 Probe.ledgerSample = function(entries) {
-    var server = this.server(), level = server.overworld();
-    var Ledger = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger');
-    var source = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger$Source');
-    var variant = this.type('com.meteorite.unsuspiciousblock.core.pan.variant.ShimmerVariants').WATER_ID;
-    var blocks = this.type('net.minecraft.core.BlockPos'), uuid = this.type('java.util.UUID');
-    var ledger = Ledger.of(level), now = Number(level.getGameTime()), deadline = now + 10000, ids = [];
-    try {
-        for (var index = 0; index < entries; index++) {
-            var id = new uuid(531, index);
-            ids.push(id);
-            ledger.register(id, new blocks(1000 + index * 16, 65, 1000), source.NATURAL, variant, deadline);
-        }
-        // 不篡改世界时钟，直接测量账本在当前真实时间下的读取与留存维护开销。
-        var measured = this.clockSample(function() { return Ledger.of(level); });
-        var retained = 0;
-        for (var item = 0; item < ids.length; item++)
-            if (Number(measured.result.expirationOf(ids[item], -1)) === deadline) retained++;
-        return {ns: measured.ns, retained: retained};
-    } finally {
-        for (var entry = 0; entry < ids.length; entry++) ledger.unregister(ids[entry]);
-    }
+    return JSON.parse(String(this.benchmarkBridge().ledgerSample(this.server(), entries)));
 };

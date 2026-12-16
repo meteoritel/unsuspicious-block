@@ -6,7 +6,7 @@ from math import sqrt
 from random import Random
 
 from probelib.cases import catalog_generation
-from loot_injection.run import SOURCE, expression, rebuild_tables
+from loot_injection.run import expression, rebuild_tables
 from probelib.autojs import ProbeError
 from probelib.runtime import write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
@@ -62,7 +62,6 @@ def measure(case, table, assumptions, record, excluded=()):
 def observe(case, table, spec, record):
     case.own_scene()
     control = case.server
-    control.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
     x, y, z = spec['chest']
     load_area(case, x - 4, z - 4, x + 4, z + 4)
     build_scene(case, *spec['setup'])
@@ -143,7 +142,6 @@ def verify_reload(case, table, spec, record):
             case.commands(*commands)
         generation = catalog_generation(control)
         rebuild_tables(runtime, control, 'reload', {table: {}}, generation)
-        control.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
         assumptions = spec.get('assumptions', {})
         row = {'variant': variant['name']}
         measurements.append(row)

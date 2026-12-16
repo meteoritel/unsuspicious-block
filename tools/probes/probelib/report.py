@@ -296,33 +296,23 @@ def _render_ui_section(directory: Path, cases: list[dict]) -> str:
         case_name = case.get('name', 'case')
         session_prefix = Path(case.get('session', ''))
         shots = [s for s in case.get('screenshots', ()) if isinstance(s, dict) and s.get('relative')]
-        obs = case.get('observations') if isinstance(case.get('observations'), dict) else {}
-        if not shots and not obs:
+        findings = [item for item in case.get('findings', ()) if isinstance(item, dict)]
+        if not shots and not findings:
             continue
         any_ui = True
         parts.append(f'<h3>{html.escape(case_name)}</h3>')
-        # 展示结构化 UI 文本与布局观测（清晰区分“完成观测无命中”与“未读到目标”）。
-        if obs:
-            ui_rows = []
-            for label, key in (('初次网格文本/布局问题', 'textAndLayoutIssues'),
-                               ('重载后网格文本/布局问题', 'reloadedTextIssues')):
-                if key in obs:
-                    issues = obs[key]
-                    if issues:
-                        ui_rows.append(f'<li><strong>[ISSUE]</strong> {label}: <code>{html.escape(_dump_json(issues))}</code></li>')
-                    else:
-                        ui_rows.append(f'<li><strong>[CLEAN]</strong> {label}: 完成观测，没有命中</li>')
-            missing_cards = [
-                f'{k} -> {v["missingCard"]}'
-                for k, v in obs.items()
-                if isinstance(v, dict) and 'missingCard' in v
-            ]
-            if missing_cards:
-                ui_rows.append(f'<li><strong>[MISSING]</strong> 未读到目标卡片: {html.escape(", ".join(missing_cards))}</li>')
-            if 'glmContract' in obs:
-                ui_rows.append(f'<li><strong>[GLM 契约]</strong> <code>{html.escape(_dump_json(obs["glmContract"]))}</code></li>')
-            if ui_rows:
-                parts.append(f'<ul>{"".join(ui_rows)}</ul>')
+        if findings:
+            rows = []
+            for finding in findings:
+                severity = html.escape(str(finding.get('severity', 'info')).upper())
+                identifier = html.escape(str(finding.get('id', 'finding')))
+                message = html.escape(str(finding.get('message', '')))
+                data = finding.get('data')
+                detail = ''
+                if data not in (None, {}, []):
+                    detail = f'<details><summary>发现项数据</summary><pre>{html.escape(_dump_json(data))}</pre></details>'
+                rows.append(f'<li><strong>[{severity}]</strong> <code>{identifier}</code> {message}{detail}</li>')
+            parts.append(f'<ul>{"".join(rows)}</ul>')
         if shots:
             cards = []
             for shot in shots:
@@ -370,10 +360,6 @@ def _render_gaps_section(cases: list[dict], log_scan: dict) -> tuple[str, bool]:
             interrupted.append(f'{name}/{err_key}: {err_val}')
         if case.get('reportError'):
             interrupted.append(f'{name} reportError: {case["reportError"]}')
-        obs = case.get('observations') if isinstance(case.get('observations'), dict) else {}
-        for k, v in obs.items():
-            if isinstance(v, dict) and 'missingCard' in v:
-                interrupted.append(f'{name}/{k}: 未读到目标卡片 {v["missingCard"]}')
         for err in case.get('cleanupErrors') or ():
             cleanups.append(f'{name}: {err}')
 
@@ -437,13 +423,10 @@ def _write_report(
 
         session_prefix = Path(case.get('session', ''))
         paths = [shot['relative'] for shot in case.get('screenshots', []) if isinstance(shot, dict) and 'relative' in shot]
-        if 'recipeCardManifest' in case:
-            paths.append(case['recipeCardManifest'])
-        if 'commandLog' in case and isinstance(case['commandLog'], dict) and 'relative' in case['commandLog']:
-            paths.append(case['commandLog']['relative'])
-        for rel_key in ('relativeResult', 'relativeReport'):
-            if case.get(rel_key):
-                paths.append(case[rel_key])
+        paths.extend(
+            artifact['path'] for artifact in case.get('artifacts', ())
+            if isinstance(artifact, dict) and artifact.get('path')
+        )
         links = ''.join(
             f'<li><a href="{quote((session_prefix / path).as_posix())}">{html.escape(path)}</a></li>'
             for path in dict.fromkeys(paths)
@@ -563,34 +546,6 @@ def _write_report(
         f'<section id="files"><h2>产物索引</h2><ul>{file_links}</ul></section>',
         encoding='utf-8',
         newline='\n',
-    )
-
-
-def render(directory: Path):
-    """由 probe-run.json 生成常规回归与素材报告。"""
-    record = json.loads((directory / 'probe-run.json').read_text(encoding='utf-8'))
-    cases = list(record['cases'])
-    cleanup = record.get('cleanupErrors', []) + [error for case in cases for error in case.get('cleanupErrors', [])]
-    if cleanup:
-        cases.append(dict(
-            name='runner-cleanup',
-            surface='runner',
-            status='error',
-            duration=0,
-            message='; '.join(cleanup),
-            assertions=[],
-            screenshots=[],
-        ))
-    bases = [directory / session['name'] for session in record.get('sessions', []) if session.get('name')]
-    files = _collect_files(directory, bases)
-    _write_report(
-        directory,
-        title='neoforge-probes',
-        exit_code=record['exitCode'],
-        primary_file='probe-run.json',
-        cases=cases,
-        files=files,
-        bases=bases,
     )
 
 

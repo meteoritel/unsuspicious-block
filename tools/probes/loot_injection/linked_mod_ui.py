@@ -2,12 +2,12 @@
 from collections import Counter
 
 from loot_injection.blackbox_fixture import (
-    MOD_BUTTON, assert_grid_reveal, check_search, configure, find_grid_cell, full_page, install_client_observers,
+    MOD_BUTTON, assert_grid_reveal, check_search, configure, find_grid_cell, full_page,
     journal_command, receive_command_message, toggle_source, verify_discovery_toast, verify_intro, wait_reveal,
 )
-from loot_injection.observation import install_observers, open_chest, open_table
+from loot_injection.observation import open_chest, open_table
 from loot_injection.observation_relics import RING
-from loot_injection.run import SOURCE, expression
+from loot_injection.run import expression
 from probelib.scenes import build_scene
 from probelib.verdicts import wait_for
 
@@ -44,7 +44,6 @@ def collected(case, table, previous, stacks, source):
 
 
 def equip_ring(case):
-    case.server.install((SOURCE / 'observation-relics.js').read_text(encoding='utf-8'))
     case.defer('server', 'Probe.observationClearRing()')
     case.action('client', 'Probe.client().player.getInventory().selected = 0')
     wait_for(lambda: case.server.evaluate('Number(Probe.player().getInventory().selected)'), lambda index: index == 0)
@@ -208,8 +207,6 @@ def verify_admin_reveal(case, table, wanted, search):
 
 
 def run(case, table, expected, record):
-    install_observers(case)
-    install_client_observers(case)
     case.own_scene()
     build_scene(case, 'gamerule doMobSpawning false', 'weather clear',
                 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
@@ -229,8 +226,7 @@ def run(case, table, expected, record):
         wait_reveal(case, FISHING, unlocked=True, all_items=False)
         open_table(case, FISHING, search='gameplay/fishing')
         check_search(case, table, discovery['item'], discovery['name'], expected=True)
-        relics_scripts = (SOURCE / 'observation-relics.js',)
-        previous = configure(case, extra_server_scripts=relics_scripts, blackbox_probing_enabled=False)
+        previous = configure(case, blackbox_probing_enabled=False)
         restored = full_page(case, table, search=expected['search'], after=previous)
         button = case.client.evaluate(expression('label', MOD_BUTTON))
         case.click({'name': button})
@@ -244,6 +240,6 @@ def run(case, table, expected, record):
         verify_intro(case, discovery['signature'], discovery['name'], count)
         case.screenshot('linked-mod-collected-without-probe')
         case.action('client', expression('observationResetControls', table))
-        configure(case, extra_server_scripts=relics_scripts, blackbox_probing_enabled=True)
+        configure(case, blackbox_probing_enabled=True)
         build_scene(case, 'fillbiome -8 92 -8 7 108 7 minecraft:plains')
         verify_admin_reveal(case, table, relics, expected['search'])

@@ -8,10 +8,6 @@ from .verdicts import wait_for
 
 
 OVERWORLD = 'minecraft:overworld'
-ARENA_FIXTURES = (
-    'data/usb_probe/function/arena/base.mcfunction',
-    'data/usb_probe/function/arena/clear.mcfunction',
-)
 ARENA_POSITION = (0.5, 100, -1.5)
 ARENA_ROTATION = (0, 22)
 
@@ -121,4 +117,3 @@ def stage_loot_ui_arena(case, position=ARENA_POSITION, rotation=ARENA_ROTATION):
         ([6, 100, 1], 'minecraft:sandstone'),
     )
     return move_player(case, position, rotation)
-

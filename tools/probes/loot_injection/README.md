@@ -2,7 +2,7 @@
 
 用发布 JAR 在独立 NeoForge 世界核对生效规则、抽取结果、概率和配置变动。需要客户端观察时，用现有探针运行器打开考古笔记并采集截图。需要性能对照时，用相同的命令和输入分别运行两份产物。
 
-模块入口为 `tools/probes/run.py loot-injection`，复用共用运行器提供的发布物校验、会话隔离和进程生命周期。Python 装配输入、编排观测和执行断言。`observe.js` 读取生效的表、有序 GLM、调用位点及服务端概率，客户端复用笔记观测脚本。夹具 JAR 中的 mcfunction 执行实际 `/loot`，由 JS 采集掉落实体，供 `worldDraws` 核对。
+模块入口为 `tools/probes/run.py loot-injection`，复用共用运行器提供的发布物校验、会话隔离和进程生命周期。Python 装配输入、编排观测和执行断言。`observe.js` 读取生效的表、有序 GLM、调用位点及服务端概率，客户端复用笔记观测脚本。夹具 JAR 中的 mcfunction 执行实际 `/loot`，由 JS 采集掉落实体，供 `worldDraws` 核对。场景与专用子命令通过 `ScriptModule` 声明所需 JS 模块，由 `Runtime` 在启动、重启及重载后统一安装/重装；状态与报告由共享的 `ExecutionResult` / `finalize_run` 发布，批次主记录同为 `batch.json`。
 
 ## 启动
 

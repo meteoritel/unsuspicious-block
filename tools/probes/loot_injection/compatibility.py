@@ -94,11 +94,6 @@ def prepare_compatibility(args, expected):
                 raise ProbeError(f'宿主不匹配 {table}')
 
 
-def install(control):
-    for name in ('observe.js', 'compatibility.js'):
-        control.install((SOURCE / name).read_text(encoding='utf-8'))
-
-
 def counters(control):
     return control.evaluate('Probe.compatibilityCounters()')
 
@@ -186,7 +181,6 @@ def _verify_compatibility_body(runtime, server, expected, result, overlay_input)
     log = BaselineLog(server)
     started = monotonic()
     control = runtime.start('server', wait_for_tick=True)
-    install(control)
     client = runtime.start('client')
     with runtime.metrics.measure('client.playerReady'):
         wait_for(lambda: client.evaluate('Probe.ready()'), lambda row: row['player'], timeout=100)
@@ -330,8 +324,7 @@ def _verify_compatibility_body(runtime, server, expected, result, overlay_input)
             current = wait_for(lambda: catalog_generation(control), lambda value: value > current, timeout=150)
             stage['reloadSeconds'] = monotonic() - reload_start
             stage['generation'] = current
-            runtime.install('server')
-            install(control)
+            runtime.reinstall()
             stage['afterReload'] = counters(control)
             stage['loading'] = changes(stage['beforeReload'], stage['afterReload'])
             quiet('C3/load', stage['loading'], [key for key in stage['loading'] if key.startswith('params/')])

@@ -10,8 +10,7 @@ from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
 from probelib.cases import Case, catalog_generation
 from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
-from probelib.execution import ERROR, FAILED, NOT_COVERED, PASSED, SKIPPED, exit_code as resolve_exit_code, scenario_result
-from probelib.report import render_subcommand
+from probelib.execution import ERROR, FAILED, PASSED, SKIPPED, finalize_run, scenario_result
 from probelib.runtime import write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
@@ -172,8 +171,7 @@ def rebuild_tables(runtime, control, command, tables, previous):
         runtime.console.command(command)
         generation = wait_for(lambda: catalog_generation(control), lambda value: value > previous, timeout=150)
         if command == 'reload':
-            runtime.install('server')
-            control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+            runtime.reinstall(('server',))
         control.evaluate(expression('lootInjectionUnlock', list(tables)))
         return observe(control, tables, generation=generation)
 
@@ -213,13 +211,6 @@ def discover_client_tables(case, expected):
 
 def observe_client(runtime, expected, result, frequency_specs):
     client = runtime.start('client')
-    client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
-    client.install((SOURCE / 'observe-client.js').read_text(encoding='utf-8'))
-    if any('revealRemoval' in row for row in expected.values()):
-        client.install((ROOT / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8'))
-    if frequency_specs:
-        client.install((ROOT / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8'))
-        client.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
     with runtime.metrics.measure('client.playerReady'):
         wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
     runtime.console.command(
@@ -532,7 +523,6 @@ def verify_blackbox_client(runtime, server, expected, result, *, fixture):
     case = Case(runtime, record)
     try:
         runtime.start('server', wait_for_tick=True)
-        case.server.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
         execute(case, record)
     except Exception as error:
         record['failure'] = str(error)
@@ -661,30 +651,14 @@ def run_batch(args, names):
         raise
     finally:
         if not interrupted:
-            statuses = [entry['status'] for entry in entries]
-            batch_code = resolve_exit_code(statuses)
-            batch_record['exitCode'] = batch_code
-            batch_record['status'] = (
-                ERROR if batch_code == 2
-                else FAILED if batch_code == 1
-                else NOT_COVERED if any(status == NOT_COVERED for status in statuses)
-                else PASSED
+            cases = [_batch_case_view(entry) for entry in entries]
+            finalize_run(
+                base, batch_record, cases,
+                primary_file='batch.json',
+                title='neoforge-loot-batch',
+                extra_dirs=[base / name for name in names if (base / name).is_dir()],
+                summary=dict(scenarios=list(names)),
             )
-            write_json(base / 'batch.json', batch_record)
-            try:
-                render_subcommand(
-                    base,
-                    title='neoforge-loot-batch',
-                    exit_code=batch_code,
-                    primary_file='batch.json',
-                    cases=[_batch_case_view(entry) for entry in entries],
-                    extra_dirs=[base / name for name in names if (base / name).is_dir()],
-                    summary=dict(scenarios=list(names), exitCode=batch_code, status=batch_record['status']),
-                )
-            except Exception as report_error:
-                batch_record['reportError'] = str(report_error)
-                batch_record['exitCode'] = batch_code = 2
-                write_json(base / 'batch.json', batch_record)
     return batch_record['exitCode']
 
 
@@ -716,7 +690,8 @@ def _execute(args, batch):
     linked_ui = 'linkedModUi' in expected
     surface = 'gui' if 'client' in expected or blackbox_fixture or linked_ui or 'phases' in expected else 'server'
     try:
-        runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
+        runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch,
+                          modules=scenario.modules)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'会话准备失败: {error}', file=sys.stderr)
         return 2, dict(status=ERROR, failureClass='config', failure=str(error), executed=False, surface=surface)
@@ -805,7 +780,6 @@ def inspect_explanations(runtime, server, result, expectations):
 
 def verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result):
     control = runtime.start('server', wait_for_tick=True)
-    control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
     result['activeOrder'] = bind_order_expectations(control, expected)
     log = BaselineLog(server)
     if args.spark_cold:

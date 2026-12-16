@@ -3,7 +3,7 @@ from math import ceil, log, log1p
 from random import Random
 
 from loot_injection.observation import DRAW_BATCH, SEED, open_table, read_selected, selected_entry
-from loot_injection.run import SOURCE, expression
+from loot_injection.run import expression
 from probelib.scenes import build_scene
 from probelib.verdicts import wait_for
 
@@ -27,7 +27,6 @@ def sync_actor(case, table, *, environment=None):
 
 
 def observe_greed(case, record, table, swords):
-    case.server.install((SOURCE / 'observation-relics.js').read_text(encoding='utf-8'))
     case.defer('server', 'Probe.observationClearRing()')
     open_table(case, table, search=table.split(':', 1)[1])
     selected_entry(case, 1)

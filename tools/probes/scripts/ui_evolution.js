@@ -43,17 +43,14 @@
         return Boolean(screen !== null && screen.hasCommittedLayout() && screen.isLayoutTarget(key, x, y));
     };
     Probe.uiGridCells = function() {
-        // @java static JournalUiProbe#gridCells(Minecraft) -> String
         var value = String(this.evolutionBridge().gridCells(this.client()));
         return value === 'null' ? null : JSON.parse(value);
     };
     Probe.uiGridPageBatch = function() {
-        // @java static JournalUiProbe#gridPageBatch(Minecraft) -> String
         var value = String(this.evolutionBridge().gridPageBatch(this.client()));
         return value === 'null' ? null : JSON.parse(value);
     };
     Probe.uiTooltipAt = function(x, y) {
-        // @java static JournalUiProbe#tooltipAt(Minecraft,double,double) -> String
         return JSON.parse(String(this.evolutionBridge().tooltipAt(this.client(), x, y)));
     };
     Probe.uiHoveredItem = function(x, y) {
@@ -85,11 +82,9 @@
         return found;
     };
     Probe.uiScenarioSnapshot = function(table) {
-        // @java static ScenarioClientProbe#snapshot(ResourceLocation) -> String
         return JSON.parse(String(this.scenarioBridge().snapshot(this.id(table))));
     };
     Probe.uiRevealRow = function(label, mod) {
-        // @java static ScenarioClientProbe#revealRow(Minecraft,String,String) -> String
         return JSON.parse(String(this.scenarioBridge().revealRow(this.client(), label, mod)));
     };
     Probe.uiFindBlank = function(frameIndex) {

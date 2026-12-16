@@ -3,6 +3,10 @@ import re
 from uuid import uuid4
 
 from .autojs import ProbeError
+from .definition import ProbeSpec
+from .fixtures import CAT_BOND, fixture_files
+from .runtime import LaunchNeeds
+from .verdicts import Check
 
 
 CAT_BOND_FUNCTION = 'data/usb_probe/function/cat_bond_command.mcfunction'
@@ -23,7 +27,7 @@ def cat_bond_command(case):
     player = joined.group(1)
     case.record['phase'] = 'console'
     log = dict(relative=console.log.name, runId=run_id, player=player, lines=[])
-    case.record['commandLog'] = log
+    case.artifact('command-log', '命令日志', log['relative'])
     storage = f'storage {CAT_BOND_STORAGE} observation'
     action = case.commands(
         f'data modify {storage} set value {{run:"{run_id}",case:"{name}",phase:"begin"}}',
@@ -60,3 +64,14 @@ def cat_bond_command(case):
 
     actual = console.wait(observe, timeout=15, description='等待羁绊命令返回值')
     case.check('bond-command-result', actual, 22, actions=(action,), observation=log)
+
+
+PROBES = {
+    'cat-bond-command': ProbeSpec(
+        cat_bond_command, 'server', '真实玩家羁绊命令的日志回显',
+        (Check('bond-command-result', '真实玩家羁绊设置 17 后增加 5', '服务端控制台的函数存储读回'),),
+        LaunchNeeds(fixtures=fixture_files(CAT_BOND), own_world=True,
+                    own_world_reason='需真实玩家手动进服并独立采集命令日志', autojs=()),
+        manual=True,
+    ),
+}

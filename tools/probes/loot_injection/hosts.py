@@ -3,8 +3,9 @@ import argparse
 from json import dumps
 from pathlib import Path
 
-from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
+from loot_injection.run import add_session_arguments, expression, session
 from probelib.cases import Case
+from probelib.definition import ScriptModule
 from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
@@ -14,6 +15,11 @@ from probelib.verdicts import Check, wait_for
 CHEST_TABLE = 'minecraft:chests/ancient_city'
 EXPECTED_ITEM = 'minecraft:gold_ingot'
 EXPECTED_SIG = f'usb_sig|PLAIN|{EXPECTED_ITEM}|'
+SCRIPT_MODULES = (
+    ScriptModule('server', 'loot_injection/hosts-server.js'),
+    ScriptModule('client', 'loot_injection/observe-client.js'),
+    ScriptModule('client', 'scripts/catalog_loading.js'),
+)
 
 
 def write_lootr_fixture(server):
@@ -32,7 +38,7 @@ def main(argv):
     parser.add_argument('--lootr', type=Path, required=True)
     args = parser.parse_args(argv)
     runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, own_world_reason='安装外部 Lootr 模组并覆写箱子夹具'),
-                      'loot-hosts')
+                      'loot-hosts', modules=SCRIPT_MODULES)
     required = (
         Check('lootr-real-open', '玩家真实右键打开 Lootr 箱子并取出金锭', '服务端背包与 Lootr 容器'),
         Check('lootr-journal-sync', 'Lootr 开箱解锁目标表与金锭签名并同步至真实笔记界面', '双端笔记状态与活动界面'),
@@ -44,10 +50,7 @@ def main(argv):
         runtime.prepare(args.artifact, extra_mods=(args.lootr,), offline=args.offline)
         write_lootr_fixture(runtime.directory / 'server')
         server = runtime.start('server', wait_for_tick=True)
-        server.install((SOURCE / 'hosts-server.js').read_text(encoding='utf-8'))
         client = case.client
-        client.install((SOURCE / 'observe-client.js').read_text(encoding='utf-8'))
-        client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
 
         case.own_scene()
         load_area(case, -2, -3, 2, 2)

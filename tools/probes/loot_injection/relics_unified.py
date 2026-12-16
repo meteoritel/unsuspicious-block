@@ -5,9 +5,10 @@ from pathlib import Path
 import shutil
 import traceback
 
-from loot_injection.run import SOURCE, add_session_arguments, expression, session
+from loot_injection.run import add_session_arguments, expression, session
 from probelib.autojs import ProbeError
 from probelib.cases import Case
+from probelib.definition import ScriptModule
 from probelib.execution import scenario_result
 from probelib.loot_ui_cases import (
     _active_control, _invocation, _label, _open_and_take_chest, _open_journal_screen,
@@ -21,6 +22,13 @@ from probelib.verdicts import wait_for
 CARTOGRAPHER = 'minecraft:chests/village/village_cartographer'
 TABLES = (CARTOGRAPHER,)
 PLAYER_GATE = 'screen.unsuspiciousblock.archaeology_journal.condition.mod_requires_player'
+SCRIPT_MODULES = (
+    ScriptModule('server', 'scripts/loot_ui_inspect.js'),
+    ScriptModule('server', 'loot_injection/relics-unified.js'),
+    ScriptModule('server', 'loot_injection/frequency.js'),
+    ScriptModule('client', 'scripts/loot_ui_inspect.js'),
+    ScriptModule('client', 'loot_injection/relics-unified.js'),
+)
 
 
 def _open_table(case, table):
@@ -268,7 +276,7 @@ def main(argv):
     parser.add_argument('--mod', action='append', required=True, type=Path)
     args = parser.parse_args(argv)
     runtime = session(args, LaunchNeeds(WITH_CLIENT, language=args.language, normal_world=True, tracked_tables=TABLES),
-                      'relics-unified', loot_profile='true')
+                      'relics-unified', loot_profile='true', modules=SCRIPT_MODULES)
     result = {'name': 'relics-unified', 'actions': [], 'assertions': [], 'screenshots': []}
     case = Case(runtime, result)
     failure = None
@@ -276,10 +284,6 @@ def main(argv):
         runtime.prepare(args.artifact, extra_mods=tuple(args.mod), offline=args.offline)
         shutil.copytree(SOURCE / 'relics-unified', runtime.directory / 'server/world/datapacks/relics-unified')
         runtime.start('server', wait_for_tick=True)
-        script = (runtime.root / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8')
-        script += (SOURCE / 'relics-unified.js').read_text(encoding='utf-8')
-        case.client.install(script)
-        case.server.install(script + (SOURCE / 'frequency.js').read_text(encoding='utf-8'))
         _open_cartographer_chest(case, result)
         for name, section in (
             ('cartographer', _cartographer_start),

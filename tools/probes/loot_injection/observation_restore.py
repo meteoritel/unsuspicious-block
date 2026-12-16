@@ -1,9 +1,9 @@
 """Recover committed scenarios for vanilla chest entries after one world restart."""
 from math import isclose
 
-from loot_injection.observation import cache_logs, commit_scenario, install_observers, open_table, read_selected, selected_entry
+from loot_injection.observation import cache_logs, commit_scenario, open_table, read_selected, selected_entry
 from loot_injection.observation_relics import sync_actor
-from loot_injection.run import SOURCE, expression
+from loot_injection.run import expression
 
 
 BURIAL = 'minecraft:chests/buried_treasure'
@@ -55,10 +55,6 @@ def observe_restoration(case, record, *, relics):
 
     cache_logs(case, 'vanilla-before-restart', tables=TABLES)
     case.restart_server()
-    install_observers(case)
-    case.client.install((SOURCE / 'observation-relics-client.js').read_text(encoding='utf-8'))
-    if relics:
-        case.server.install((SOURCE / 'observation-relics.js').read_text(encoding='utf-8'))
     for table, environment, luck in SCENARIOS:
         name = table.rsplit('/', 1)[1]
         open_table(case, table, search=name)

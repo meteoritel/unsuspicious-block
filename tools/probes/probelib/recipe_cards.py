@@ -5,9 +5,10 @@ import re
 from uuid import uuid4
 
 from .autojs import ProbeError
-from .runtime import digest, write_json
+from .definition import ProbeSpec
+from .runtime import WITH_CLIENT, LaunchNeeds, digest, write_json
 from .screenshots import verify_png
-from .verdicts import wait_for
+from .verdicts import Check, wait_for
 
 
 def filename(entry, variant):
@@ -68,7 +69,7 @@ def export_recipe_cards(case):
     path = output / 'recipe-cards.json'
     manifest = dict(schemaVersion=1, filters=filters, scale=scale, variant=variant, language=language, cards=cards)
     write_manifest(path, manifest)
-    case.record['recipeCardManifest'] = path.relative_to(case.runtime.directory).as_posix()
+    case.artifact('recipe-card-manifest', 'JEI 配方卡清单', path.relative_to(case.runtime.directory).as_posix())
     case.record['recipeCards'] = cards
 
     submissions = []
@@ -109,3 +110,12 @@ def export_recipe_cards(case):
 
     case.check('exported-files', sorted(image.name for image in output.glob('*.png')),
                sorted(card['file'] for card in cards), actions=submissions)
+
+
+PROBES = {
+    'recipe-card-export': ProbeSpec(
+        export_recipe_cards, 'gui', 'JEI 配方和 PNG 导出',
+        (Check('exported-files', '选中配方的预期输出路径', '写入磁盘的 PNG 文件'),),
+        LaunchNeeds(WITH_CLIENT, recipe_cards=True), asset=True,
+    ),
+}

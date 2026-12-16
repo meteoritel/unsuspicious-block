@@ -4,9 +4,12 @@ import re
 
 from .autojs import ProbeError
 from .cases import catalog_generation
+from .definition import ProbeSpec, ScriptModule
+from .fixtures import LOOT_UI, fixture_files
+from .runtime import LaunchNeeds, WITH_CLIENT
 from .scenes import ARENA_POSITION, build_scene, move_player, require_blocks, stage_loot_ui_arena
 from .spark import save_profile_evidence, start_profile
-from .verdicts import wait_for
+from .verdicts import Check, wait_for
 
 
 UI_MATRIX = 'usb_probe:archaeology/debug/ui_matrix'
@@ -406,6 +409,24 @@ def _active_control(layout, names):
     return match
 
 
+def _record_findings(case, observations):
+    """把采集到的 UI 事实投影为通用发现项，供报告与摘要消费。"""
+    for message in observations.get('textAndLayoutIssues', ()):
+        case.finding('ui.text-layout', 'warn', message)
+    for message in observations.get('reloadedTextIssues', ()):
+        case.finding('ui.text-layout-reloaded', 'warn', message)
+    for entry in observations.get('missingCards', ()):
+        case.finding('ui.missing-card', 'warn', str(entry))
+    for entry in (*observations.get('missingTooltips', ()), *observations.get('reloadedMissingTooltips', ())):
+        case.finding('ui.missing-tooltip', 'warn', str(entry))
+    before = observations.get('glmBefore')
+    if isinstance(before, dict) and 'controllableMods' in before and not before['controllableMods']:
+        case.finding('ui.empty-controllable-mods', 'warn', 'GLM 对照场景未读到可控模组')
+    contract = observations.get('glmContract')
+    if isinstance(contract, dict):
+        case.finding('ui.glm-contract', 'info', 'GLM 计入、排除与恢复契约', contract)
+
+
 def _item_probability_range(snapshot, item_id):
     for item in snapshot.get('items', {}).values():
         if item.get('id') == item_id:
@@ -479,9 +500,6 @@ def _inspect_glm(case, observations):
 
 
 def loot_parsing_ui(case):
-    script = (case.runtime.root / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8')
-    case.server.install(script)
-    case.client.install(script)
     stage_loot_ui_arena(case)
     observations = case.record['observations'] = {}
     observations['coldCatalog'] = _catalog(case, (*ALL_TABLES, CYCLE_A))
@@ -563,16 +581,10 @@ def loot_parsing_ui(case):
         target.write_text(json.dumps(override), encoding='utf-8')
         nature['override'] = {'path': str(target), 'resource': override}
         nature['iglooBeforeReload'] = _natural_presets(case, [IGLOO_CHEST])[IGLOO_CHEST]
-        generation = _catalog(case, (UI_MATRIX,))['generation']
         spark = start_profile(case.runtime)
         log_offset = case.runtime.console.log.stat().st_size
         try:
-            case.action('server', 'Probe.command("reload")')
-            wait_for(lambda: catalog_generation(case.server), lambda value: value > generation, timeout=90)
-            for side in ('server', 'client'):
-                case.runtime.install(side)
-            case.server.install(script)
-            case.client.install(script)
+            case.reload_resources(timeout=90)
             observations['reloadedCatalog'] = wait_for(
                 lambda: _catalog(case, (UI_MATRIX,)), lambda snap: not snap['busy'], timeout=90,
             )
@@ -599,6 +611,7 @@ def loot_parsing_ui(case):
         )
 
     _observe_section(case, 'reload', inspect_reload)
+    _record_findings(case, observations)
     if errors := case.record.get('sectionErrors'):
         if any(entry.get('kind') == 'error' for entry in errors.values()):
             raise ProbeError(f'有区段发生工具或采集错误：{errors}')
@@ -638,3 +651,21 @@ def loot_parsing_ui(case):
                [nature[key]['naturalEnvironment'] for key in ('entry', 'preview', 'nested')], [True, False, False])
     case.check('natural-preset-null-override',
                [nature[key]['naturalEnvironment'] for key in ('iglooBeforeReload', 'iglooAfterReload')], [True, False])
+
+
+PROBES = {
+    'loot-parsing-ui': ProbeSpec(
+        loot_parsing_ui, 'gui', '采集复合 Debug 表的原生掉落、笔记与重载前后状态',
+        (Check('ui-text-and-layout-clean', '普通玩家界面无未翻译键、未替换占位符、内部枚举与技术 ID 泄漏', '网格富提示渲染度量'),
+         Check('ui-target-cards-present', '代表目标卡片存在且活动格位均读到 Tooltip', '活动网格批量快照'),
+         Check('ui-glm-contract', 'ui_glm_matrix 经真实箱与 GLM 开关完成计入、排除、恢复闭环', '客户端场景快照与苹果概率'),
+         Check('natural-startup-presets', '启动后声明的原版自然环境预设键集与 ruined_portal 负例', '服务端自然环境预设快照'),
+         Check('natural-preset-warnings', '启动与重载期间零自然预设告警', '服务端日志增量'),
+         Check('natural-preset-binding', '自然预设仅绑定自身入口而非预览或嵌套表', '服务端自然环境预设快照'),
+         Check('natural-preset-null-override', '显式 null 配置在重载后取消原版自然预设', '重载前后自然环境预设对比')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(LOOT_UI), language='zh_cn', loot_debug=True, loot_fixture=True,
+                    own_world=True, own_world_reason='启用调试与夹具模组、改写普通世界与动态注入变体声明',
+                    normal_world=True, tracked_tables=tuple(NATURAL_CHESTS.values())),
+        modules=(ScriptModule('both', 'scripts/loot_ui_inspect.js'),),
+    ),
+}

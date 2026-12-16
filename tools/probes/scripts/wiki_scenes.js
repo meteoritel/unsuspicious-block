@@ -22,7 +22,6 @@ Intro.dune = function(x, z, rx, rz, height) {
 };
 
 Intro.equipReader = function() {
-    // @java static ReaderProbe#equip(ServerPlayer,int) -> void
     Probe.type('com.meteorite.tools.probe.server.ReaderProbe').equip(Probe.player(), 3);
     return true;
 };
@@ -36,7 +35,6 @@ Intro.hit = function() {
 };
 
 Intro.scan = function() {
-    // @java static WikiClientProbe#readerHud() -> String
     return JSON.parse(String(Probe.type('com.meteorite.tools.probe.client.WikiClientProbe').readerHud()));
 };
 
@@ -133,7 +131,6 @@ Intro.resultTooltip = function() {
 
 Intro.enchantmentOffer = function(index) {
     var menu = Probe.client().screen.getMenu();
-    // @java static WikiClientProbe#enchantments(int,int,int) -> String
     return JSON.parse(String(Probe.type('com.meteorite.tools.probe.client.WikiClientProbe')
         .enchantments(menu.containerId, index, Number(menu.costs[index]))));
 };

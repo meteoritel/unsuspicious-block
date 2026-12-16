@@ -89,7 +89,6 @@ Probe.observationHistograms = function (routes, seeds) {
 
 Probe.observationActiveOrder = function (ids) {
     var types = this.type('java.util.IdentityHashMap');
-    // @java static LootModifierProbe#active() -> Map
     var idsToModifiers = this.lootModifierBridge().active();
     var modify = this.type('com.meteorite.tools.lootprobe.ObservedFilter');
     var selected = new types();
@@ -100,7 +99,6 @@ Probe.observationActiveOrder = function (ids) {
         selected.put(instance, {id: id, operation: instance instanceof modify ? 'filter' : 'append'});
     }
     var order = [];
-    // @java static LootModifierProbe#activeOrder() -> List
     this.lootModifierBridge().activeOrder().forEach(function (id) {
         var entry = selected.get(idsToModifiers.get(Probe.id(String(id))));
         if (entry !== null) order.push(entry);

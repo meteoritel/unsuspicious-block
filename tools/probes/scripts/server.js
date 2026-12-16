@@ -4,8 +4,9 @@ Probe.catBridge = function() { return this.type('com.meteorite.tools.probe.serve
 Probe.panningBridge = function() { return this.type('com.meteorite.tools.probe.server.PanningProbe'); };
 Probe.server = function() { return this.type('net.neoforged.neoforge.server.ServerLifecycleHooks').getCurrentServer(); };
 Probe.lootCatalogBridge = function() { return this.type('com.meteorite.tools.probe.server.LootCatalogProbe'); };
+Probe.architectureBridge = function() { return this.type('com.meteorite.tools.probe.server.ArchitectureProbe'); };
+Probe.benchmarkBridge = function() { return this.type('com.meteorite.tools.probe.server.BenchmarkProbe'); };
 Probe.catalogGeneration = function() {
-    // @java static LootCatalogProbe#generation() -> String
     return Number(this.lootCatalogBridge().generation());
 };
 Probe.player = function() { return this.server().getPlayerList().getPlayerByName('UsbProbe'); };
@@ -85,22 +86,18 @@ Probe.restorePlayerState = function(state) {
     return true;
 };
 Probe.catalogReady = function(table) {
-    // @java static LootCatalogProbe#ready(ResourceLocation) -> String
     return JSON.parse(String(this.lootCatalogBridge().ready(this.id(table))));
 };
 Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.server.JournalProbe'); };
 Probe.equipScan = function(table) {
-    // @java static JournalProbe#equipScan(ServerPlayer) -> void
     this.journalBridge().equipScan(this.player());
     return this.scanState(table);
 };
 Probe.journal = function(table) {
-    // @java static JournalProbe#journal(ServerPlayer,ResourceLocation) -> String
     return JSON.parse(String(this.journalBridge().journal(this.player(), this.id(table))));
 };
 Probe.scanState = function(table) {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    // @java static JournalProbe#scanBlock(ServerPlayer,BlockPos) -> String
     var block = JSON.parse(String(this.journalBridge().scanBlock(this.player(), pos)));
     var result = this.journal(table);
     result.scanned = block !== null && block.scanned;
@@ -138,6 +135,5 @@ Probe.cleanArena = function() {
     return true;
 };
 Probe.prepareRestartMetadata = function(table, entry) {
-    // @java static JournalProbe#prepareRestartMetadata(ServerPlayer,ResourceLocation,String) -> String
     return JSON.parse(String(this.journalBridge().prepareRestartMetadata(this.player(), this.id(table), entry)));
 };

@@ -51,7 +51,6 @@ Probe.lootInjectionUnlock = function (tableIds, player, deferWarm) {
     level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true);
     var tables = new (Probe.type('java.util.ArrayList'))();
     var seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-    // @java static LootCatalogProbe#unlocked(ServerPlayer,ResourceLocation) -> boolean
     tableIds.forEach(function (tableId) {
         var id = Probe.id(tableId);
         if (!catalog.unlocked(player, id)) {
@@ -67,32 +66,26 @@ Probe.lootInjectionUnlock = function (tableIds, player, deferWarm) {
         }
         if (catalog.unlocked(player, id)) tables.add(id);
     });
-    // @java static LootCatalogProbe#registerPrewarm(ServerPlayer,List) -> void
     if (!deferWarm) catalog.registerPrewarm(player, tables);
 };
 
 Probe.lootInjectionScenario = function (tableId, luck, request) {
     var bridge = this.lootCatalogBridge(), player = lootProbePlayer(), id = this.id(tableId);
-    // @java static LootCatalogProbe#requestLuck(ServerPlayer,ResourceLocation,float) -> String
-    // @java static LootCatalogProbe#inspectLuck(ServerPlayer,ResourceLocation,float) -> String
     return request ? String(bridge.requestLuck(player, id, luck))
         : JSON.parse(String(bridge.inspectLuck(player, id, luck)));
 };
 
 Probe.lootInjection = function (tableId) {
-    // @java static LootCatalogProbe#inspectLoot(ServerPlayer,ResourceLocation) -> String
     return JSON.parse(String(this.lootCatalogBridge().inspectLoot(lootProbePlayer(), this.id(tableId))));
 };
 
 Probe.lootToolBindings = function (tableId) {
-    // @java static LootCatalogProbe#toolBindings(ServerPlayer,ResourceLocation) -> String
     return JSON.parse(String(this.lootCatalogBridge().toolBindings(lootProbePlayer(), this.id(tableId))));
 };
 
 Probe.compatibilityState = function (tables) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tables.forEach(function (table) { ids.add(Probe.id(table)); });
-    // @java static LootCatalogProbe#compatibilityState(ServerPlayer,List) -> String
     return JSON.parse(String(this.lootCatalogBridge().compatibilityState(lootProbePlayer(), ids)));
 };
 
@@ -135,7 +128,6 @@ Probe.lootInjectionDrops = function () {
 };
 
 function activeLootModifier(modifierId) {
-    // @java static LootModifierProbe#active() -> Map
     return Probe.lootModifierBridge().active().get(Probe.id(modifierId));
 }
 
@@ -167,7 +159,6 @@ Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
 };
 
 Probe.lootInjectionActiveOrder = function () {
-    // @java static LootModifierProbe#activeOrder() -> List
     return this.lootModifierBridge().activeOrder().toArray().map(String);
 };
 
@@ -186,7 +177,7 @@ Probe.lootLocationFacts = function (structureId, x, z) {
     var Block = Probe.type('net.minecraft.core.BlockPos'), Chunk = Probe.type('net.minecraft.world.level.ChunkPos');
     var predicate = Probe.type('net.minecraft.advancements.critereon.LocationPredicate$Builder').inStructure(holder);
     var check = Probe.type('net.minecraft.world.level.storage.loot.predicates.LocationCheck').checkLocation(predicate).build();
-    var read = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation');
+    var bridge = Probe.architectureBridge();
     var nearest = new Chunk(new Block(x, 0, z));
     for (var dx = -2; dx <= 2; dx++) {
         for (var dz = -2; dz <= 2; dz++) {
@@ -197,14 +188,14 @@ Probe.lootLocationFacts = function (structureId, x, z) {
             var center = start.getPieces().getFirst().getBoundingBox().getCenter();
             var pos = new Chunk(center), local = chunks.getChunkNow(pos.x, pos.z);
             if (local === null) continue;
-            var present = read.test(level, Position.atCenterOf(center), check);
+            var present = bridge.lootLocationTest(level, Position.atCenterOf(center), check);
             var outside = new Position(center.getX(), level.getMaxBuildHeight() + 1, center.getZ());
-            var absent = read.test(level, outside, check);
+            var absent = bridge.lootLocationTest(level, outside, check);
             var missing = new Chunk(62500, -62500), key = missing.toLong();
             var loadedBefore = chunks.getChunkNow(missing.x, missing.z) !== null;
             local.addReferenceForStructure(structure, key);
             try {
-                var unavailable = read.test(level, outside, check);
+                var unavailable = bridge.lootLocationTest(level, outside, check);
                 return {present: present, absent: absent, unavailable: unavailable, loadedBefore: loadedBefore,
                         loadedAfter: chunks.getChunkNow(missing.x, missing.z) !== null};
             } finally {

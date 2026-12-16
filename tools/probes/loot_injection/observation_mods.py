@@ -7,13 +7,14 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from loot_injection.observation import (
-    catalog_input, compare_draws, compare_variants, draw_counts, enable_observation_diagnostics, install_observers,
+    catalog_input, compare_draws, compare_variants, draw_counts, enable_observation_diagnostics,
     open_chest, open_table, read_selected, selected_entry,
 )
 from loot_injection.observation_relics import observe_greed, sync_actor
 from loot_injection.observation_restore import TABLES as RESTORE_TABLES, observe_restoration
-from loot_injection.run import SOURCE, add_session_arguments, session
+from loot_injection.run import add_session_arguments, session
 from probelib.cases import Case
+from probelib.definition import ScriptModule
 from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 
@@ -24,6 +25,12 @@ PILLAGER = 'betterarcheology:archeology/chest_light_temple_pillager'
 TAIGA = 'betterarcheology:archeology/taiga_dirt'
 RARE = 'minecraft:archaeology/trail_ruins_rare'
 TABLES = (PROTOTYPE, SWORDS, PILLAGER, TAIGA, RARE)
+SCRIPT_MODULES = (
+    ScriptModule('server', 'loot_injection/observation-game.js'),
+    ScriptModule('client', 'loot_injection/observation-client.js'),
+    ScriptModule('client', 'loot_injection/observation-relics-client.js'),
+    ScriptModule('server', 'loot_injection/observation-relics.js'),
+)
 
 
 def archive_table(archive, id_):
@@ -81,9 +88,6 @@ def compare_exact(case, label, bounds, probability):
 
 
 def observe(case, record, expected, *, relics=False, restore=False):
-    install_observers(case)
-    if relics or restore:
-        case.client.install((SOURCE / 'observation-relics-client.js').read_text(encoding='utf-8'))
     record['chest'] = open_chest(case, PROTOTYPE)
     catalog_input(case, TABLES + RESTORE_TABLES if restore else TABLES)
     pages = record['pages'] = {}
@@ -158,7 +162,7 @@ def main(argv=None):
     parser.add_argument('--language', default='zh_cn')
     args = parser.parse_args(argv)
     runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language),
-                      'loot-observation-mods', loot_profile='true')
+                      'loot-observation-mods', loot_profile='true', modules=SCRIPT_MODULES)
     record = dict(name='loot-observation-mods', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     failure = None

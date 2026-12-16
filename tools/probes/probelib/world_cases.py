@@ -1,7 +1,11 @@
 """猫族关系与淘洗的真实交互场景。"""
 from .cases import wait_for
+from .definition import ProbeSpec, ScriptModule
+from .fixtures import ARENA, PANNING_GENERATION, PANNING_SETTLEMENT, fixture_files
 from .journal_cases import new_logs
+from .runtime import LaunchNeeds, WITH_CLIENT
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks, stage_arena
+from .verdicts import Check
 
 
 def cat_carried_binding(case):
@@ -10,7 +14,6 @@ def cat_carried_binding(case):
     case.defer('server', 'Probe.resetCat()')
     case.action('server', 'Probe.resetCat()')
     case.action('client', 'Probe.closeScreen()')
-    case.server.install((case.runtime.root / 'tools/probes/scripts/cat.js').read_text(encoding='utf-8'))
     before = case.action('server', 'Probe.prepareForeignToken()')
     foreign = wait_for(lambda: case.server.evaluate('Probe.bindingState()'), lambda value: value['tick'] >= before['tick'] + 4)
     case.equal('他人信物不成为本人信物', foreign['owned'], False)
@@ -33,7 +36,6 @@ def cat_player_journey(case):
     case.client
     case.action('client', 'Probe.closeScreen()')
     stage_arena(case)
-    case.server.install((case.runtime.root / 'tools/probes/scripts/cat.js').read_text(encoding='utf-8'))
     case.defer('server', 'Probe.cleanCatJourney()')
     baseline = case.action('server', 'Probe.prepareCatJourney()')
     move_player(case, ARENA_POSITION, ARENA_ROTATION)
@@ -91,9 +93,6 @@ def cat_player_journey(case):
 def panning_settlement(case):
     case.client
     stage_arena(case)
-    script = (case.runtime.root / 'tools/probes/scripts/panning.js').read_text(encoding='utf-8')
-    case.server.install(script)
-    case.client.install(script)
     case.defer('server', 'Probe.cleanPanning()')
     query = lambda: case.server.evaluate('Probe.panningState()')
 
@@ -199,7 +198,6 @@ def panning_settlement(case):
 
 
 def panning_generation(case):
-    case.server.install((case.runtime.root / 'tools/probes/scripts/panning.js').read_text(encoding='utf-8'))
     load_area(case, 0, 0, 31, 15)
     build_scene(case, 'function usb_probe:arena/panning_generation')
     require_blocks(case, ((15, 100, 3), 'minecraft:water'), ((16, 100, 12), 'minecraft:water'))
@@ -212,3 +210,42 @@ def panning_generation(case):
                actions=(generated,))
     case.await_check('panning-ledger-expiry', lambda: case.server.evaluate('Probe.panningLedgerExpiry()'),
                      dict(occupied=False, marked=True), actions=(generated,))
+
+
+PROBES = {
+    'cat-carried-binding': ProbeSpec(
+        cat_carried_binding, 'server', '携带扫描的绑定与写回',
+        (Check('bound-carrier-owner', '已登录玩家的 UUID', '标本箱内信物绑定所有者'),),
+        LaunchNeeds(WITH_CLIENT),
+        modules=(ScriptModule('server', 'scripts/cat.js'),),
+    ),
+    'panning-settlement': ProbeSpec(
+        panning_settlement, 'server', '长按淘洗及中断结算',
+        (Check('panning-loot', '固定河流夹具掉落两个金粒', '服务端结算日志'),
+         Check('panning-clock', '服务端接受的手、介质和时钟', '客户端淘洗快照'),
+         Check('panning-target-lock', '切换命中目标并保持两点和工具状态', '服务端会话与结算'),
+         Check('panning-tap', '短促右键触发起手后结束，不扣次数或耐久', '服务端会话与结算'),
+         Check('panning-look-away', '移开视线中断长按，不扣次数或耐久', '服务端会话与结算'),
+         Check('panning-unsupported-variant', '铜盘无法淘洗熔岩变体，状态保持不变', '服务端会话与结算')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(PANNING_SETTLEMENT), own_world=True,
+                    own_world_reason='覆盖模组内置河流战利品表并验证首次发现日志'),
+        suites=('core',),
+        modules=(ScriptModule('both', 'scripts/panning.js'),),
+    ),
+    'panning-generation': ProbeSpec(
+        panning_generation, 'server', '跨区块采样和特殊淘洗点奖励',
+        (Check('panning-chunk-seam', '接缝夹具的有效河流水面 X=15', '真实落点采样'),
+         Check('panning-special-reward', '冷却中只在最近未占用水面生成一次特殊点',
+               '真实生成与维度账本'),
+         Check('panning-ledger-expiry', '卸载登记项到期释放锚点并保留标记', '维度账本')),
+        LaunchNeeds(fixtures=fixture_files(PANNING_GENERATION), own_world=True,
+                    own_world_reason='修改世界维度淘洗账本并写入区块接缝结构'),
+        modules=(ScriptModule('server', 'scripts/panning.js'),),
+    ),
+    'cat-player-journey': ProbeSpec(
+        cat_player_journey, 'server', '真实喂食、羁绊及同步',
+        (Check('feed-cooldown', '冷却内只累计首次喂食', '真实交互后的服务端羁绊'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(ARENA)), suites=('core',),
+        modules=(ScriptModule('server', 'scripts/cat.js'),),
+    ),
+}

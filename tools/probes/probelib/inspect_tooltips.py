@@ -9,7 +9,9 @@ from .cases import Case, wait_for
 from .environment import DEFAULT_CONFIG_PATH, add_session_arguments, apply_cli_overrides, load_environment
 from .execution import ERROR, FAILED, NOT_COVERED, PASSED, ExecutionResult
 from .runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact
-from .scenes import ARENA_FIXTURES, build_scene, move_player, require_blocks, stage_arena
+from .definition import ScriptModule
+from .fixtures import ARENA, fixture_files
+from .scenes import build_scene, move_player, require_blocks, stage_arena
 from .screenshots import capture_frame
 from .workspace import resolve_run_directory
 
@@ -20,6 +22,10 @@ CAT_STATES = [
     ('trusted', 45, 0),
     ('best_friend', 100, 9),
 ]
+SCRIPT_MODULES = (
+    ScriptModule('both', 'scripts/tooltip_inspect.js'),
+    ScriptModule('client', 'scripts/loot_ui_inspect.js'),
+)
 
 
 def check_sample_issues(sample_id: str, shift: bool, cat_tag: str | None, data: dict, max_line_px: int) -> list[str]:
@@ -74,8 +80,9 @@ def run_shared_session(
     max_line_px: int,
 ) -> tuple[list[dict], list[dict], list[str], list[dict], list[dict]]:
     """在单次双端会话内完成全部语种的 Tooltip 巡检，避免按语种重复启停 JVM。"""
-    fixtures = (*ARENA_FIXTURES, 'data/usb_probe/function/arena/tooltip.mcfunction')
-    runtime = Runtime(root, base_dir, config, LaunchNeeds(WITH_CLIENT, fixtures, own_world=True, language=langs[0]))
+    fixtures = fixture_files(ARENA, extra=('data/usb_probe/function/arena/tooltip.mcfunction',))
+    runtime = Runtime(root, base_dir, config, LaunchNeeds(WITH_CLIENT, fixtures, own_world=True, language=langs[0]),
+                      modules=SCRIPT_MODULES)
     record = dict(name='inspect-tooltips', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     locales = []
@@ -84,12 +91,8 @@ def run_shared_session(
     try:
         runtime.prepare(artifact)
         runtime.start('server')
-        tooltip_js = (root / 'tools/probes/scripts/tooltip_inspect.js').read_text(encoding='utf-8')
-        lang_js = (root / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8')
-        runtime.controls['server'].install(tooltip_js)
 
         case.client
-        runtime.controls['client'].install(tooltip_js + '\n' + lang_js)
 
         stage_arena(case)
         build_scene(case, 'function usb_probe:arena/tooltip')

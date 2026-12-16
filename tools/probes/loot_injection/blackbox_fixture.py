@@ -1,10 +1,10 @@
 """核对受控条件、按需试抽和真实开箱观测的同一份夹具。"""
 import json
 
-from loot_injection.observation import install_observers, open_chest, open_table, read_selected, selected_entry
+from loot_injection.observation import open_chest, open_table, read_selected, selected_entry
 from loot_injection.observation_fixture import BURIAL, GUARDED, MARKER_ITEM, OPAQUE, OPAQUE_DRAWS, opaque_file
 from loot_injection.observation_relics import sync_actor
-from loot_injection.run import ROOT, SOURCE, expression
+from loot_injection.run import expression
 from probelib.cases import catalog_generation
 from probelib.runtime import write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player
@@ -15,13 +15,6 @@ APPLE = 'minecraft:apple'
 SETTINGS = 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
 MOD_BUTTON = 'screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.affected_button'
 EMERALD = 'minecraft:emerald'
-
-
-def install_client_observers(case):
-    for path in (ROOT / 'tools/probes/scripts/catalog_loading.js',
-                 ROOT / 'tools/probes/scripts/loot_ui_inspect.js',
-                 SOURCE / 'observe-client.js', SOURCE / 'observation-relics-client.js', SOURCE / 'relics-unified.js'):
-        case.client.install(path.read_text(encoding='utf-8'))
 
 
 def get_rows(page, item):
@@ -55,26 +48,20 @@ def toggle_source(case, source, table, predicate):
                        expected=source, timeout=90)
 
 
-def reload_world(case, *, extra_server_scripts=()):
+def reload_world(case):
     previous = catalog_generation(case.server)
     case.action('client', 'Probe.closeScreen()')
     case.commands('reload')
     wait_for(lambda: catalog_generation(case.server), lambda current: current > previous, timeout=150)
-    # /reload 会重建 AutoJS 服务端作用域，必须重装基础脚本与全部已装扩展脚本。
-    case.runtime.install('server')
-    case.server.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
-    case.server.install((SOURCE / 'observation-game.js').read_text(encoding='utf-8'))
-    case.server.install((ROOT / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8'))
-    for script_path in extra_server_scripts:
-        case.server.install(script_path.read_text(encoding='utf-8'))
+    case.runtime.reinstall(('server',))
     return previous
 
 
-def configure(case, *, extra_server_scripts=(), **changes):
+def configure(case, **changes):
     path = case.runtime.directory / SETTINGS
     settings = json.loads(path.read_text(encoding='utf-8'))
     write_json(path, settings | changes)
-    return reload_world(case, extra_server_scripts=extra_server_scripts)
+    return reload_world(case)
 
 
 def log_offset(case):
@@ -250,9 +237,6 @@ def verify_observation(case, pack, record, seed, plain, similar):
 
     case.action('client', expression('observationResetControls', BURIAL))
     case.restart_server()
-    install_observers(case)
-    install_client_observers(case)
-    case.server.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
     restored = full_page(case)
     case.equal('同存档重启恢复两次开奖的实机读数', get_rows(restored, APPLE)[similar], sample)
     record['restored'] = restored
@@ -423,9 +407,6 @@ def verify_unlock_closure(case, record, seed):
 
 
 def run(case, pack, record):
-    install_observers(case)
-    install_client_observers(case)
-    case.server.install((ROOT / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8'))
     case.own_scene()
     build_scene(case, 'gamerule doMobSpawning false', 'weather clear',
                 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')

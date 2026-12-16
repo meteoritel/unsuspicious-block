@@ -1,13 +1,10 @@
 Probe.prepareForeignToken = function() {
-    // @java static CatProbe#prepareBinding(ServerPlayer,boolean) -> String
     return JSON.parse(String(this.catBridge().prepareBinding(this.player(), true)));
 };
 Probe.prepareBlankTokens = function() {
-    // @java static CatProbe#prepareBinding(ServerPlayer,boolean) -> String
     return JSON.parse(String(this.catBridge().prepareBinding(this.player(), false)));
 };
 Probe.bindingState = function() {
-    // @java static CatProbe#binding(ServerPlayer) -> String
     return JSON.parse(String(this.catBridge().binding(this.player())));
 };
 Probe.prepareCatJourney = function() {
@@ -36,7 +33,6 @@ Probe.carryCatToken = function() {
     return true;
 };
 Probe.catJourneyState = function() {
-    // @java static CatProbe#journey(ServerPlayer) -> String
     var result = JSON.parse(String(this.catBridge().journey(this.player())));
     result.target = String(this.feedCat.getUUID());
     result.owner = String(this.feedCat.getOwnerUUID());

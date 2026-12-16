@@ -35,7 +35,6 @@ Probe.archPrepareBox = function(offhand) {
 };
 
 Probe.archConsumeBoxTotem = function() {
-    // @java static ArchaeologyProbe#consumeBoxTotem(ServerPlayer,ItemStack,int) -> String
     return JSON.parse(String(this.archaeologyBridge().consumeBoxTotem(this.player(), this.archBox, this.archBoxSlot)));
 };
 
@@ -59,43 +58,36 @@ Probe.archOpenSmithing = function(full) {
 };
 
 Probe.archTakeSmithing = function(mode) {
-    // @java static ArchaeologyProbe#takeSmithing(ServerPlayer,String) -> String
     return JSON.parse(String(this.archaeologyBridge().takeSmithing(this.player(), mode)));
 };
 
 Probe.archBreakBone = function(enchanted) {
     this.command('setblock 0 100 1 minecraft:bone_block');
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    // @java static ArchaeologyProbe#breakBone(ServerPlayer,BlockPos,boolean) -> String
     return JSON.parse(String(this.archaeologyBridge().breakBone(this.player(), pos, enchanted)));
 };
 
 Probe.archPottery = function() {
     this.command('setblock 0 100 1 unsuspiciousblock:pottery_wheel');
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    // @java static ArchaeologyProbe#preparePottery(ServerLevel,BlockPos) -> String
     return String(this.archaeologyBridge().preparePottery(this.player().serverLevel(), pos));
 };
 
 Probe.archPotteryResult = function() {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    // @java static ArchaeologyProbe#potteryResult(ServerLevel,BlockPos) -> String
     return JSON.parse(String(this.archaeologyBridge().potteryResult(this.player().serverLevel(), pos)));
 };
 
 Probe.archPrepareMerchant = function() {
-    // @java static CatProbe#prepareMerchant(ServerLevel) -> String
     return JSON.parse(String(this.catBridge().prepareMerchant(this.player().serverLevel())));
 };
 
 Probe.archMerchantOccupied = function() {
-    // @java static CatProbe#merchantOccupied(ServerLevel) -> boolean
     return this.catBridge().merchantOccupied(this.player().serverLevel());
 };
 
 Probe.archCatalogTable = function(path) {
     var id = this.id(path);
-    // @java static LootCatalogProbe#architectureTable(ResourceLocation) -> String
     var captured = JSON.parse(String(this.lootCatalogBridge().architectureTable(id)));
     var server = this.server();
     var keys = this.type('net.minecraft.core.registries.Registries');
@@ -115,47 +107,9 @@ Probe.archCatalogTable = function(path) {
 };
 
 Probe.graphProjection = function(path) {
-    var server = this.server();
-    var registries = server.registryAccess();
-    var Snapshot = this.type('com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot');
-    var Graph = this.type('com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph');
-    var Compiler = this.type('com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler');
-    var Projector = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableProjector');
-    var Topology = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology');
-    var Descriptions = this.type('com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions');
-    var List = this.type('java.util.List');
-    var Map = this.type('java.util.Map');
-    var Set = this.type('java.util.Set');
-    var id = this.id(path);
-    var snapshot = Snapshot.capture(server);
-    var injections = List.of();
-    var descriptions = Descriptions.load(server.getResourceManager());
-    // @java static LootTableReferenceGraph#build(LootTableSourceSnapshot,List) -> LootTableReferenceGraph
-    var graph = Graph.build(snapshot, injections);
-    var roots = Set.of(id), reachable = graph.reachableFrom(roots);
-    var cycles = new (this.type('java.util.HashSet'))();
-    graph.nativeCyclesIn(reachable).forEach(function(component) { cycles.addAll(component); });
-    var bridge = this.lootCatalogBridge();
-    // @java static LootCatalogProbe#emptyRuleSet(HolderLookup.Provider,LootTableSourceSnapshot,LootConditionDescriptions) -> LootRuleSet
-    var rules = bridge.emptyRuleSet(registries, snapshot, descriptions);
-    // @java new LootTableCompiler(HolderLookup.Provider,LootTableSourceSnapshot,LootConditionDescriptions,LootRuleSet)
-    var compiler = new Compiler(registries, snapshot, descriptions, rules);
-    // @java method LootTableCompiler#compile(Set) -> Batch
-    var batch = compiler.compile(graph.reachableFrom(roots, cycles));
-    // @java method LootTableCompiler$Batch#tables() -> Map
-    var compiled = batch.tables();
-    // @java static CatalogTopology#build(Set,Set,LootTableReferenceGraph,LootTableSourceSnapshot,List) -> CatalogTopology
-    var topology = Topology.build(roots, compiled.keySet(), graph, snapshot, injections);
-    var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy');
-    var Budget = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget');
-    return function() {
-        // @java static LootCatalogProbe#projectionRules() -> Builder
-        // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootRuleSet,NormalizedRulePool.Builder)
-        var projector = new Projector(snapshot, compiled, cycles, Map.of(), topology, registries, null,
-            exclusions.EMPTY, rules, bridge.projectionRules());
-        // @java method LootTableProjector#project(ResourceLocation,ProjectionBudget.Table) -> StaticTableProjection
-        return projector.project(id, new Budget(Budget.DEFAULT).startTable());
-    };
+    var bridge = this.architectureBridge();
+    var session = bridge.prepareProjection(this.server(), this.id(path));
+    return function() { return bridge.project(session); };
 };
 
 Probe.graphFacts = function(result) {
@@ -165,28 +119,23 @@ Probe.graphFacts = function(result) {
 };
 
 Probe.archProjectGraph = function(path) {
-    // @java static LootCatalogProbe#publishedGraph(ResourceLocation) -> String
     return JSON.parse(String(this.lootCatalogBridge().publishedGraph(this.id(path))));
 };
 
 Probe.archTradeOffers = function() {
-    // @java static CatProbe#tradeOffers(ServerLevel) -> String
     return JSON.parse(String(this.catBridge().tradeOffers(this.server().overworld())));
 };
 
 Probe.archLedgerDeadline = function() {
-    // @java static PanningProbe#ledgerDeadline(ServerLevel) -> String
     this.archLedger = JSON.parse(String(this.panningBridge().ledgerDeadline(this.player().serverLevel())));
     return this.archLedger.registered;
 };
 
 Probe.archLedgerExpired = function() {
-    // @java static PanningProbe#ledgerExpired(ServerLevel,String,int) -> boolean
     return this.panningBridge().ledgerExpired(this.player().serverLevel(), this.archLedger.id, this.archLedger.baseline);
 };
 
 Probe.archCatalogState = function() {
-    // @java static LootCatalogProbe#architectureState(MinecraftServer,ResourceLocation) -> String
     return JSON.parse(String(this.lootCatalogBridge().architectureState(this.server(), this.id('usb_probe:archaeology/architecture_ordered'))));
 };
 
@@ -222,7 +171,6 @@ Probe.archWriteLegacyState = function(folder) {
 };
 
 Probe.archReadLegacyState = function() {
-    // @java static CatProbe#legacyState(ServerLevel,String) -> String
     return JSON.parse(String(this.catBridge().legacyState(this.server().overworld(), 'bd148693-e0b8-4c3f-a1c7-b97cb7ad67aa')));
 };
 

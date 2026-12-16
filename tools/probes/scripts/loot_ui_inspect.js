@@ -10,7 +10,6 @@ Probe.lootUiBlockTarget = function(x, y, z) {
 
 Probe.lootUiBrushState = function(x, y, z) {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(x, y, z);
-    // @java static ArchaeologyProbe#brushState(ServerLevel,BlockPos) -> String
     return JSON.parse(String(this.archaeologyBridge().brushState(this.player().serverLevel(), pos)));
 };
 
@@ -75,14 +74,12 @@ Probe.lootUiStackSignature = function(stack) {
 Probe.lootUiCatalogSnapshot = function(tableIds) {
     var ids = new (this.type('java.util.ArrayList'))(), self = this;
     tableIds.forEach(function(id) { ids.add(self.id(id)); });
-    // @java static LootCatalogProbe#uiCatalog(MinecraftServer,List) -> String
     return JSON.parse(String(this.lootCatalogBridge().uiCatalog(this.server(), ids)));
 };
 
 Probe.lootUiNaturalPresets = function(tableIds, preview) {
     var ids = new (this.type('java.util.ArrayList'))(), self = this;
     tableIds.forEach(function(id) { ids.add(self.id(id)); });
-    // @java static LootCatalogProbe#naturalPresets(ServerPlayer,List,boolean) -> String
     return JSON.parse(String(this.lootCatalogBridge().naturalPresets(this.player(), ids, preview)));
 };
 
@@ -238,23 +235,19 @@ Probe.lootUiLanguageState = function() {
 Probe.journalUiBridge = function() { return this.type('com.meteorite.tools.probe.client.JournalUiProbe'); };
 
 Probe.lootUiFindGridCells = function() {
-    // @java static JournalUiProbe#gridCells(Minecraft) -> String
     return JSON.parse(String(this.journalUiBridge().gridCells(this.client())));
 };
 
 Probe.lootUiReadGridPageBatch = function() {
-    // @java static JournalUiProbe#gridPageBatch(Minecraft) -> String
     return JSON.parse(String(this.journalUiBridge().gridPageBatch(this.client())));
 };
 
 Probe.lootUiReadGridPanelState = function(x, y) {
-    // @java static JournalUiProbe#gridAt(Minecraft,double,double) -> String
     return JSON.parse(String(this.journalUiBridge().gridAt(this.client(), x, y)));
 };
 
 Probe.lootUiMeasureTooltipAt = function(x, y) {
     this.movePointer(x, y);
-    // @java static JournalUiProbe#tooltipAt(Minecraft,double,double) -> String
     return JSON.parse(String(this.journalUiBridge().tooltipAt(this.client(), x, y)));
 };
 
@@ -266,7 +259,6 @@ Probe.lootUiTurnGridPage = function(direction) {
 };
 
 Probe.lootUiScenarioSnapshot = function(tableId) {
-    // @java static ScenarioClientProbe#snapshot(ResourceLocation) -> String
     return JSON.parse(String(this.scenarioBridge().snapshot(this.id(tableId))));
 };
 

@@ -2,7 +2,6 @@ var WikiJournal = {};
 
 WikiJournal.blockLoot = function(x, y, z) {
     var pos = new (Probe.type('net.minecraft.core.BlockPos'))(x, y, z);
-    // @java static JournalProbe#scanBlock(ServerPlayer,BlockPos) -> String
     var result = JSON.parse(String(Probe.journalBridge().scanBlock(Probe.player(), pos)));
     return result === null ? null : {scanned: result.scanned, count: result.count};
 };
@@ -21,7 +20,6 @@ WikiJournal.takeChestLoot = function() {
 };
 
 WikiJournal.annotate = function(table, entryId, text) {
-    // @java static JournalProbe#annotate(ServerPlayer,ResourceLocation,String,String) -> void
     Probe.journalBridge().annotate(Probe.player(), Probe.id(table), entryId, text);
     return true;
 };

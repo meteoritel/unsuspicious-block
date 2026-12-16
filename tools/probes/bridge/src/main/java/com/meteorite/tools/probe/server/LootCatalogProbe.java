@@ -20,7 +20,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationSamples;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
@@ -50,6 +49,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /** 在服务端主线程采集目录和战利品的诊断数据。 */
@@ -65,22 +65,21 @@ public final class LootCatalogProbe {
         return !parse.getReader().canRead() && parse.getContext().getCommand() != null;
     }
 
-    /** 专服主线程只读遍历已载入的真实观测桶，不触发存储的按键读取、淘汰或失效。 */
+    /** 专服主线程只读统计指定表已登记的运行期见证签名数，不触发存储的读取、淘汰或失效。 */
     public static String observationDraws(MinecraftServer server, ResourceLocation table) throws ReflectiveOperationException {
         var field = LootRuntimeObservationStore.class.getDeclaredField("entries");
         field.setAccessible(true);
-        var buckets = (Map<?, ?>) field.get(LootRuntimeObservationStore.get(server));
-        var draws = LootObservationSamples.class.getDeclaredField("draws");
-        draws.setAccessible(true);
-        var result = new LinkedHashMap<String, Integer>();
-        for (var entry : buckets.entrySet()) {
-            if (entry.getKey() instanceof LootRuntimeObservationStore.Key(var id, var bucket) && id.equals(table)) {
-                var samples = entry.getValue().getClass().getDeclaredMethod("samples");
-                samples.setAccessible(true);
-                result.put(bucket, draws.getInt(samples.invoke(entry.getValue())));
+        var entries = (Map<?, ?>) field.get(LootRuntimeObservationStore.get(server));
+        int observed = 0;
+        for (var entry : entries.entrySet()) {
+            if (!(entry.getKey() instanceof List<?> route) || route.isEmpty() || !table.equals(route.getLast())) {
+                continue;
             }
+            var signatures = entry.getValue().getClass().getDeclaredMethod("signatures");
+            signatures.setAccessible(true);
+            observed += ((Set<?>) signatures.invoke(entry.getValue())).size();
         }
-        return JSON.toJson(result);
+        return JSON.toJson(Map.of("observed", observed));
     }
 
     /** 恢复代用相同地址及覆盖代票据提交场景，返回正式入口的受理决定。 */
@@ -575,6 +574,7 @@ public final class LootCatalogProbe {
     private static String requirementSummary(ContextRequirement requirement) {
         return switch (requirement) {
             case ContextRequirement.RequiresOrigin ignored -> "requires_origin";
+            case ContextRequirement.RequiresEntity(var role) -> "entity_role=" + role.name();
             case ContextRequirement.RequiresPlayer(var role) -> "player_role=" + role.name();
             case ContextRequirement.RequiresBlockState ignored -> "requires_block_state";
             case ContextRequirement.RequiresTool ignored -> "requires_tool";

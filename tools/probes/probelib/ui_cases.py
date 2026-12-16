@@ -190,7 +190,6 @@ def form_bodies(case, table):
              lambda name: bool(name and name.endswith('ArchaeologyJournalScreen')), timeout=20)
 
     # 通过模组正式注册的 IConfigScreenFactory 进入配置入口页，再点击 COMMON 配置进入编辑器。
-    case.client.install((case.runtime.root / 'tools/probes/scripts/ui_scenarios.js').read_text(encoding='utf-8'))
     opened = case.action('client', 'Probe.openConfiguration()')
     original = opened['values']
     case.equal('经 IConfigScreenFactory 打开配置入口页',
@@ -271,11 +270,6 @@ def _field_order(sequence, field, wanted):
     return order
 
 
-def _load_ui_evolution(case):
-    script = (case.runtime.root / 'tools/probes/scripts/ui_evolution.js').read_text(encoding='utf-8')
-    case.client.install(script)
-
-
 def _node_by_key(layout, key):
     matches = [node for node in layout['nodes'] if node['key'] == key]
     if len(matches) != 1:
@@ -349,7 +343,6 @@ def _widen_scenario_selection(case, table):
 def evolution(case, table):
     from .cases import wait_for
     from .journal_cases import ensure_discovered_table, select_probe_table
-    _load_ui_evolution(case)
     case.action('client', 'Probe.guiScale(2)')
     ensure_discovered_table(case, table)
     case.resize(1100, 720)
@@ -727,7 +720,6 @@ def evolution(case, table):
         actions=(case.last_action,), observation={'burst': burst, 'debounce': debounce})
 
     # 复合配置表单：键盘子控件滚入与页脚固定、鼠标点击半露子控件不跳位。
-    case.client.install((case.runtime.root / 'tools/probes/scripts/ui_scenarios.js').read_text(encoding='utf-8'))
     case.action('server', 'Probe.command("op UsbProbe")')
     case.action('client', 'Probe.openConfiguration()')
     config_label = _label(case, 'unsuspiciousblock.config.server.open')

@@ -1,15 +1,12 @@
 Probe.compatibilityDraws = function (table) {
-    // @java static LootCatalogProbe#observationDraws(MinecraftServer,ResourceLocation) -> String
     return JSON.parse(String(this.lootCatalogBridge().observationDraws(this.server(), this.id(table))));
 };
 
 Probe.compatibilityCanExport = function () {
-    // @java static LootCatalogProbe#canExport(ServerPlayer) -> boolean
     return this.lootCatalogBridge().canExport(lootProbePlayer());
 };
 
 Probe.compatibilityStale = function (table, generation) {
-    // @java static LootCatalogProbe#staleRequest(ServerPlayer,ResourceLocation,String) -> String
     return String(this.lootCatalogBridge().staleRequest(lootProbePlayer(), this.id(table), generation));
 };
 
@@ -26,10 +23,8 @@ Probe.compatibilityOnlineScenario = function (table, luck, request) {
     if (player === null) return null;
     var bridge = this.lootCatalogBridge(), id = this.id(table);
     if (request) {
-        // @java static LootCatalogProbe#requestLuck(ServerPlayer,ResourceLocation,float) -> String
         return String(bridge.requestLuck(player, id, luck));
     }
-    // @java static LootCatalogProbe#inspectLuck(ServerPlayer,ResourceLocation,float) -> String
     return JSON.parse(String(bridge.inspectLuck(player, id, luck)));
 };
 
@@ -43,13 +38,11 @@ Probe.compatibilityUnlock = function (tables) {
 
 Probe.compatibilityCounters = function () {
     var fixture = Probe.type('com.meteorite.tools.lootprobe.CompatibilityCondition');
-    // @java static CompatibilityCondition#counters() -> String
     return JSON.parse(String(fixture.counters()));
 };
 
 Probe.compatibilityFailure = function (enabled) {
     var fixture = Probe.type('com.meteorite.tools.lootprobe.CompatibilityCondition');
-    // @java static CompatibilityCondition#failTrial(boolean) -> void
     fixture.failTrial(enabled);
     return true;
 };
@@ -57,7 +50,6 @@ Probe.compatibilityFailure = function (enabled) {
 Probe.compatibilityWarm = function (tables) {
     var bridge = Probe.lootCatalogBridge(), ids = new (Probe.type('java.util.ArrayList'))();
     tables.forEach(function (table) { ids.add(Probe.id(table)); });
-    // @java static LootCatalogProbe#registerPrewarm(ServerPlayer,List) -> void
     bridge.registerPrewarm(lootProbePlayer(), ids);
     return true;
 };

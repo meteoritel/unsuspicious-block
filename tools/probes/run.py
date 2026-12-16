@@ -21,7 +21,7 @@ from probelib.environment import (
 )
 from probelib.metrics import Metrics
 from probelib.preparation import PreparationBatch, gradle
-from probelib.report import render
+from probelib.execution import finalize_run
 from probelib.runtime import Runtime, digest, read_artifact, validate_mod_jar, write_json
 from probelib.selection import CASES, SUITES, describe_cases, sessions
 from probelib.workspace import resolve_run_directory
@@ -67,13 +67,9 @@ def run_case(name, runtime):
     probe = Case(runtime, evidence, spec.required)
     try:
         spec.execute(probe)
-        if spec.required or not spec.evidence:
-            probe.verdict.complete()
+        probe.verdict.complete()
         if spec.surface == 'gui' and not any(not shot.get('diagnostic') for shot in evidence['screenshots']):
             raise ProbeError('GUI 用例缺少实际 PNG')
-        for field in spec.evidence:
-            if not evidence.get(field):
-                raise ProbeError(f'用例缺少证据: {field}')
         record['status'] = 'pass'
     except AssertionError as error:
         record.update(status='fail', message=str(error))
@@ -104,7 +100,8 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
         artifact = root / 'build/probes/artifact.json'
     release_hash = digest(Path(read_artifact(artifact)['jar']))
     exit_code = 0
-    for index, (needs, names) in enumerate(plan, start=1):
+    for index, session_plan in enumerate(plan, start=1):
+        needs, names = session_plan.needs, session_plan.cases
         session_dir = directory / f'{index:02d}'
         session_dir.mkdir()
         session = dict(name=session_dir.name, selected=names, **needs.describe())
@@ -112,7 +109,8 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
         session_config = config | {'background': False} if CASES[names[0]].manual else config
         runtime = Runtime(root, session_dir, session_config, needs, batch=batch,
                           recipe_cards=recipe_cards if needs.recipe_cards else None,
-                          compatibility_jar=arguments.recipe_card_mekanism if needs.recipe_cards else None)
+                          compatibility_jar=arguments.recipe_card_mekanism if needs.recipe_cards else None,
+                          modules=session_plan.modules)
         try:
             record['phase'] = 'prepare'
             runtime.prepare(artifact)
@@ -228,8 +226,8 @@ def main(argv=None):
     if arguments.suite == 'assets' and not arguments.language:
         languages = ('en_us', 'zh_cn')
     plan = sessions(selected, languages)
-    planned_cases = [(needs, name) for needs, names in plan for name in names]
-    recipe_card_selected = any(needs.recipe_cards for needs, _ in plan)
+    planned_cases = [(session.needs, name) for session in plan for name in session.cases]
+    recipe_card_selected = any(session.needs.recipe_cards for session in plan)
     recipe_card_arguments = (arguments.recipe_card_namespace is not None
                              or arguments.recipe_card_category is not None
                              or arguments.recipe_card is not None
@@ -259,7 +257,7 @@ def main(argv=None):
     metrics = Metrics()
     try:
         directory = resolve_run_directory(root, arguments.run_dir)
-        sides = tuple(dict.fromkeys(side for needs, _ in plan for side in needs.script_sides))
+        sides = tuple(dict.fromkeys(side for session in plan for side in session.needs.script_sides))
         config, _ = load_environment(arguments.config or root / DEFAULT_CONFIG_PATH, sides)
         apply_cli_overrides(config, arguments)
         if arguments.artifact:
@@ -268,7 +266,7 @@ def main(argv=None):
             arguments.recipe_card_mekanism = validate_mod_jar(arguments.recipe_card_mekanism, 'mekanism')
         if arguments.validate:
             print(json.dumps(dict(selection=source, selected=selected, sessions=[
-                dict(selected=names, **needs.describe()) for needs, names in plan
+                dict(selected=session.cases, **session.needs.describe()) for session in plan
             ]), ensure_ascii=False, indent=2))
             return 0
         directory.mkdir(parents=True)
@@ -288,15 +286,9 @@ def main(argv=None):
                 if CASES[name].asset:
                     skipped['language'] = needs.language
                 record['cases'].append(skipped)
-            record['exitCode'] = exit_code
             record['metrics'] = metrics.summary()
-            write_json(directory / 'probe-run.json', record)
-            try:
-                render(directory)
-            except (OSError, ValueError, KeyError) as error:
-                record['reportError'] = str(error)
-                record['exitCode'] = exit_code = 2
-                write_json(directory / 'probe-run.json', record)
+            bases = [directory / session['name'] for session in record.get('sessions', []) if session.get('name')]
+            exit_code = finalize_run(directory, record, record['cases'], extra_dirs=bases)
             print(f'证据: {directory}')
     return exit_code
 

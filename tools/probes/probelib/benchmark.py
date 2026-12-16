@@ -100,7 +100,7 @@ def write_comparison(result, args):
 def run(args):
     spec = BENCHMARKS[args.only]
     root = repo_root()
-    runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile)
+    runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile, modules=spec.modules)
     directory = runtime.directory
     record = dict(schema=SCHEMA, name=args.only, artifactDir=str(directory), status='error', cleanupErrors=[],
                   samples=[], warmupSamples=[], actions=[],

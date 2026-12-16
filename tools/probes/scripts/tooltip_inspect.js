@@ -2,12 +2,10 @@
 
 Probe.openTooltipChest = function() {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    // @java static TooltipProbe#openChest(ServerPlayer,BlockPos) -> String
     return JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe').openChest(this.player(), pos)));
 };
 
 Probe.setServerCatState = function(bond, lives, established) {
-    // @java static TooltipProbe#setCatState(ServerPlayer,int,int,boolean) -> String
     return JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe')
         .setCatState(this.player(), Number(bond), Number(lives), Boolean(established))));
 };

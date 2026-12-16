@@ -1,5 +1,4 @@
 Probe.lootSourceName = function (source) {
-    // @java static CatalogClientProbe#sourceName(String) -> String
     return String(this.catalogClientBridge().sourceName(source));
 };
 
@@ -25,12 +24,10 @@ Probe.lootClientBlockTarget = function (x, y, z) {
 };
 
 Probe.lootSelectScenario = function (table, expected) {
-    // @java static ScenarioClientProbe#select(Minecraft,ResourceLocation,String) -> String
     return String(this.scenarioBridge().select(this.client(), this.id(table), JSON.stringify(expected)));
 };
 
 Probe.lootScenarioCards = function (table, expectedKey) {
-    // @java static ScenarioClientProbe#cards(Minecraft,ResourceLocation,String) -> String
     return JSON.parse(String(this.scenarioBridge().cards(this.client(), this.id(table), expectedKey)));
 };
 
@@ -41,7 +38,6 @@ Probe.lootGridSlot = function (name) {
     if (nodes.length === 0) return -1;
     if (nodes.length !== 1) throw new Error('网格控件名称重复: ' + name);
     var node = nodes[0];
-    // @java static JournalUiProbe#gridSlot(Minecraft,double,double) -> int
     return this.type('com.meteorite.tools.probe.client.JournalUiProbe').gridSlot(this.client(),
         node.x + node.width / 2, node.y + node.height / 2);
 };
@@ -64,17 +60,14 @@ Probe.lootCellTooltip = function (key) {
 };
 
 Probe.lootHasItemSearchResult = function (item) {
-    // @java static JournalClientProbe#hasItemSearchResult(ResourceLocation) -> boolean
     return this.journalBridge().hasItemSearchResult(this.id(item));
 };
 
 Probe.lootItemUnlockToasts = function () {
-    // @java static JournalClientProbe#itemUnlockToasts(Minecraft) -> String
     return JSON.parse(String(this.journalBridge().itemUnlockToasts(this.client())));
 };
 
 Probe.lootChatMessages = function () {
-    // @java static JournalClientProbe#chatMessages(Minecraft) -> String
     return JSON.parse(String(this.journalBridge().chatMessages(this.client())));
 };
 
@@ -89,6 +82,5 @@ Probe.lootCommandMessage = function (key, args) {
 };
 
 Probe.lootIntroItems = function () {
-    // @java static JournalUiProbe#introItems(Minecraft) -> String
     return JSON.parse(String(this.type('com.meteorite.tools.probe.client.JournalUiProbe').introItems(this.client())));
 };

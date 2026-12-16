@@ -6,15 +6,17 @@ import shutil
 import time
 
 from .autojs import ProbeError
-from .runtime import digest, write_json
+from .definition import ProbeSpec, ScriptModule
+from .evidence import Artifact, Finding
+from .fixtures import CORE_CATALOG, CORE_INVENTORY, MERCHANT, fixture_files
+from .runtime import WITH_CLIENT, LaunchNeeds, digest, write_json
 from .scenes import ARENA_POSITION, move_player, stage_arena
 from .screenshots import capture_f2, capture_frame
-from .verdicts import Verdict, wait_for
+from .verdicts import Check, Verdict, wait_for
 
 
 def catalog_generation(control):
     """读取服务端目录代次，供 reload 重建 AutoJS 作用域期间轮询。"""
-    # @java static LootCatalogProbe#generation() -> String
     return int(control.evaluate(
         'String(Java.loadClass("com.meteorite.tools.probe.server.LootCatalogProbe").generation())'
     ))
@@ -180,6 +182,16 @@ class Case:
         entry.update(status='submitted', completedAt=time.time())
         return entry['id']
 
+    def finding(self, identifier, severity, message, data=None):
+        entry = Finding(identifier, severity, message, data).as_dict()
+        self.record.setdefault('findings', []).append(entry)
+        return entry
+
+    def artifact(self, kind, label, path, **meta):
+        entry = Artifact(kind, label, str(path), meta).as_dict()
+        self.record.setdefault('artifacts', []).append(entry)
+        return entry
+
     @property
     def last_action(self):
         return self.record['actions'][-1]['id']
@@ -211,6 +223,23 @@ class Case:
             completedAt=time.time(),
         )
         return entry['id']
+
+    def reload_resources(self, *, timeout=90, label=None, wait_generation=True):
+        """重载服务端数据，等待目录代次推进并自动重装已声明脚本模块。"""
+        self.record['phase'] = 'server-reload'
+        before = catalog_generation(self.server) if wait_generation else None
+        self.action('server', 'Probe.command("reload")')
+        generation = None
+        if wait_generation:
+            if label:
+                generation = self.expect(label, lambda: catalog_generation(self.server),
+                                          lambda value: value > before, expected={'generationGreaterThan': before},
+                                          timeout=timeout)
+            else:
+                generation = wait_for(lambda: catalog_generation(self.server), lambda value: value > before,
+                                      timeout=timeout)
+        self.runtime.reinstall()
+        return generation
 
     @staticmethod
     def _player_states_match(actual, expected):
@@ -281,53 +310,7 @@ def creative_tab(case):
     case.expect('通过背包快捷键打开创造栏', lambda: case.client.evaluate('Probe.screenName()'),
                 lambda name: name == 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen',
                 expected='net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
-    pages = case.action('client', """(function() {
-        var screen = Probe.client().screen, Button = Probe.type('net.minecraft.client.gui.components.Button');
-        var tabs = Probe.type('net.minecraft.core.registries.BuiltInRegistries').CREATIVE_MODE_TAB;
-        var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
-        var previous = null, next = null, children = screen.children().iterator();
-        while (children.hasNext()) {
-            var widget = children.next();
-            if (!(widget instanceof Button)) continue;
-            var label = String(widget.getMessage().getString());
-            if (label === '<') previous = widget;
-            if (label === '>') next = widget;
-        }
-        function turn(button) {
-            if (button === null) return false;
-            var page = screen.getCurrentPage();
-            var pos = {x: button.getX() + button.getWidth() / 2, y: button.getY() + button.getHeight() / 2};
-            Probe.movePointer(pos.x, pos.y);
-            Probe.pointer('press', pos);
-            Probe.pointer('release', pos);
-            return page !== screen.getCurrentPage();
-        }
-        while (turn(previous)) {}
-        var pages = [], visible, found = null;
-        do {
-            visible = [];
-            var iterator = screen.getCurrentPage().getVisibleTabs().iterator();
-            while (iterator.hasNext()) {
-                var tab = iterator.next();
-                var key = String(tabs.getKey(tab));
-                visible.push(key);
-                if (key === 'unsuspiciousblock:main') {
-                    var displayed = [], it = tab.getDisplayItems().iterator();
-                    while (it.hasNext()) displayed.push(String(items.getKey(it.next().getItem())));
-                    found = {
-                        key: key,
-                        visible: tab.shouldDisplay(),
-                        title: String(tab.getDisplayName().getString()),
-                        icon: String(items.getKey(tab.getIconItem().getItem())),
-                        itemCount: displayed.length,
-                        hasJournal: displayed.indexOf('unsuspiciousblock:archaeology_journal') >= 0
-                    };
-                }
-            }
-            pages.push(visible);
-        } while (found === null && turn(next));
-        return {pages: pages, found: found};
-    })()""")
+    pages = case.action('client', 'Probe.creativeTabPages()')
     paged_action = case.last_action
     case.record['creativeTabPages'] = pages['pages']
     found = pages['found']
@@ -374,7 +357,6 @@ def runtime_artifact(case):
 def core_architecture_inventory(case):
     _ = case.client
     stage_arena(case)
-    case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
     move_player(case, ARENA_POSITION)
     case.action('server', 'Probe.command("gamemode survival UsbProbe")')
     case.defer('server', '(Probe.player().closeContainer(), true)')
@@ -507,12 +489,7 @@ def _write_architecture_fixtures(case):
 
 def core_architecture_catalog(case):
     _write_architecture_fixtures(case)
-    before = catalog_generation(case.server)
-    case.action('server', 'Probe.command("reload")')
-    case.expect('数据包实际发布新目录', lambda: catalog_generation(case.server), lambda value: value > before,
-                expected={'generationGreaterThan': before}, timeout=90)
-    case.runtime.install('server')
-    case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
+    case.reload_resources(label='数据包实际发布新目录', timeout=90)
     case.action('server', 'Probe.command("usb journal catalog rebuild")')
     healthy = case.expect('基准测量已缓存', lambda: case.server.evaluate('Probe.archCatalogState()'),
                           lambda state: state['cached'] and not state['busy'],
@@ -553,8 +530,6 @@ def core_architecture_catalog(case):
                 expected={'generationGreaterThan': before})
 
 def merchant_trade_pool(case):
-    script = case.runtime.root / 'tools/probes/scripts/core_architecture.js'
-    case.server.install(script.read_text(encoding='utf-8'))
     offers = set(case.action('server', 'Probe.archTradeOffers()'))
     fixture_items = {'minecraft:end_stone', 'minecraft:amethyst_shard', 'minecraft:air', 'minecraft:barrier'}
     case.check('merchant-valid-offers', sorted(offers.intersection(fixture_items)),
@@ -567,29 +542,20 @@ def _verify_catalog_rebuild_failure(case, healthy):
     failure = case.runtime.directory / 'server/world/datapacks/usb_probe/data/usb_probe/journal_categories/too_long.json'
     # 分类仍能读入，但目录 wire codec 会拒绝超过 writeUtf 长度的文本。
     write_json(failure, {'fallback': 'x' * 32768})
-    # @java static LootCatalogProbe#rebuildFailed() -> boolean
     failed = 'Java.loadClass("com.meteorite.tools.probe.server.LootCatalogProbe").rebuildFailed()'
     try:
-        case.action('server', 'Probe.command("reload")')
+        case.reload_resources(wait_generation=False)
         case.expect('候选目录构建确实失败', lambda: case.server.evaluate(failed), bool, expected=True)
-        case.runtime.install('server')
-        case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
         expected = dict(healthy, canExecute=False, failed=True)
         case.equal('资源已切换，保留快照和概率缓存', case.server.evaluate(query), expected)
         case.action('server', 'Probe.command("usb journal catalog rebuild")')
         case.equal('强制重建失败保留相同快照和缓存', case.server.evaluate(query), expected)
     finally:
         failure.unlink()
-    case.action('server', 'Probe.command("reload")')
-    case.expect('移除坏资源后恢复目录', lambda: catalog_generation(case.server),
-                lambda value: value > healthy['generation'], expected={'generationGreaterThan': healthy['generation']})
-    case.runtime.install('server')
-    case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
+    case.reload_resources(timeout=45, label='移除坏资源后恢复目录')
 
 
 def core_architecture_storage(case):
-    script = (case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8')
-    case.server.install(script)
     fixtures = case.runtime.directory / 'architecture_legacy'
     fixtures.mkdir()
     case.action('server', f'Probe.archWriteLegacyState({json.dumps(str(fixtures))})')
@@ -600,13 +566,58 @@ def core_architecture_storage(case):
     for fixture in fixtures.iterdir():
         shutil.copyfile(fixture, world_data / fixture.name)
     case.runtime.start('server')
-    case.server.install(script)
     migrated = case.action('server', 'Probe.archReadLegacyState()')
     case.equal('旧档商人和淘洗点恢复有效截止时间',
                migrated['occupied'] and min(migrated['merchantDeadline'], migrated['shimmerDeadline']) > migrated['time'], True)
     restarted = case.restart_server()
-    case.server.install(script)
     restored = case.action('server', 'Probe.archReadLegacyState()')
     deadlines = ('merchantDeadline', 'shimmerDeadline')
     case.check('restored-deadlines', {key: restored[key] for key in deadlines}, {key: migrated[key] for key in deadlines},
                actions=(restarted, case.last_action))
+
+
+PROBES = {
+    'runtime-artifact': ProbeSpec(
+        runtime_artifact, 'server', '发布物与 Loader 身份',
+        (Check('artifact-digest', '指定宿主发布物摘要', '服务端 Loader 加载路径的文件'),),
+        suites=('core',),
+    ),
+    'core-architecture-inventory': ProbeSpec(
+        core_architecture_inventory, 'server', '交付、采掘及到期规则',
+        (Check('specimen-box-mainhand', '主手右键使用标本箱后触发图腾与快捷取物', '服务端容器及玩家背包'),
+         Check('specimen-box-offhand', '副手右键使用标本箱后触发图腾与快捷取物', '服务端容器及玩家背包'),
+         Check('smithing-delivery-modes', '锻造配方多模式取出结果与材料消耗', '锻造菜单与玩家背包'),
+         Check('full-inventory-smithing', '满背包时保留锻造输入', '锻造菜单结算后的库存'),
+         Check('natural-bone-mining', '普通与附魔镐采掘自然骨块的掉落及标记清除', '维度骨块追踪与掉落实体'),
+         Check('pottery-wheel-settlement', '陶轮预览产出与消耗返还状态', '陶轮方块实体'),
+         Check('merchant-unload-expiry', '卸载商猫占位并在到期后释放', '维度商猫出生数据')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(CORE_INVENTORY), own_world=True,
+                    own_world_reason='修改维度商猫状态并验证主副手交付'),
+        modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
+    ),
+    'core-architecture-catalog': ProbeSpec(
+        core_architecture_catalog, 'server', '目录、组合条目与引用投影',
+        (Check('ordered-loot', '组合条目、零权重、内联引用夹具', '实际掉落与目录投影'),),
+        LaunchNeeds(fixtures=fixture_files(CORE_CATALOG), own_world=True,
+                    own_world_reason='动态改写数据包与损坏分类文件触发目录失败与恢复'),
+        modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
+    ),
+    'merchant-trade-pool': ProbeSpec(
+        merchant_trade_pool, 'server', '商人交易权重与无效条目',
+        (Check('merchant-valid-offers', '固定种子和交易夹具', '真实商人报价'),),
+        LaunchNeeds(fixtures=fixture_files(MERCHANT)),
+        modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
+    ),
+    'core-architecture-storage': ProbeSpec(
+        core_architecture_storage, 'server', '旧档迁移与重启持久化',
+        (Check('restored-deadlines', '第一次迁移核对的截止时间', '第二次重启读取的存档'),),
+        LaunchNeeds(own_world=True, own_world_reason='写入旧版 .dat 存档并多次停服重启验证迁移'),
+        modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
+    ),
+    'creative-tab': ProbeSpec(
+        creative_tab, 'gui', '创造模式物品栏标签与物品',
+        (Check('creative-tab-visible', '创造栏真实翻页可见本模组标签、名称、图标及物品', 'CreativeModeInventoryScreen 活动页签'),),
+        LaunchNeeds(WITH_CLIENT),
+        modules=(ScriptModule('client', 'scripts/creative_tab.js'),),
+    ),
+}

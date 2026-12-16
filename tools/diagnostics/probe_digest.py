@@ -12,100 +12,15 @@ if str(TOOLS_DIR / 'probes') not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR / 'probes'))
 
 from toolslib.cli import configure_console
+from probelib.evidence import case_entries, collect_findings, discover_bases, load_primary
 from probelib.log_scanner import decode_rpc_line, read_byte_slice, scan_run_logs
-
-
-_PRIMARY_CANDIDATES = (
-    'probe-run.json',
-    'batch.json',
-    'result.json',
-    'benchmark.json',
-    'tooltip-report.json',
-)
-
-
-def _load_primary(run_dir: Path) -> tuple[str | None, dict[str, Any]]:
-    for filename in _PRIMARY_CANDIDATES:
-        candidate = run_dir / filename
-        if candidate.is_file():
-            return filename, json.loads(candidate.read_text(encoding='utf-8'))
-    return None, {}
-
-
-def _discover_bases(run_dir: Path, primary_name: str | None, primary: dict[str, Any]) -> list[Path]:
-    bases: list[Path] = []
-    if primary_name == 'probe-run.json':
-        for session in primary.get('sessions', ()):
-            if isinstance(session, dict) and session.get('name'):
-                bases.append(run_dir / session['name'])
-    elif primary_name == 'batch.json':
-        for item in primary.get('items', ()):
-            if isinstance(item, dict) and item.get('name'):
-                bases.append(run_dir / item['name'])
-    elif primary_name == 'tooltip-report.json':
-        for loc in primary.get('locales', ()):
-            if isinstance(loc, dict) and loc.get('lang'):
-                bases.append(run_dir / loc['lang'])
-    else:
-        for child in sorted(run_dir.iterdir()):
-            if child.is_dir() and (child / 'manifest.json').is_file():
-                bases.append(child)
-    return bases
-
-
-def _extract_ui_findings(primary: dict[str, Any]) -> dict[str, Any]:
-    """提取 UI 文本/布局问题、缺失卡片与空可控模组等隐性异常信号。"""
-    text_issues: list[dict[str, Any]] = []
-    missing_cards: list[dict[str, Any]] = []
-    empty_controllable: list[str] = []
-    screenshots: list[dict[str, Any]] = []
-
-    def inspect_case(name: str, payload: dict[str, Any]):
-        for shot in payload.get('screenshots', ()):
-            if isinstance(shot, dict):
-                screenshots.append(dict(
-                    case=name,
-                    relative=shot.get('relative') or shot.get('path'),
-                    screen=shot.get('screen'),
-                    width=shot.get('width'),
-                    height=shot.get('height'),
-                    diagnostic=bool(shot.get('diagnostic', False)),
-                ))
-        obs = payload.get('observations')
-        if not isinstance(obs, dict):
-            return
-        for key in ('textAndLayoutIssues', 'reloadedTextIssues'):
-            issues = obs.get(key)
-            if isinstance(issues, list) and issues:
-                text_issues.append(dict(case=name, phase=key, issues=issues))
-        for obs_key, obs_val in obs.items():
-            if isinstance(obs_val, dict) and 'missingCard' in obs_val:
-                missing_cards.append(dict(case=name, target=obs_key, missingCard=obs_val['missingCard']))
-        glm_before = obs.get('glmBefore')
-        if isinstance(glm_before, dict) and 'controllableMods' in glm_before and not glm_before['controllableMods']:
-            empty_controllable.append(name)
-
-    if isinstance(primary.get('cases'), list):
-        for case in primary['cases']:
-            if isinstance(case, dict):
-                inspect_case(case.get('name', 'case'), case)
-    else:
-        inspect_case(primary.get('name', 'run'), primary)
-
-    return dict(
-        screenshots=screenshots,
-        textAndLayoutIssues=text_issues,
-        missingCards=missing_cards,
-        emptyControllableMods=empty_controllable,
-    )
 
 
 def _extract_outcomes(primary_name: str | None, primary: dict[str, Any]) -> dict[str, Any]:
     items = []
     gaps = []
     cleanup_errors = list(primary.get('cleanupErrors') or ())
-
-    def add_case(case: dict[str, Any]):
+    for case in case_entries(primary_name, primary):
         status = case.get('status', 'unknown')
         entry = dict(
             name=case.get('name', 'unknown'),
@@ -118,34 +33,33 @@ def _extract_outcomes(primary_name: str | None, primary: dict[str, Any]) -> dict
             entry['primaryFailure'] = case.get('primaryFailure') or case.get('primaryMessage', '')
         failed_checks = [
             dict(
-                id=c.get('id'),
-                phase=c.get('phase'),
-                status=c.get('status') or ('pass' if c.get('passed') else 'fail'),
-                reason=c.get('reason', ''),
-                expected=c.get('expected'),
-                actual=c.get('actual'),
+                id=check.get('id'),
+                phase=check.get('phase'),
+                status=check.get('status') or ('pass' if check.get('passed') else 'fail'),
+                reason=check.get('reason', ''),
+                expected=check.get('expected'),
+                actual=check.get('actual'),
             )
-            for c in case.get('checks', ())
-            if isinstance(c, dict) and (c.get('passed') is False or c.get('status') in ('fail', 'blocked', 'not_covered'))
+            for check in case.get('checks', ())
+            if isinstance(check, dict) and (check.get('passed') is False or check.get('status') in ('fail', 'blocked', 'not_covered'))
         ]
         failed_assertions = [
             dict(
-                id=a.get('id') or a.get('label'),
-                phase=a.get('phase'),
-                status=a.get('status') or ('pass' if a.get('passed') else 'fail'),
-                reason=a.get('reason', ''),
-                expected=a.get('expected'),
-                actual=a.get('actual'),
+                id=assertion.get('id') or assertion.get('label'),
+                phase=assertion.get('phase'),
+                status=assertion.get('status') or ('pass' if assertion.get('passed') else 'fail'),
+                reason=assertion.get('reason', ''),
+                expected=assertion.get('expected'),
+                actual=assertion.get('actual'),
             )
-            for a in case.get('assertions', ())
-            if isinstance(a, dict) and (a.get('passed') is False or a.get('status') in ('fail', 'blocked', 'not_covered'))
+            for assertion in case.get('assertions', ())
+            if isinstance(assertion, dict) and (assertion.get('passed') is False or assertion.get('status') in ('fail', 'blocked', 'not_covered'))
         ]
         if failed_checks:
             entry['failedChecks'] = failed_checks
         if failed_assertions:
             entry['failedAssertions'] = failed_assertions
         items.append(entry)
-
         if entry['executed'] is False or status in ('skipped', 'not_covered'):
             gaps.append(dict(kind='skipped' if status == 'skipped' else 'not_covered',
                              name=entry['name'], reason=entry['message']))
@@ -153,36 +67,11 @@ def _extract_outcomes(primary_name: str | None, primary: dict[str, Any]) -> dict
             if isinstance(gap, dict):
                 gaps.append(dict(kind='coverage_gap', **gap))
         cleanup_errors.extend(case.get('cleanupErrors') or ())
-
-    if primary_name == 'probe-run.json':
-        for case in primary.get('cases', ()):
-            if isinstance(case, dict):
-                add_case(case)
-    elif primary_name == 'batch.json':
-        for item in primary.get('items', ()):
-            if isinstance(item, dict):
-                add_case(item)
-    elif primary_name is not None:
-        add_case(primary)
-
-    derived_status = primary.get('status')
-    if derived_status is None and items:
-        statuses = [entry['status'] for entry in items]
-        derived_status = (
-            'error' if 'error' in statuses or cleanup_errors
-            else 'fail' if 'fail' in statuses
-            else 'not_covered' if 'not_covered' in statuses
-            else 'pass'
-        )
-    derived_acceptable = primary.get('acceptable')
-    if derived_acceptable is None and derived_status is not None:
-        derived_acceptable = derived_status == 'pass' and not gaps and not cleanup_errors
-
     return dict(
         primaryFile=primary_name,
-        status=derived_status,
+        status=primary.get('status'),
         exitCode=primary.get('exitCode'),
-        acceptable=derived_acceptable,
+        acceptable=primary.get('acceptable'),
         reportError=primary.get('reportError'),
         items=items,
         gaps=gaps,
@@ -190,13 +79,32 @@ def _extract_outcomes(primary_name: str | None, primary: dict[str, Any]) -> dict
     )
 
 
+def _extract_ui(primary_name: str | None, primary: dict[str, Any]) -> dict[str, Any]:
+    """收集截图元数据与通用发现项；不解释任何具体探针字段。"""
+    screenshots = []
+    cases = case_entries(primary_name, primary)
+    for case in cases:
+        name = case.get('name', 'run')
+        for shot in case.get('screenshots', ()):
+            if isinstance(shot, dict):
+                screenshots.append(dict(
+                    case=name,
+                    relative=shot.get('relative') or shot.get('path'),
+                    screen=shot.get('screen'),
+                    width=shot.get('width'),
+                    height=shot.get('height'),
+                    diagnostic=bool(shot.get('diagnostic', False)),
+                ))
+    return dict(screenshots=screenshots, findings=collect_findings(cases))
+
+
 def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any]:
     """生成运行目录的紧凑结构化摘要，供 Agent 或报告消费。"""
-    primary_name, primary = _load_primary(run_dir)
-    bases = _discover_bases(run_dir, primary_name, primary)
+    primary_name, primary = load_primary(run_dir)
+    bases = discover_bases(run_dir, primary_name, primary)
     logs = scan_run_logs(run_dir, bases)
     outcomes = _extract_outcomes(primary_name, primary)
-    ui = _extract_ui_findings(primary)
+    ui = _extract_ui(primary_name, primary)
 
     triage_alerts: list[dict[str, Any]] = []
     if logs['crashes']:
@@ -205,18 +113,15 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
     if unknown_errors:
         triage_alerts.append(dict(
             kind='hidden_runtime_errors' if outcomes.get('exitCode') == 0 else 'runtime_errors',
-            clusters=[dict(clusterId=c['clusterId'], side=c['side'], logger=c['logger'],
-                           count=c['count'], first=c['first'], sample=c['sample'][:220])
-                      for c in unknown_errors],
+            clusters=[dict(clusterId=cluster['clusterId'], side=cluster['side'], logger=cluster['logger'],
+                           count=cluster['count'], first=cluster['first'], sample=cluster['sample'][:220])
+                      for cluster in unknown_errors],
         ))
     if logs['missingLogs']:
         triage_alerts.append(dict(kind='missing_logs', details=logs['missingLogs']))
-    if ui['textAndLayoutIssues']:
-        triage_alerts.append(dict(kind='ui_text_layout_issues', items=ui['textAndLayoutIssues']))
-    if ui['missingCards']:
-        triage_alerts.append(dict(kind='ui_missing_cards', items=ui['missingCards']))
-    if ui['emptyControllableMods']:
-        triage_alerts.append(dict(kind='empty_controllable_mods', cases=ui['emptyControllableMods']))
+    notable_findings = [item for item in ui['findings'] if item.get('severity') in ('warn', 'error')]
+    if notable_findings:
+        triage_alerts.append(dict(kind='findings', items=notable_findings))
     if outcomes['gaps']:
         triage_alerts.append(dict(kind='coverage_gaps', items=outcomes['gaps']))
     if outcomes['cleanupErrors']:
@@ -253,7 +158,7 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
     )
 
 
-def format_markdown(digest: dict[str, Any]) -> str:
+def format_markdown(digest: dict) -> str:
     outcomes = digest['outcomes']
     logs = digest['logs']
     ui = digest['ui']
@@ -302,10 +207,8 @@ def format_markdown(digest: dict[str, Any]) -> str:
             lines.append(f'- `{shot["relative"]}` ({meta})' + (' [诊断图]' if shot['diagnostic'] else ''))
     else:
         lines.append('- 无截图产物。')
-    if ui['textAndLayoutIssues']:
-        lines.append(f'- 文本/布局告警：{ui["textAndLayoutIssues"]}')
-    if ui['missingCards']:
-        lines.append(f'- 缺失卡片：{ui["missingCards"]}')
+    for finding in ui['findings']:
+        lines.append(f'- **[{str(finding.get("severity", "info")).upper()}]** `{finding.get("case")}/{finding.get("id")}`: {finding.get("message", "")}')
 
     lines.extend(['', '## 4. 缺口与隐性告警'])
     if digest['triageAlerts']:
@@ -359,8 +262,8 @@ def cmd_slice(args) -> int:
         return 0
 
     if args.rpc_id is not None:
-        primary_name, primary = _load_primary(run_dir)
-        bases = _discover_bases(run_dir, primary_name, primary)
+        primary_name, primary = load_primary(run_dir)
+        bases = discover_bases(run_dir, primary_name, primary)
         rpc_info = scan_run_logs(run_dir, bases)['rpc']
         matches = []
         for rel in rpc_info['files']:

@@ -9,9 +9,10 @@ from diagnostics.loot_simulation_profile import START, read_round
 
 from .autojs import ProbeError
 from .cases import Case, wait_for, write_graph_fixtures
+from .definition import ScriptModule
+from .fixtures import FILE_SCAN, FILE_SCAN_ENTRY, JOURNAL_CATALOG, JOURNAL_SCAN, PACK, fixture_files
 from .journal_cases import CATALOG_FIXTURE, SCAN_TABLE, prepare_table_selection, scan_and_take
 from .runtime import LaunchNeeds, WITH_CLIENT, digest
-from .selection import CATALOG_FIXTURES, PACK, SCAN, SCAN_ENTRY, SCAN_FIXTURES
 
 
 POLL_SECONDS = .15
@@ -19,12 +20,6 @@ ROUND_TIMEOUT_SECONDS = 180
 GRAPH_ROOT = 'usb_probe:architecture_graph/12_a'
 LEDGER_ENTRIES = 256
 GC_START = re.compile(r'^\[.*?\]\[info\s*\]\[gc\s*\] Using (.+)$', re.MULTILINE)
-
-
-def install(case, side, *filenames):
-    directory = case.runtime.root / 'tools/probes/scripts'
-    control = case.server if side == 'server' else case.client
-    control.install('\n'.join((directory / name).read_text(encoding='utf-8') for name in filenames))
 
 
 def stage_projection(runtime):
@@ -37,7 +32,6 @@ def stage_projection(runtime):
 
 
 def projection(case):
-    install(case, 'server', 'core_architecture.js')
     case.server.evaluate(f'(Probe.projection=Probe.graphProjection({json.dumps(GRAPH_ROOT)}), true)')
 
     def sample():
@@ -56,7 +50,6 @@ def catalog_query(case):
 
 
 def catalog_codec(case):
-    install(case, 'server', 'catalog_loading.js')
     wait_for(catalog_query(case), lambda value: not value['busy'], ROUND_TIMEOUT_SECONDS)
 
     def sample():
@@ -85,7 +78,6 @@ def rebuild(case):
 
 def journal_simulation(case):
     scan_and_take(case)
-    install(case, 'server', 'catalog_loading.js')
     query = catalog_query(case)
     log = case.runtime.directory / 'server/logs/latest.log'
 
@@ -136,8 +128,6 @@ def milestone(started, query, accept):
 
 def journal_visible(case):
     scan_and_take(case)
-    install(case, 'server', 'catalog_loading.js')
-    install(case, 'client', 'catalog_loading.js')
     query = catalog_query(case)
     client = lambda: case.client.evaluate(f'Probe.catalogView({json.dumps(SCAN_TABLE)})')
     click = (f'(function(){{var view=Probe.catalogView({json.dumps(SCAN_TABLE)});'
@@ -178,21 +168,31 @@ class Benchmark:
     primary: str
     inputs: dict
     stage: Callable | None = None
+    modules: tuple[ScriptModule, ...] = ()
 
 
 BENCHMARKS = {
     'loot-projection': Benchmark(projection, LaunchNeeds(fixtures=(PACK,)), '已编译引用图的根表投影',
-                                 'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection),
-    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN, SCAN_ENTRY)), '冻结目录索引的 Codec 编码',
-                               'settled-catalog', 'codec_ns', {'body': 'CatalogIndexData'}),
+                                 'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection,
+                                 (ScriptModule('server', 'scripts/core_architecture.js'),
+                                  ScriptModule('server', 'scripts/benchmark.js'))),
+    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(FILE_SCAN, FILE_SCAN_ENTRY)), '冻结目录索引的 Codec 编码',
+                               'settled-catalog', 'codec_ns', {'body': 'CatalogIndexData'}, None,
+                               (ScriptModule('server', 'scripts/catalog_loading.js'),
+                                ScriptModule('server', 'scripts/benchmark.js'))),
     'shimmer-ledger': Benchmark(ledger, LaunchNeeds(), '写入未到期条目后的新 tick 维护',
-                                'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0}),
-    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY)),
+                                 'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0}, None,
+                                 (ScriptModule('server', 'scripts/benchmark.js'),)),
+    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN)),
                                     '命令重建后已解锁表的预热和模拟', 'warm-jvm-cold-cache', 'round_observed_ns',
-                                    {'pollSeconds': POLL_SECONDS, 'unlockFixture': SCAN_TABLE}),
-    'journal-visible': Benchmark(journal_visible, LaunchNeeds(WITH_CLIENT, CATALOG_FIXTURES), '目录与单表的客户端可见性',
+                                    {'pollSeconds': POLL_SECONDS, 'unlockFixture': SCAN_TABLE}, None,
+                                    (ScriptModule('server', 'scripts/catalog_loading.js'),
+                                     ScriptModule('server', 'scripts/benchmark.js'))),
+    'journal-visible': Benchmark(journal_visible, LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_CATALOG)), '目录与单表的客户端可见性',
                                  'warm-jvm-cold-cache', 'directory_observed_ns',
-                                 {'pollSeconds': POLL_SECONDS, 'table': SCAN_TABLE, 'selection': 'search before rebuild'}),
+                                 {'pollSeconds': POLL_SECONDS, 'table': SCAN_TABLE, 'selection': 'search before rebuild'}, None,
+                                 (ScriptModule('both', 'scripts/catalog_loading.js'),
+                                  ScriptModule('server', 'scripts/benchmark.js'))),
 }
 
 
@@ -200,7 +200,6 @@ def collect(runtime, spec, options, record):
     case_record = dict(name=options.only, actions=[], assertions=[], screenshots=[])
     case = Case(runtime, case_record)
     try:
-        install(case, 'server', 'benchmark.js')
         metadata = record['comparable']
         metadata['jvm'] = case.server.evaluate('Probe.benchmarkEnvironment()')
         output = runtime.directory / runtime.history[0]['log']

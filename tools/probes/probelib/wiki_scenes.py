@@ -4,14 +4,12 @@ import math
 
 from .scenes import OVERWORLD, build_scene, load_area, move_player, require_blocks
 from .screenshots import capture_f2, capture_frame
-from .verdicts import wait_for
+from .verdicts import Check, wait_for
+from .definition import ProbeSpec, ScriptModule
+from .fixtures import WIKI_SCAN, WIKI_WORKSHOP, fixture_files
+from .runtime import LaunchNeeds, WITH_CLIENT
 
 
-WORKSHOP_FIXTURES = ('data/usb_probe/function/wiki/workshop.mcfunction',)
-SCAN_FIXTURES = ('data/usb_probe/function/wiki/scan.mcfunction',) + tuple(
-    f'data/usb_probe/loot_table/wiki/{name}.json'
-    for name in ('ancient_coin', 'ancient_coin_2', 'ancient_coin_3', 'archer', 'diamond', 'emerald', 'prize')
-)
 STATIONS = {
     'anvil': (19, 'AnvilScreen'),
     'enchanting': (26, 'EnchantmentScreen'),
@@ -37,9 +35,6 @@ SCAN_TARGETS = {
 def prepare_scene(case, scene, size, fov, bounds, *commands):
     client = case.client
     case.own_scene()
-    source = (case.runtime.root / 'tools/probes/scripts/wiki_scenes.js').read_text(encoding='utf-8')
-    case.server.install(source)
-    case.client.install(source)
     language = client.evaluate('String(Probe.client().getLanguageManager().getSelected())')
     case.equal('客户端语言', language, case.runtime.needs.language)
     case.record['language'] = language
@@ -150,3 +145,23 @@ def scan_screenshot(case):
     case.equal('F2 截取世界画面', frame['screen'], None)
     case.equal('F2 后扫描 HUD 仍可见', scan()['alpha'] > 0, True)
     case.equal('截图画幅', [frame['width'], frame['height']], size)
+
+
+PROBES = {
+    'wiki-workshop-screenshot': ProbeSpec(
+        workshop_screenshot, 'gui', '猫之瞳铁砧、附魔台和砂轮截图',
+        (Check('workshop-screens', '三个独立工作台的界面类型', 'UI Kit 的实际 Screen 回执'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(WIKI_WORKSHOP), own_world=True,
+                    own_world_reason='固定沙漠布景与纯净无干扰工作台截图场景', wiki_desert=True),
+        asset=True,
+        modules=(ScriptModule('both', 'scripts/wiki_scenes.js'),),
+    ),
+    'wiki-reader-screenshot': ProbeSpec(
+        scan_screenshot, 'gui', '可疑读取器范围扫描 HUD 截图',
+        (Check('scan-targets', '场景中固定坐标、物品和数量', '客户端实际范围扫描结果'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(WIKI_SCAN), own_world=True,
+                    own_world_reason='固定沙漠布景与高视野干净扫描截图场景', wiki_desert=True),
+        asset=True,
+        modules=(ScriptModule('both', 'scripts/wiki_scenes.js'),),
+    ),
+}

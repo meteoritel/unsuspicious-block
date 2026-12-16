@@ -19,7 +19,6 @@ Probe.inspectLootrReuse = function(x, y, z) {
     var first = api.getInventory(provider, player);
     var again = api.getInventory(provider, player);
     var identity = this.type('java.lang.System').identityHashCode;
-    // @java static ArchaeologyProbe#tracksGeneratedLoot(Container) -> boolean
     return {
         same: identity(first) === identity(again),
         tracking: this.archaeologyBridge().tracksGeneratedLoot(first)

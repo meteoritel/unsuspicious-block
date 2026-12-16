@@ -5,9 +5,13 @@ import json
 import math
 
 from .cases import catalog_generation, wait_for
+from .definition import ProbeSpec, ScriptModule
+from .fixtures import (JOURNAL_CATALOG, JOURNAL_RESTART, JOURNAL_SCAN, SIMULATION_RELOAD, UI_EVOLUTION,
+                       fixture_files)
 from .log_scanner import parse_wire_transfers
-from .runtime import digest, write_json
+from .runtime import LaunchNeeds, WITH_CLIENT, digest, write_json
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, require_blocks, stage_arena
+from .verdicts import Check
 
 
 SCAN_TABLE = 'usb_probe:archaeology/scan'
@@ -304,8 +308,6 @@ def calculate_scenario(case, luck, table=SCAN_TABLE):
 def simulation_reload(case):
     ensure_scanned_table(case)
     ensure_discovered_table(case, LUCK_SIM_TABLE)
-    script = (case.runtime.root / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
-    case.client.install(script)
     luck_json = json.dumps(LUCK_SIM_TABLE)
     select_probe_table(case, LUCK_SIM_TABLE)
     case.click('journal/tab/scenario')
@@ -321,11 +323,7 @@ def simulation_reload(case):
                 luck2_sim['items']['minecraft:echo_shard']['lower']),
                (True, 1.0))
 
-    case.action('server', 'Probe.command("reload")')
-    wait_for(lambda: catalog_generation(case.server), lambda value: value > luck2_sim['generation'], timeout=90)
-    for side in ('server', 'client'):
-        case.runtime.install(side)
-    case.client.install(script)
+    case.reload_resources(timeout=90)
     current = case.expect('重载目录同步', lambda: case.client.evaluate(f'Probe.simulationState({luck_json})'),
                           lambda value: value is not None and value['generation'] > luck2_sim['generation'],
                           expected={'generationGreaterThan': luck2_sim['generation']})
@@ -343,9 +341,6 @@ def simulation_reload(case):
 def journal_catalog_loading(case):
     taken, _ = ensure_scanned_table(case)
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
-    script = (case.runtime.root / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8')
-    case.server.install(script)
-    case.client.install(script)
     table = json.dumps(SCAN_TABLE)
     initial = case.client.evaluate(f'Probe.catalogView({table})')
     case.defer('server', 'Probe.command("tick rate 20")')
@@ -476,18 +471,9 @@ def _stage_wire_stress_pack(case):
 
 
 def journal_wire_cache(case):
-    scripts = case.runtime.root / 'tools/probes/scripts'
-    diagnostics_js = (scripts / 'journal_diagnostics.js').read_text(encoding='utf-8')
-    catalog_js = (scripts / 'catalog_loading.js').read_text(encoding='utf-8')
     _stage_wire_stress_pack(case)
-    before_gen = catalog_generation(case.server)
-    case.action('server', 'Probe.command("reload")')
-    case.expect('压力夹具目录重载生效', lambda: catalog_generation(case.server),
-                lambda value: value > before_gen, expected={'generationGreaterThan': before_gen}, timeout=90)
-    case.runtime.install('server')
+    case.reload_resources(timeout=90, label='压力夹具目录重载生效')
     ensure_discovered_table(case, WIRE_STRESS_TABLE)
-    for side in ('server', 'client'):
-        case.runtime.controls[side].install(diagnostics_js + '\n' + catalog_js)
 
     server_summary = case.server.evaluate('Probe.catalogIndexSummary()')
     client_diag = wait_for(
@@ -525,7 +511,6 @@ def journal_wire_cache(case):
     corrupted_digest = digest(block_path)
     client = case.client
     restarted_action = case.last_action
-    client.install(diagnostics_js + '\n' + catalog_js)
     open_journal_history(case, WIRE_STRESS_TABLE)
     wait_for(lambda: client.evaluate(f'Probe.tableDetailState({stress_json})'),
              lambda value: value and value['hasDetail'], timeout=90)
@@ -548,3 +533,74 @@ def journal_wire_cache(case):
     case.check('disk-cache-corruption-recovery',
                dict(digest=restored_digest, logged=debug_evidence, retransfer=bool(recovered_transfers)),
                dict(digest=original_digest, logged=True, retransfer=True), actions=(restarted_action,))
+
+
+PROBES = {
+    'scan-take-journal': ProbeSpec(
+        scan_take_journal, 'gui', '扫描、取物、日志与镜像',
+        (Check('scan-loot', '扫描夹具的固定种子与掉落', '服务端结算日志'),
+         Check('scan-active-detail', '本次取物新增日志身份', '客户端活动详情')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN)), suites=('core', 'journal-ui'),
+    ),
+    'journal-viewport': ProbeSpec(
+        journal_viewport, 'gui', '窗口倍率、详情保持与输入命中',
+        (Check('viewport-modal-resize', '缩放重新摆放当前确认框', '客户端活动输入布局'),
+         Check('viewport-active-detail', '调整窗口前选定的日志身份', '客户端活动详情')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN)), suites=('journal-ui',),
+    ),
+    'ui-member-tree': ProbeSpec(
+        ui_member_tree, 'gui', '焦点、模态和活动输入树',
+        (Check('member-log-detail', '本次真实点击的日志身份', '客户端活动详情'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN)), suites=('journal-ui',),
+    ),
+    'journal-restart': ProbeSpec(
+        journal_restart, 'gui', '重启与空客户端缓存恢复',
+        (Check('restored-server', '重启前核对过的权威快照', '重启后的服务端存档'),
+         Check('restored-client', '重启前核对过的权威快照', '空缓存客户端的同步状态')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_RESTART), own_world=True,
+                    own_world_reason='验证服务端停服重启及空缓存客户端重连恢复'), suites=('core',),
+    ),
+    'journal-catalog-loading': ProbeSpec(
+        journal_catalog_loading, 'gui', '静态目录、概率与阅读位置',
+        (Check('static-server', '固定根表、子表及分类夹具', '服务端发布目录'),
+         Check('static-client', '固定根表、子表及分类夹具', '客户端同步目录'),
+         Check('measured-current', '基准结果与重建代次匹配', '客户端结果与服务端展示状态'),
+         Check('individual-reading', '选中的具体日志详情', '单表回填后的客户端活动详情'),
+         Check('shared-reading', '选中的具体日志详情', '基准队列排空后的客户端活动详情')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_CATALOG)), suites=('journal-catalog',),
+        modules=(ScriptModule('both', 'scripts/catalog_loading.js'),),
+    ),
+    'simulation-reload': ProbeSpec(
+        simulation_reload, 'gui', '场景提交与目录重载',
+        (Check('simulation-after-reload', '重载前 luck=0/2 模拟与 reload 后新代次 luck=1 输入',
+               '客户端重载后场景状态与概率结果'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(SIMULATION_RELOAD)), suites=('journal-catalog',),
+        modules=(ScriptModule('client', 'scripts/simulation.js'),),
+    ),
+    'journal-wire-cache': ProbeSpec(
+        journal_wire_cache, 'gui', '目录传输分片、压缩编码与坏块重传恢复',
+        (Check('wire-catalog-index', '服务端索引摘要与客户端目录公告及传输完整性匹配', '双端索引摘要与 [usb-journal-wire] 日志'),
+         Check('wire-fragment-integrity', '压力表详情与调用说明的多片连续偏移及压缩编码', '客户端 [usb-journal-wire] 日志'),
+         Check('disk-cache-corruption-recovery', '损坏磁盘缓存分片后客户端丢弃并从网络恢复同摘要分片', '客户端磁盘缓存文件与网络重传日志')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_CATALOG), own_world=True, loot_profile=True,
+                    own_world_reason='写入大表压力夹具并破坏客户端磁盘分片以验证网络重传'),
+        modules=(ScriptModule('both', 'scripts/journal_diagnostics.js'), ScriptModule('both', 'scripts/catalog_loading.js'),),
+    ),
+    'ui-form-bodies': ProbeSpec(
+        ui_form_bodies, 'gui', '正文输入与保存',
+        (Check('retention-limit', '提交到界面的固定保留上限', '服务端保留配置'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN)), suites=('journal-ui',),
+        modules=(ScriptModule('client', 'scripts/ui_scenarios.js'),),
+    ),
+    'ui-evolution': ProbeSpec(
+        ui_evolution, 'gui', '0.2.0 灯箱命中、只读查询、动态导航、复合滚入与省略提示',
+        (Check('lightbox-snapshot', '灯箱布局快照转发内容节点并叠加视口裁剪', '活动 Screen 布局节点'),
+         Check('lightbox-target-gate', '灯箱内重叠热点、滚动条、空白区与上层浮层遮挡的目标判定', 'Screen.isLayoutTarget 与只读命中'),
+         Check('readonly-no-side-effects', '只读命中、网格批量与 JEI 悬停读取不改动界面状态', '读取前后布局与控件状态'),
+         Check('dynamic-tab-order', '推荐浮层与场景栏动态按钮的 Tab/Shift+Tab 顺序与视觉顺序一致', '键盘焦点序列与控件几何'),
+         Check('compound-form-reveal', '复合表单键盘滚入子控件并保持页脚固定', 'UiFormBody 控件布局'),
+         Check('styled-ellipsis-tooltip', '场景摘要省略时保留完整文案与完整提示', '场景栏控件布局与富提示')),
+        LaunchNeeds(WITH_CLIENT, fixture_files(UI_EVOLUTION)), suites=('journal-ui',),
+        modules=(ScriptModule('client', 'scripts/ui_evolution.js'), ScriptModule('client', 'scripts/ui_scenarios.js'),),
+    ),
+}

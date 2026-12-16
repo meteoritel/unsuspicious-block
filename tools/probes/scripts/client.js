@@ -34,7 +34,6 @@ Probe.use = function() {
 Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.client.JournalClientProbe'); };
 Probe.scanInputReady = function() {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    // @java static JournalClientProbe#scanInputReady(Minecraft,BlockPos) -> boolean
     return this.journalBridge().scanInputReady(this.client(), pos);
 };
 Probe.entityInput = function() {
@@ -44,7 +43,6 @@ Probe.entityInput = function() {
         item: String(this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(client.player.getMainHandItem().getItem()))};
 };
 Probe.catMirror = function() {
-    // @java static CatClientProbe#mirror() -> String
     return JSON.parse(String(this.type('com.meteorite.tools.probe.client.CatClientProbe').mirror()));
 };
 Probe.holdUse = function() {
@@ -67,7 +65,6 @@ Probe.openInventory = function() {
     return {tick: client.player.tickCount};
 };
 Probe.journal = function(table) {
-    // @java static JournalClientProbe#journal(ResourceLocation) -> String
     return JSON.parse(String(this.journalBridge().journal(this.id(table))));
 };
 Probe.pressF2 = function() {

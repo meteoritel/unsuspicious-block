@@ -61,7 +61,6 @@ Probe.lootFrequencyBoundary = function (x, y, z, floorBiome, truncatedBiome) {
 };
 
 Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
-    // @java static LootCatalogProbe#frequencyInput(ServerPlayer,ResourceLocation,String,String,boolean) -> String
     return JSON.parse(String(this.lootCatalogBridge().frequencyInput(frequencyPlayer(), this.id(table),
         JSON.stringify(assumptions), JSON.stringify(excluded), prepare)));
 };

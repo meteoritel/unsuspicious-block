@@ -2,13 +2,13 @@
 
 本指南说明探针的授权边界、统一入口、运行产物落点、一页判读顺序及故障排查。新增或修改探针见[探针编写指南](probe-authoring.md)。会话架构、素材入口和选跑矩阵见[探针工具](../../tools/probes/README.md)。
 
-## 1. 授权与统一入口落点
+## 1. 探针硬规范
 
-Agent 调用任何探针前，须严格遵守仓库根目录 `AGENTS.md` 中的「探针调用授权」：
-
-- 仅当**当前轮次内**用户明确授权时才允许启动探针脚本或带探针的游戏进程，不沿用上一轮授权。
 - 已获授权时仅在允许范围内运行，并在完成后如实报告运行范围、产物路径、断言结论、日志异常与覆盖缺口。
+- 未经允许，禁止任何使用探针复现旧版现象的行为。探针仅用于修改完成后的测试，以验证修改后的现象是否符合预期
 - 测试途中发现会导致崩溃的致命 bug 时，立即停止全部后续工作并向用户报告。
+- 探针测试过程中禁止改动生产代码，同一份生产代码环境下，已经通过的探针部分不应该重跑。
+- 若运行发现探针的问题，应当立刻修复探针，不应该将探针问题导致的误报当做生产代码的错误。
 
 全部探针均从唯一入口 `tools/probes/run.py` 启动，禁止绕过统一入口直接拼装零散运行目录或跳过结果发布器：
 
@@ -52,7 +52,7 @@ python tools/probes/run.py loot-injection --plan
 
 - 通过 `--run-dir .local/probes/runs/<名称>`（战利品入口同时支持别名 `--output`）显式命名本轮目录；若目标目录已存在，运行器在任何写入或启动前直接拒绝并保持原目录不变。
 - `loot-injection --scenario` 在 `--plan` 与真实执行阶段共用重名预检，重复具名场景立即返回非零诊断，不建目录、不启动 Gradle/JVM。
-- 单次会话终态由 [`execution.py`](../../tools/probes/probelib/execution.py)（`ExecutionResult`）经同目录临时文件原子替换写入主记录（`probe-run.json`、`result.json`、`batch.json`、`benchmark.json` 或 `tooltip-report.json`），同时保存 `manifest.json`、分端 `.log` / `.err.log`、精简请求摘要的 RPC `.jsonl` 与 PNG，并派生固定四块式 `index.html` 与规范 `junit.xml`。
+- 单次会话终态由 [`execution.py`](../../tools/probes/probelib/execution.py) 的共享发布逻辑（核心入口 `finalize_run`、专项 `ExecutionResult`）经同目录临时文件原子替换写入主记录（`probe-run.json`、`result.json`、`batch.json`、`benchmark.json` 或 `tooltip-report.json`），同时保存 `manifest.json`、分端 `.log` / `.err.log`、精简请求摘要的 RPC `.jsonl` 与 PNG，并派生固定四块式 `index.html` 与规范 `junit.xml`。
 - 多场景批次在初始化后立即写入 `batch.json`，每完成或阻断一项即原子更新索引与相对链接；遇工具错误中断时，未跑尾项记录为 `status="skipped"`、`executed=false` 及原因，并在 JUnit 中准确输出 `<skipped>`。
 
 退出码与可验收性契约：

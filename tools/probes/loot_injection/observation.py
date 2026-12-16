@@ -13,8 +13,9 @@ from loot_injection.observation_fixture import (
     BRUSH, CHILD, ENCHANTED_BOOK, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, STEW_ITEM, VARIANT_ITEM,
     install, put_instrument_tag, swap_parent_modifiers, table_file,
 )
-from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
+from loot_injection.run import add_session_arguments, expression, session
 from probelib.cases import Case, catalog_generation
+from probelib.definition import ScriptModule
 from probelib.execution import scenario_result
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, read_artifact, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
@@ -26,11 +27,10 @@ TABLES = (PARENT, CHILD, BRUSH)
 GAME_DRAWS = 1024
 DRAW_BATCH = 128
 SEED = 43766
-
-
-def install_observers(case):
-    case.server.install((SOURCE / 'observation-game.js').read_text(encoding='utf-8'))
-    case.client.install((SOURCE / 'observation-client.js').read_text(encoding='utf-8'))
+SCRIPT_MODULES = (
+    ScriptModule('server', 'loot_injection/observation-game.js'),
+    ScriptModule('client', 'loot_injection/observation-client.js'),
+)
 
 
 def discover_via_gameplay(case):
@@ -312,9 +312,7 @@ def reload_fixture(case, pack, before):
     swap_parent_modifiers(pack)
     case.commands('reload')
     wait_for(lambda: catalog_generation(case.server), lambda value: value > before, timeout=120)
-    for side in ('server', 'client'):
-        case.runtime.install(side)
-    install_observers(case)
+    case.runtime.reinstall()
 
 
 def commit_scenario(case, luck, *, table=CHILD, capture='committed-scenario'):
@@ -379,7 +377,6 @@ def restored_scenario_logs(path, generation, input_key):
 
 
 def run(case, pack, record):
-    install_observers(case)
     record['chest'] = open_chest(case)
     discover_via_gameplay(case)
     pages = record['pages'] = {}
@@ -419,7 +416,6 @@ def run(case, pack, record):
     record['reloadLogs'] = cache_logs(case, 'reload', after=record['initialLogs'])
 
     case.restart_server()
-    install_observers(case)
     open_table(case, CHILD)
     selected_entry(case, 1)
     record['restarted'] = read_selected(case, CHILD, 'FULL', luck=0.75)
@@ -462,7 +458,7 @@ def main(argv=None):
     parser.add_argument('--language', default='zh_cn')
     args = parser.parse_args(argv)
     runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language, loot_fixture=True),
-                      'loot-observation', loot_profile='true')
+                      'loot-observation', loot_profile='true', modules=SCRIPT_MODULES)
     record = dict(name='loot-observation', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     failure = None

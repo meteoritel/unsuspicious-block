@@ -2,11 +2,13 @@
 import json
 
 from . import wiki_scenes
+from .definition import ProbeSpec, ScriptModule
+from .fixtures import WIKI_JOURNAL, fixture_files
+from .runtime import LaunchNeeds, WITH_CLIENT
 from .scenes import move_player, require_blocks
-from .verdicts import wait_for
+from .verdicts import Check, wait_for
 
 
-FIXTURES = (*wiki_scenes.WORKSHOP_FIXTURES, 'data/usb_probe/function/wiki/journal.mcfunction')
 SIZE = [2712, 1620]
 DESERT_TABLE = 'minecraft:archaeology/desert_pyramid'
 RIVER_TABLE = 'unsuspiciousblock:gameplay/panning/river'
@@ -16,10 +18,6 @@ ESCAPE = 256
 
 
 def prepare_journal(case, language):
-    scripts = case.runtime.root / 'tools/probes/scripts'
-    helper = (scripts / 'wiki_journal.js').read_text(encoding='utf-8')
-    case.server.install(helper)
-    case.client.install(helper + '\n' + (scripts / 'simulation.js').read_text(encoding='utf-8'))
     sand = ((21, 100, 0), (22, 100, 0), (23, 100, 0))
     require_blocks(case, *((pos, 'minecraft:suspicious_sand') for pos in sand),
                    ((20, 100, 0), 'minecraft:chest'))
@@ -161,3 +159,14 @@ def journal_screenshot(case):
         if (case.runtime.directory / filename).is_file() and (case.runtime.directory / filename).stat().st_size > 0
     )
     case.check('journal-screens', saved_on_disk, sorted(files.values()), actions=captures)
+
+
+PROBES = {
+    'wiki-journal-screenshot': ProbeSpec(
+        journal_screenshot, 'gui', '考古笔记目录、网格、日志、场景和浮层截图',
+        (Check('journal-screens', '考古笔记素材文件名', '实际保存的 PNG 和帧回执'),),
+        LaunchNeeds(WITH_CLIENT, fixture_files(WIKI_JOURNAL), own_world=True,
+                    own_world_reason='构建独立笔记解锁记录与双语截图素材'), asset=True,
+        modules=(ScriptModule('both', 'scripts/wiki_journal.js'), ScriptModule('client', 'scripts/simulation.js'),),
+    ),
+}

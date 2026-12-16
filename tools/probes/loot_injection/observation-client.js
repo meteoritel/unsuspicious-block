@@ -1,5 +1,4 @@
 Probe.observationPage = function () {
-    // @java static ScenarioClientProbe#observation() -> String
     var state = JSON.parse(String(this.scenarioBridge().observation()));
     if (state !== null) state.screen = this.screenName();
     return state;

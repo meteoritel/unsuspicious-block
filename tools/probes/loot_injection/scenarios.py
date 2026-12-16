@@ -10,6 +10,7 @@ import shutil
 from loot_injection.observation_fixture import GUARDED, blackbox_files
 from loot_injection.packages import FIXTURE, GLM, SOURCE, describe_pack, install_pack, invocation_files, pack_files, write_files
 from probelib.autojs import ProbeError
+from probelib.definition import ScriptModule
 from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, WITH_CLIENT, digest, write_json
 
 
@@ -58,6 +59,7 @@ class Scenario:
     mods: tuple[Path, ...]
     generated: dict
     plan: dict
+    modules: tuple[ScriptModule, ...] = ()
 
     def install(self, args, runtime):
         server = runtime.directory / 'server'
@@ -177,6 +179,39 @@ def _packages(args, expected, needs, fixture_cache):
     return packages, generated
 
 
+def script_modules(expected, *, gui, frequency):
+    """按场景期望推导随会话安装的脚本模块；运行与静态门禁共用这一入口。"""
+    modules = [ScriptModule('server', 'loot_injection/observe.js')]
+    if expected.get('blackboxFixture') or 'linkedModUi' in expected:
+        modules.extend((
+            ScriptModule('server', 'loot_injection/observation-game.js'),
+            ScriptModule('server', 'scripts/loot_ui_inspect.js'),
+            ScriptModule('server', 'loot_injection/observation-relics.js'),
+            ScriptModule('client', 'scripts/catalog_loading.js'),
+            ScriptModule('client', 'scripts/loot_ui_inspect.js'),
+            ScriptModule('client', 'loot_injection/observe-client.js'),
+            ScriptModule('client', 'loot_injection/observation-client.js'),
+            ScriptModule('client', 'loot_injection/observation-relics-client.js'),
+            ScriptModule('client', 'loot_injection/relics-unified.js'),
+        ))
+    elif 'phases' in expected:
+        modules.append(ScriptModule('server', 'loot_injection/compatibility.js'))
+    elif gui:
+        modules.extend((
+            ScriptModule('client', 'scripts/catalog_loading.js'),
+            ScriptModule('client', 'loot_injection/observe-client.js'),
+        ))
+        if any(isinstance(row, dict) and 'revealRemoval' in row for row in expected.values()):
+            modules.append(ScriptModule('client', 'scripts/loot_ui_inspect.js'))
+        if frequency:
+            modules.extend((
+                ScriptModule('server', 'loot_injection/frequency.js'),
+                ScriptModule('client', 'scripts/simulation.js'),
+                ScriptModule('client', 'loot_injection/frequency.js'),
+            ))
+    return tuple(modules)
+
+
 def assemble(args, fixture_cache=None):
     if isinstance(args.scenario, list):
         args.scenario = args.scenario[0] if args.scenario else None
@@ -237,6 +272,7 @@ def assemble(args, fixture_cache=None):
     needs = LaunchNeeds(WITH_CLIENT if gui else ('server',), fixtures, language=args.language,
                         loot_fixture=args.fixture, loot_fixture_datapack_glms=datapack_glms,
                         normal_world=normal_world, tracked_tables=tuple(dict.fromkeys(args.include_table)))
+    modules = script_modules(expected, gui=gui, frequency=frequency)
     packages, generated = _packages(args, expected, needs, {} if fixture_cache is None else fixture_cache)
     phases = list(expected.get('phases', ['initial']))
     if expected.get('blackboxFixture'):
@@ -279,7 +315,7 @@ def assemble(args, fixture_cache=None):
                 cacheMode='warm' if args.probability_cache else 'warm-required' if preset.warm else 'cold',
                 lanes=lanes, observations=observations, tables=list(expected['tables']), inputs=inputs,
                 generatedFiles={name: list(files) for name, files in generated.items()})
-    return Scenario(needs, expected, frequency, mods, generated, plan)
+    return Scenario(needs, expected, frequency, mods, generated, plan, tuple(modules))
 
 
 def render_plan(args):

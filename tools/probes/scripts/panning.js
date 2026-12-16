@@ -2,12 +2,10 @@ Probe.preparePanning = function(variant) {
     if (this.panTarget && !this.panTarget.isRemoved()) this.panTarget.discard();
     if (this.panSecond && !this.panSecond.isRemoved()) this.panSecond.discard();
     this.panSecond = null;
-    // @java static PanningProbe#prepare(ServerPlayer,boolean) -> Entity
     this.panTarget = this.panningBridge().prepare(this.player(), variant === 'water');
     return this.panningState();
 };
 Probe.prepareSecondPanningTarget = function() {
-    // @java static PanningProbe#secondTarget(ServerPlayer) -> Entity
     this.panSecond = this.panningBridge().secondTarget(this.player());
     return this.panningState();
 };
@@ -25,13 +23,11 @@ Probe.panningState = function() {
             new (this.type('net.minecraft.world.phys.AABB'))(-6, 98, -6, 6, 107, 6)).iterator();
     while (drops.hasNext()) { var stack = drops.next().getItem(); if (stack.is(gold)) total += Number(stack.getCount()); }
     result.produced = total;
-    // @java static PanningProbe#state(ServerPlayer,Entity,Entity) -> String
     var state = JSON.parse(String(this.panningBridge().state(player, target, this.panSecond)));
     Object.keys(state).forEach(function(key) { result[key] = state[key]; });
     return result;
 };
 Probe.panningClientState = function() {
-    // @java static PanningClientProbe#state(LivingEntity) -> String
     return JSON.parse(String(this.type('com.meteorite.tools.probe.client.PanningClientProbe').state(this.client().player)));
 };
 Probe.panningClientProgress = function() {
@@ -39,7 +35,6 @@ Probe.panningClientProgress = function() {
     return {unlocked: snapshot.unlocked, claimed: snapshot.claimed, items: snapshot.items};
 };
 Probe.panningClientLogCount = function() {
-    // @java static JournalClientProbe#logCount(ResourceLocation) -> int
     return this.journalBridge().logCount(this.id('unsuspiciousblock:gameplay/panning/river'));
 };
 Probe.cleanPanning = function() {
@@ -50,13 +45,11 @@ Probe.cleanPanning = function() {
     return true;
 };
 Probe.panningGeneration = function() {
-    // @java static PanningProbe#generation(ServerLevel) -> String
     var result = JSON.parse(String(this.panningBridge().generation(this.server().overworld())));
     this.panningExpiry = result.expiry;
     delete result.expiry;
     return result;
 };
 Probe.panningLedgerExpiry = function() {
-    // @java static PanningProbe#expiry(ServerLevel,String) -> String
     return JSON.parse(String(this.panningBridge().expiry(this.server().overworld(), this.panningExpiry)));
 };
