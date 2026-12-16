@@ -12,6 +12,7 @@ from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, re
 
 SCAN_TABLE = 'usb_probe:archaeology/scan'
 LUCK_SIM_TABLE = 'usb_probe:archaeology/luck_sim'
+UI_EVOLUTION_TABLE = 'usb_probe:archaeology/ui_evolution'
 COMPLETE_TABLE = 'usb_probe:archaeology/complete'
 CATALOG_PARENT = 'usb_probe:archaeology/loading_parent'
 CATALOG_CHILD = 'usb_probe:loading_child'
@@ -23,7 +24,8 @@ CATALOG_FIXTURE = {
 
 def journal_snapshot(value):
     history = value['history']
-    return dict(unlocked=value['unlocked'], claimed=value['claimed'], items=value['items'], logs=value['logs'],
+    return dict(unlocked=value['unlocked'], allItemsUnlocked=value.get('allItemsUnlocked', False),
+                claimed=value['claimed'], items=value['items'], logs=value['logs'],
                 history={key: history[key] for key in ('retentionLimit', 'firstUnlock')} if history is not None else None)
 
 
@@ -421,6 +423,11 @@ def ui_form_bodies(case):
     ensure_scanned_table(case, SCAN_TABLE)
     select_probe_table(case, SCAN_TABLE)
     form_bodies(case, SCAN_TABLE)
+
+
+def ui_evolution(case):
+    from .ui_cases import evolution
+    evolution(case, UI_EVOLUTION_TABLE)
 
 
 WIRE_STRESS_TABLE = 'usb_probe:archaeology/wire_stress'

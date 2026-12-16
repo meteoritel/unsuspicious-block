@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "table": "usb_probe:archaeology/ui_evolution",
+  "host": "minecraft:brush"
+}

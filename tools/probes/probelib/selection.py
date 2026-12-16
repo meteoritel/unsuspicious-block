@@ -13,6 +13,8 @@ SCAN = 'data/usb_probe/loot_table/archaeology/scan.json'
 SCAN_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/scan.json'
 LUCK_SIM = 'data/usb_probe/loot_table/archaeology/luck_sim.json'
 LUCK_SIM_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/luck_sim.json'
+UI_EVOLUTION = 'data/usb_probe/loot_table/archaeology/ui_evolution.json'
+UI_EVOLUTION_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/ui_evolution.json'
 COMPLETE = 'data/usb_probe/loot_table/archaeology/complete.json'
 RIVER = 'data/unsuspiciousblock/loot_table/gameplay/panning/river.json'
 TRADES = 'data/usb_probe/merchant_cat_trades/architecture.json'
@@ -148,6 +150,14 @@ CASES = {
     'ui-form-bodies': ProbeSpec(journal_cases.ui_form_bodies, 'gui', '正文输入与保存',
                                 (Check('retention-limit', '提交到界面的固定保留上限', '服务端保留配置'),),
                                 LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
+    'ui-evolution': ProbeSpec(journal_cases.ui_evolution, 'gui', '0.2.0 灯箱命中、只读查询、动态导航、复合滚入与省略提示',
+                              (Check('lightbox-snapshot', '灯箱布局快照转发内容节点并叠加视口裁剪', '活动 Screen 布局节点'),
+                               Check('lightbox-target-gate', '灯箱内重叠热点、滚动条、空白区与上层浮层遮挡的目标判定', 'Screen.isLayoutTarget 与只读命中'),
+                               Check('readonly-no-side-effects', '只读命中、网格批量与 JEI 悬停读取不改动界面状态', '读取前后布局与控件状态'),
+                               Check('dynamic-tab-order', '推荐浮层与场景栏动态按钮的 Tab/Shift+Tab 顺序与视觉顺序一致', '键盘焦点序列与控件几何'),
+                               Check('compound-form-reveal', '复合表单键盘滚入子控件并保持页脚固定', 'UiFormBody 控件布局'),
+                               Check('styled-ellipsis-tooltip', '场景摘要省略时保留完整文案与完整提示', '场景栏控件布局与富提示')),
+                              LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, UI_EVOLUTION, UI_EVOLUTION_ENTRY))),
     'creative-tab': ProbeSpec(cases.creative_tab, 'gui', '创造模式物品栏标签与物品',
                               (Check('creative-tab-visible', '创造栏真实翻页可见本模组标签、名称、图标及物品', 'CreativeModeInventoryScreen 活动页签'),),
                               LaunchNeeds(WITH_CLIENT)),
@@ -194,7 +204,7 @@ CASES = {
 SUITES = {
     'core': ('runtime-artifact', 'scan-take-journal', 'journal-restart', 'panning-settlement', 'cat-player-journey'),
     'journal-catalog': ('journal-catalog-loading', 'simulation-reload'),
-    'journal-ui': ('scan-take-journal', 'journal-viewport', 'ui-member-tree', 'ui-form-bodies'),
+    'journal-ui': ('scan-take-journal', 'journal-viewport', 'ui-member-tree', 'ui-form-bodies', 'ui-evolution'),
     'all': tuple(name for name, spec in CASES.items() if not spec.asset and not spec.manual),
     'assets': tuple(name for name, spec in CASES.items() if spec.asset and not spec.manual),
 }

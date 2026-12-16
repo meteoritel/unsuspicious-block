@@ -5,7 +5,7 @@
         if (screen === null || !(screen instanceof Probe.type('com.meteorite.meteosuikit.api.control.UiScreen')))
             throw new Error('Screen 不支持 kit 布局');
         var result = [], focusType = Probe.type('com.meteorite.meteosuikit.api.input.UiFocusTarget');
-        function visit(values) {
+        function visit(values, depth, parent) {
             var iterator = values.iterator();
             while (iterator.hasNext()) {
                 var node = iterator.next(), rect = node.rect(), clip = node.visibleRect(), target = node.target();
@@ -13,17 +13,20 @@
                 var name = focus ? target.accessibleName() : null;
                 var editor = target instanceof Probe.type('com.meteorite.meteosuikit.api.control.UiTextInput')
                         || target instanceof Probe.type('com.meteorite.meteosuikit.api.control.UiTextArea');
+                var index = result.length;
                 result.push({node: node, view: {
                     key: String(node.key()), kind: String(node.kind()), text: String(node.text().getString()),
                     name: name === null ? '' : String(name.getString()), focused: focus && target.isFocused(),
                     value: editor ? String(target.value()) : null,
-                    enabled: node.enabled(), visible: node.visible(),
+                    enabled: node.enabled(), visible: node.visible(), hasTarget: target !== null,
+                    textWidth: node.textWidth(), textBudget: node.textBudget(), clipped: node.clipped(),
+                    depth: depth, parent: parent,
                     x: rect.x(), y: rect.y(), width: rect.width(), height: rect.height(),
                     clip: {x: clip.x(), y: clip.y(), width: clip.width(), height: clip.height()}}});
-                visit(node.children());
+                visit(node.children(), depth + 1, index);
             }
         }
-        visit(screen.layoutNodes());
+        visit(screen.layoutNodes(), 0, -1);
         return result;
     }
     function selected(selector) {
@@ -142,6 +145,9 @@
         for (var i = 0; i < length; i++) this.key(259);
         return this.text(value);
     };
+    Probe.entries = function() { return entries().map(function(entry) { return entry.view; }); };
+    Probe.findEntry = selected;
+    Probe.pointOf = point;
     Probe.editNumber = function(label, value, actionLabel) {
         var screen = this.client().screen;
         var controlType = this.type('com.meteorite.meteosuikit.api.control.UiControl');
