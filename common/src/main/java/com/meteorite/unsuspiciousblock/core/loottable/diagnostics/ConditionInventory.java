@@ -37,7 +37,8 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
     /** 只保存结构和诊断，不携带组件、实参或玩家状态。 */
     public record Entry(String table, String position, String type, String digest, boolean stable,
                         String origin, String residual, String scope, String reason, String description,
-                        boolean cacheable, boolean dynamic, String admission, String replay) {}
+                        boolean cacheable, boolean dynamic, String admission, String replay,
+                        List<LootModifierDiagnostics.Binding> bindings) {}
 
     /** 冻结表内位置及修改器位置，原始索引在任何分支过滤之前确定。 */
     public static ConditionInventory capture(LootTableSourceSnapshot sources, LootRuleSet rules,
@@ -120,7 +121,7 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
             if (rule.domain().provenance().tier() == RuleProvenance.Tier.OPAQUE_FALLBACK) {
                 entries.add(new Entry(table.toString(), root, "glm", "", false, rule.owner(),
                         "opaque", rule.domain().scope().toString(), "passive_only", "none", false, false,
-                        "not_applicable", "no_isolation"));
+                        "not_applicable", "no_isolation", List.of()));
             }
             conditions(rule.conditions(), root);
             var branches = rule.domain().branches().branches();
@@ -175,7 +176,8 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
                     semantic == null ? reason : semantic.residual().name(),
                     semantic == null ? "unrestricted" : semantic.scope().toString(),
                     reason, description, semantic != null && semantic.cacheable(),
-                    semantic != null && semantic.stateToken() != null, admission(condition), "not_applicable");
+                    semantic != null && semantic.stateToken() != null, admission(condition), "not_applicable",
+                    rules.conditionBindings(condition));
             entries.add(entry);
             if (identity.semantic() && rules.admission(condition) instanceof ConditionAdmission.Allowed) {
                 sites.computeIfAbsent(condition, ignored -> new ArrayList<>()).add(entry);

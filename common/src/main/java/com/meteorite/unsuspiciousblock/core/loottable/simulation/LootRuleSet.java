@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
 import java.util.HashSet;
 import net.minecraft.core.component.DataComponentMap;
 import java.util.HashMap;
@@ -345,6 +346,11 @@ public final class LootRuleSet {
     public List<LootConditionInfo> analyzeConditions(List<LootItemCondition> conditions, String position) {
         return LootConditionHandlers.analyzeAll(conditions, ops, descriptions, position,
                 sources.predicateReferences(), this::resolvedCondition);
+    }
+
+    /** 与本代条件语义配套的候选轨迹，供条件清单冻结。 */
+    public List<Binding> conditionBindings(LootItemCondition condition) {
+        return capture.conditionBindings(condition);
     }
 
     /** 已加载的声明来源与迁移所需的字段路径。 */

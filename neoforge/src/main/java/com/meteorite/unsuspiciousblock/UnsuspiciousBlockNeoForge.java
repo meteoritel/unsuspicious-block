@@ -244,7 +244,9 @@ public class UnsuspiciousBlockNeoForge {
         // 在 common init 前设置平台注册的 LootItemConditionType，供 ToolEnchantmentCondition 运行时使用
         UnsuspiciousBlockCommon.init(TOOL_ENCHANTMENT_TYPE, LOOT_WORLD_TYPE);
         NeoForgeEnchantmentEventAdapter.register();
-        RelicsLootCompatibility.register();
+        if (Services.PLATFORM.isModLoaded(RelicsLootCompatibility.MOD)) {
+            RelicsLootCompatibility.register();
+        }
 
         container.registerConfig(ModConfig.Type.COMMON, NeoForgeSpiritCatConfig.COMMON_CONFIG_SPEC);
         container.registerConfig(ModConfig.Type.SERVER, NeoForgePanningConfig.SERVER_CONFIG_SPEC,

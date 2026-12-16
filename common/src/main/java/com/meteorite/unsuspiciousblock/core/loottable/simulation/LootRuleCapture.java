@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
 import net.minecraft.server.packs.resources.ResourceManager;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
@@ -41,6 +42,11 @@ public final class LootRuleCapture {
         /** 由当前资源代的提供方判定试探许可。 */
         default ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
             return ConditionAdmission.Blocked.UNDECLARED;
+        }
+
+        /** 只读已解析的候选轨迹，不触发新的提供方调用。 */
+        default List<Binding> conditionBindings(LootItemCondition condition) {
+            return List.of();
         }
 
         /** 仅检查影响指定活跃表集合的已编译修改器是否存在输入变动。 */
@@ -111,6 +117,10 @@ public final class LootRuleCapture {
 
     ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         return provider.admission(condition, ops);
+    }
+
+    List<Binding> conditionBindings(LootItemCondition condition) {
+        return provider.conditionBindings(condition);
     }
 
     /** 仅在服务端线程调用：仅刷新影响指定活跃表集合且输入变动的修改器。 */

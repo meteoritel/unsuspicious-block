@@ -1874,6 +1874,7 @@
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.slot": "[%s] %s · type=%s · Tier %s (%s) · source=%s · semantic=%s · L2 cacheable=%s · resolved=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.scope": "Phase 0 scope=%s · outer chance upper bound=%s · conditions=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.codec": "DIRECT_CODEC digest=%s · length=%s · preview: %s",
+  "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.binding": "Binding %s · source=%s · layer=%s · semanticVersion=%s · decision=%s · reason=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.diagnostic": "Parse diagnostic: %s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.profile": "Runtime profile %s · type=%s · steps=%s · hosts=%s · queries=%s · operations=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.out_of_band": "Out-of-band events=%s · changes=%s",

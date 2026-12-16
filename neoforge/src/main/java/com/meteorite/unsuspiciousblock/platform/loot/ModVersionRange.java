@@ -23,18 +23,26 @@ final class ModVersionRange {
 
     /** 使用 Maven 区间的端点语法与 SemVer 的版本顺序，构建元数据不参与排序。 */
     static void require(String modId, @Nullable String range, @Nullable String exact) {
-        if (range == null && exact == null) return;
-        if (range != null && exact != null) throw new IllegalArgumentException("Use mod_version or mod_version_range");
-        String actual = installed(modId);
-        String expected = range == null ? exact : range;
-        if (actual == null || !(range == null ? actual.equals(exact) : contains(range, Version.parse(actual)))) {
-            throw new IllegalArgumentException(modId + " version " + actual + " does not match " + expected);
+        String mismatch = mismatch(modId, range, exact);
+        if (mismatch != null) {
+            throw new IllegalArgumentException(mismatch);
         }
     }
 
-    private static boolean contains(String range, Version version) {
-        range = range.strip();
-        if (!range.startsWith("[") && !range.startsWith("(")) return version.compareTo(Version.parse(range)) == 0;
+    static @Nullable String mismatch(String modId, @Nullable String range, @Nullable String exact) {
+        if (range == null && exact == null) return null;
+        if (range != null && exact != null) throw new IllegalArgumentException("Use mod_version or mod_version_range");
+        String actual = installed(modId);
+        String expected = range == null ? exact : range;
+        boolean matches = range == null ? exact.equals(actual) : contains(range, actual == null ? null : Version.parse(actual));
+        return matches ? null : modId + " version " + actual + " does not match " + expected;
+    }
+
+    private static boolean contains(String raw, @Nullable Version version) {
+        String range = raw.strip();
+        if (!range.startsWith("[") && !range.startsWith("(")) {
+            return Version.parse(range).equals(version);
+        }
         var interval = INTERVAL.matcher(range);
         boolean matches = false;
         int start = 0;
@@ -49,7 +57,7 @@ final class ModVersionRange {
                 if (lower.isEmpty() || !includesLower || !includesUpper) {
                     throw new IllegalArgumentException("Invalid exact mod_version_range: " + range);
                 }
-                matches |= version.compareTo(Version.parse(lower)) == 0;
+                matches |= Version.parse(lower).equals(version);
             } else {
                 Version low = lower.isEmpty() ? null : Version.parse(lower);
                 Version high = upper.isEmpty() ? null : Version.parse(upper);
@@ -58,7 +66,7 @@ final class ModVersionRange {
                         || low.compareTo(high) == 0 && !(includesLower && includesUpper)))) {
                     throw new IllegalArgumentException("Invalid mod_version_range bounds: " + range);
                 }
-                matches |= (low == null || version.compareTo(low) > 0 || includesLower && version.compareTo(low) == 0)
+                matches |= version != null && (low == null || version.compareTo(low) > 0 || includesLower && version.compareTo(low) == 0)
                         && (high == null || version.compareTo(high) < 0 || includesUpper && version.compareTo(high) == 0);
             }
             start = interval.end();

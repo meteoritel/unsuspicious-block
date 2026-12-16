@@ -179,6 +179,12 @@ public final class JournalCatalogCommand {
             source.sendSuccess(() -> Component.translatable(KEY + "glm.inspect.codec", digest,
                     slot.canonicalCodecJson().length(), preview), false);
         }
+        for (var binding : slot.bindings()) {
+            source.sendSuccess(() -> Component.translatable(KEY + "glm.inspect.binding", binding.kind(), binding.source(),
+                    binding.layer() == null ? "-" : binding.layer(),
+                    binding.semanticVersion() == null ? "-" : binding.semanticVersion(), binding.decision(),
+                    binding.reason() == null ? "-" : binding.reason()), false);
+        }
         for (String diagnostic : slot.diagnostics()) {
             source.sendSuccess(() -> Component.translatable(KEY + "glm.inspect.diagnostic", diagnostic), false);
         }

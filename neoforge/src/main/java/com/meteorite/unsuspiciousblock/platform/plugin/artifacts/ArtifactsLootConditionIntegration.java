@@ -24,7 +24,7 @@ public final class ArtifactsLootConditionIntegration implements Runnable {
                 ArtifactsLootConditions.CONFIG_CHANCE, ArtifactsLootConditions.APRIL_FOOLS)) {
             var id = ResourceLocation.fromNamespaceAndPath(ArtifactsLootConditions.MOD_ID, path);
             var target = new Target(id, "usb:artifacts/" + path, SEMANTIC_VERSION, VERSION_RANGE);
-            LootSemanticsRegistry.registerCondition(new Provider(target));
+            LootSemanticsRegistry.Builtins.condition(new Provider(target));
         }
     }
 

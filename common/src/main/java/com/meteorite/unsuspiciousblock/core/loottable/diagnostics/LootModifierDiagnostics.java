@@ -11,8 +11,13 @@ import java.util.List;
 public final class LootModifierDiagnostics {
     private LootModifierDiagnostics() {}
 
-    /** 同一活跃槽位的候选绑定。状态仅含公开来源和固定原因码。 */
-    public record Binding(String kind, String source, String decision) {}
+    /** 单个候选的实际裁决。非 SPI 来源可省略层级、语义版本与原因。 */
+    public record Binding(String kind, String source, String decision, @Nullable String layer,
+                          @Nullable String semanticVersion, @Nullable String reason) {
+        public Binding(String kind, String source, String decision) {
+            this(kind, source, decision, null, null, null);
+        }
+    }
 
     /** 单个有序 GLM 槽位的只读事实。 */
     public record Slot(int index, ResourceLocation modifierId, @Nullable ResourceLocation codecTypeId,

@@ -28,6 +28,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootModifierSemanticsProvider;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.Entry;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.Layer;
+import com.meteorite.unsuspiciousblock.platform.loot.LootSpiSelection.Attempt;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.ActiveLootModifierAccess;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess;
@@ -184,6 +187,11 @@ public final class NeoForgeLootPipeline {
         @Override
         public ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
             return conditions.sampling(condition, ops);
+        }
+
+        @Override
+        public List<Binding> conditionBindings(LootItemCondition condition) {
+            return conditions.bindings(condition);
         }
 
         @Override
@@ -387,9 +395,9 @@ public final class NeoForgeLootPipeline {
         if (type != null && type.failure() != null) diagnostics.add(diagnostic(slot, null, "codec_type", type.failure()));
         var outer = phase.conditions();
         var dependencies = new ArrayList<>(phase.dependencies());
-        var bindings = new ArrayList<Binding>();
+        var bindings = new ArrayList<>(generation.spi().discoveryFailures());
         var base = chooseBase(slot, phase, codecType, owner, diagnostics, bindings);
-        Domain domain = Objects.requireNonNull(base.domain());
+        Domain domain = base.domain();
         if (!phase.scope().isEmpty()) {
             boolean applied = false;
             try {
@@ -421,6 +429,7 @@ public final class NeoForgeLootPipeline {
         var tokens = new ArrayList<>(domain.stateTokens());
         boolean cacheable = domain.cacheable();
         for (var dependency : dependencies.stream().distinct().toList()) {
+            bindings.addAll(dependency.bindings());
             for (String message : dependency.diagnostics()) diagnostics.add(diagnostic(slot, codecType, "condition", message));
             var result = dependency.result();
             if (result == null) continue;
@@ -430,11 +439,14 @@ public final class NeoForgeLootPipeline {
         String digest = encoding == null || encoding.digest() == null ? domain.codecDigest() : encoding.digest();
         var published = new Domain(domain.provenance(), phase.scope().intersect(domain.scope()), domain.branches(),
                 digest, tokens, cacheable);
-        var rule = new LootModifierRule(slot.id(), owner, outer, published, diagnostics,
-                personalRule(slot, codecType, diagnostics));
+        var publicSpi = base.owner();
+        var lastLayer = publicSpi == null ? Layer.BUILTIN_FALLBACK : publicSpi.layer();
+        var personal = personalRule(slot, codecType, lastLayer, diagnostics, bindings);
+        var rule = new LootModifierRule(slot.id(), owner, outer, published, diagnostics, personal);
         var snapshot = new SlotSnapshot(slot.index(), slot.id(), codecType, published.provenance(), phase.scope(),
                 digest, encoding == null ? null : encoding.canonical(), diagnostics);
-        return new ResolvedSlot(rule, snapshot, List.copyOf(dependencies), base.provider(), domain.stateTokens(), List.copyOf(bindings));
+        return new ResolvedSlot(rule, snapshot, List.copyOf(dependencies),
+                publicSpi == null ? null : publicSpi.provider(), domain.stateTokens(), List.copyOf(bindings));
     }
 
     private BaseRule chooseBase(Slot slot, NeoForgeLootOuterConditions phase, @Nullable ResourceLocation type,
@@ -445,19 +457,25 @@ public final class NeoForgeLootPipeline {
         }
         var direct = NeoForgeLootBuiltins.read(generation.context().server(), slot.modifier());
         String builtinSource = Objects.toString(type, slot.id().toString());
-        var selected = direct == null ? spi(slot, type, diagnostics)
-                : new BaseRule(builtIn(builtinSource, direct), null);
-        Domain domain = selected.domain();
+        Domain domain = null;
+        Entry<LootModifierSemanticsProvider> publicSpi = null;
         if (direct != null) {
+            domain = builtIn(builtinSource, direct);
             bindings.add(new Binding("builtin", builtinSource, "selected"));
         }
         if (type != null) {
             var providers = generation.spi().modifiers().getOrDefault(type, List.of());
-            for (var entry : providers) {
-                String decision = selected.provider() == entry.provider() ? "selected" : "declined";
-                if (providers.size() > 1) decision = "conflict";
-                if (direct != null) decision = "higher_tier";
-                bindings.add(new Binding("spi", entry.target().sourceId(), decision));
+            if (direct != null) {
+                for (var entry : providers) {
+                    bindings.add(entry.binding("higher_tier", "builtin"));
+                }
+            } else if (!providers.isEmpty()) {
+                var selection = LootSpiSelection.select(providers, Layer.BUILTIN_FALLBACK,
+                        provider -> provider.unsupportedReason(slot.modifier(), generation.context()),
+                        entry -> bindModifier(slot, entry));
+                publishSelection(slot, type, selection, diagnostics, bindings);
+                domain = selection.value();
+                publicSpi = selection.owner();
             }
 
             boolean tryTemplate = domain == null;
@@ -483,7 +501,7 @@ public final class NeoForgeLootPipeline {
         audit(bindings, "standalone", generation.declarations().candidates(slot.id(), "standalone"),
                 decision(tryStandalone, domain));
         if (domain != null) {
-            return new BaseRule(domain, selected.provider());
+            return new BaseRule(domain, publicSpi);
         }
 
         String version = ModVersionRange.installed(owner);
@@ -511,8 +529,8 @@ public final class NeoForgeLootPipeline {
         }
     }
 
-    private @Nullable PersonalBinding personalRule(Slot slot, @Nullable ResourceLocation type,
-                                                    List<Diagnostic> diagnostics) {
+    private @Nullable PersonalBinding personalRule(Slot slot, @Nullable ResourceLocation type, Layer lastLayer,
+                                                    List<Diagnostic> diagnostics, List<Binding> bindings) {
         if (type == null) {
             return null;
         }
@@ -520,52 +538,44 @@ public final class NeoForgeLootPipeline {
         if (entries.isEmpty()) {
             return null;
         }
-        if (entries.size() > 1) {
-            diagnostics.add(diagnostic(slot, type, "personal", "Conflicting personal loot providers"));
+        var context = generation.context();
+        var selection = LootSpiSelection.select(entries, lastLayer,
+                provider -> provider.personalUnsupportedReason(slot.modifier(), context),
+                entry -> new Attempt<>(entry.provider().bindPersonal(slot.id(), slot.modifier(), context), null));
+        publishSelection(slot, type, selection, diagnostics, bindings);
+        if (selection.owner() == null) {
             return null;
         }
-        var entry = entries.getFirst();
-        try {
-            ModVersionRange.require(type.getNamespace(), entry.target().modVersionRange(), null);
-            var rule = entry.provider().bind(slot.id());
-            var provenance = new RuleProvenance(Tier.SPI, entry.target().sourceId(), entry.target().semanticVersion());
-            return rule == null ? null : new PersonalBinding(provenance, rule);
-        } catch (RuntimeException | LinkageError | AssertionError failure) {
-            diagnostics.add(diagnostic(slot, type, "personal", entry.target().sourceId() + ": " + failure));
-            return null;
-        }
+        var target = selection.owner().target();
+        var provenance = new RuleProvenance(Tier.SPI, target.sourceId(), target.semanticVersion());
+        return new PersonalBinding(provenance, Objects.requireNonNull(selection.value()));
     }
 
-    private BaseRule spi(Slot slot, @Nullable ResourceLocation type, List<Diagnostic> diagnostics) {
-        if (type == null) return BaseRule.EMPTY;
-        var entries = generation.spi().modifiers().getOrDefault(type, List.of());
-        if (entries.isEmpty()) return BaseRule.EMPTY;
-        if (entries.size() > 1) {
-            diagnostics.add(diagnostic(slot, type, "spi", "Conflicting modifier SPI providers"));
-            return BaseRule.EMPTY;
+    private Attempt<Domain> bindModifier(Slot slot, Entry<LootModifierSemanticsProvider> entry) {
+        var resolution = entry.provider().resolve(slot.id(), slot.modifier(), slot.codec()::copyJson, generation.context());
+        var domain = resolution.domain();
+        if (domain == null) {
+            return new Attempt<>(null, resolution.diagnostic());
         }
-        var entry = entries.getFirst();
-        var provider = entry.provider();
+        var tokens = new ArrayList<>(domain.stateTokens());
+        tokens.addAll(resolution.stateTokens());
         var target = entry.target();
-        try {
-            ModVersionRange.require(type.getNamespace(), target.modVersionRange(), null);
-            String reason = provider.unsupportedReason(slot.modifier(), generation.context());
-            if (reason != null) throw new IllegalArgumentException(reason);
-            var resolution = provider.resolve(slot.id(), slot.modifier(), slot.codec()::copyJson, generation.context());
-            if (resolution.diagnostic() != null) diagnostics.add(diagnostic(slot, type, "spi", resolution.diagnostic()));
-            var domain = resolution.domain();
-            if (domain == null) {
-                if (resolution.diagnostic() == null) diagnostics.add(diagnostic(slot, type, "spi", "Provider declined"));
-                return BaseRule.EMPTY;
+        var provenance = new RuleProvenance(Tier.SPI, target.sourceId(), target.semanticVersion());
+        var bound = new Domain(provenance, domain.scope(), domain.branches(), domain.codecDigest(), tokens, domain.cacheable());
+        return new Attempt<>(bound, resolution.diagnostic());
+    }
+
+    private static void publishSelection(Slot slot, ResourceLocation type, LootSpiSelection<?, ?> selection,
+                                         List<Diagnostic> diagnostics, List<Binding> bindings) {
+        bindings.addAll(selection.bindings());
+        for (var binding : selection.bindings()) {
+            switch (binding.decision()) {
+                case "failed", "conflict", "declined", "selected" -> {
+                    if (binding.reason() != null) {
+                        diagnostics.add(diagnostic(slot, type, binding.kind(), binding.source() + ": " + binding.reason()));
+                    }
+                }
             }
-            var tokens = new ArrayList<>(domain.stateTokens());
-            tokens.addAll(resolution.stateTokens());
-            var provenance = new RuleProvenance(Tier.SPI, target.sourceId(), target.semanticVersion());
-            return new BaseRule(new Domain(provenance, domain.scope(), domain.branches(), domain.codecDigest(),
-                    tokens, domain.cacheable()), provider);
-        } catch (RuntimeException | LinkageError | AssertionError failure) {
-            diagnostics.add(diagnostic(slot, type, "spi", target.sourceId() + ": " + failure));
-            return BaseRule.EMPTY;
         }
     }
 
@@ -630,7 +640,5 @@ public final class NeoForgeLootPipeline {
     private record Generation(AnalysisContext context, LootSemanticsRegistry.Snapshot spi,
                               List<Slot> slots, NeoForgeLootTypeTemplates templates, LootRuleDeclarations declarations) {}
 
-    private record BaseRule(@Nullable Domain domain, @Nullable LootModifierSemanticsProvider provider) {
-        private static final BaseRule EMPTY = new BaseRule(null, null);
-    }
+    private record BaseRule(Domain domain, @Nullable Entry<LootModifierSemanticsProvider> owner) {}
 }

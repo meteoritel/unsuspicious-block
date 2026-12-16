@@ -24,7 +24,8 @@ import java.util.function.Supplier;
 
 /** 空装的公共槽没有列表效果。Greed 的能力读取可能初始化组件，装备场景保留不可读状态。 */
 final class GreedLootCompatibility implements LootModifierSemanticsProvider, PersonalLootProvider, PersonalLootRule.Reader {
-    private static final Target TARGET = RelicsLootCompatibility.target("greed_loot");
+    private static final String GREED_VERSION = "[0.12.8]";
+    private static final Target TARGET = RelicsLootCompatibility.target("greed_loot", GREED_VERSION);
     private static final String KEY = "screen.unsuspiciousblock.archaeology_journal.simulation.personal.relics.greed";
     private static final EquipmentRequirement RING = new EquipmentRequirement(EquipmentRequirement.CURIOS,
             ResourceLocation.fromNamespaceAndPath(RelicsLootCompatibility.MOD, "ring_of_the_seven_deadly_sins"),

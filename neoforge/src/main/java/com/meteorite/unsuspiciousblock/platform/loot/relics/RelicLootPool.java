@@ -2,11 +2,13 @@ package com.meteorite.unsuspiciousblock.platform.loot.relics;
 
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootConditionSemantics;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,20 +42,67 @@ record RelicLootPool(double chance, List<Ticket> tickets) {
         }
     }
 
-    static RelicLootPool capture(MinecraftServer server) {
-        if (!server.isSameThread()) throw new IllegalStateException("Relics pool needs the server thread");
-        try {
-            Object config = Class.forName(CONFIG).getField("LOOT_CONFIG").get(null);
-            double chance = (double) config.getClass().getMethod("getRelicGenChance").invoke(config);
-            if (!Double.isFinite(chance)) throw new IllegalArgumentException("Invalid relic generation chance");
-            var entries = (List<?>) Class.forName(MODIFIER).getField("LOOT_ENTRIES").get(null);
+    record Snapshot(long revision, Object[] identities, RelicLootPool pool, DynamicStateToken token) {
+        boolean matches(long currentRevision, double chance, List<?> entries) {
+            if (revision != currentRevision || identities.length != entries.size()
+                    || Double.doubleToRawLongBits(chance) != Double.doubleToRawLongBits(pool.chance())) {
+                return false;
+            }
+            int index = 0;
+            for (Object entry : entries) {
+                if (entry != identities[index++]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /** 只在通过版本检查后打开反射句柄。失败时保留上一次完整快照。 */
+    static final class Reader {
+        private Access access;
+        private Snapshot last;
+
+        Snapshot capture(MinecraftServer server) {
+            if (!server.isSameThread()) {
+                throw new IllegalStateException("Relics pool needs the server thread");
+            }
+            try {
+                if (access == null) {
+                    access = Access.open();
+                }
+                long revision = NeoForgeLootConditionSemantics.configRevision();
+                double chance = (double) access.chance.invoke(access.config.get(null));
+                var entries = (List<?>) access.entries.get(null);
+                if (last != null && last.matches(revision, chance, entries)) {
+                    return last;
+                }
+                if (!Double.isFinite(chance)) {
+                    throw new IllegalArgumentException("Invalid relic generation chance");
+                }
+                Object[] identities = entries.toArray();
+                var pool = access.decode(chance, identities);
+                last = new Snapshot(revision, identities, pool, pool.token());
+                return last;
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException("Relics read-only API unavailable: " + failure, failure);
+            }
+        }
+    }
+
+    private record Access(Field config, Method chance, Field entries, Class<?> type, Method item, Method weight,
+                          Method tables, Method dimensions, Method biomes) {
+        static Access open() throws ReflectiveOperationException {
+            var config = Class.forName(CONFIG).getField("LOOT_CONFIG");
+            var chance = config.get(null).getClass().getMethod("getRelicGenChance");
+            var entries = Class.forName(MODIFIER).getField("LOOT_ENTRIES");
             var type = Class.forName(MODIFIER + "$LootEntryCache");
-            Method item = type.getMethod("getItem");
-            Method weight = type.getMethod("getWeight");
-            Method tables = type.getMethod("getTables");
-            Method dimensions = type.getMethod("getDimensions");
-            Method biomes = type.getMethod("getBiomes");
-            var tickets = new ArrayList<Ticket>(entries.size());
+            return new Access(config, chance, entries, type, type.getMethod("getItem"), type.getMethod("getWeight"),
+                    type.getMethod("getTables"), type.getMethod("getDimensions"), type.getMethod("getBiomes"));
+        }
+
+        RelicLootPool decode(double probability, Object[] entries) throws ReflectiveOperationException {
+            var tickets = new ArrayList<Ticket>(entries.length);
             for (Object entry : entries) {
                 if (entry.getClass() != type) throw new IllegalArgumentException("Unexpected Relics loot entry");
                 Item relic = (Item) item.invoke(entry);
@@ -64,9 +113,7 @@ record RelicLootPool(double chance, List<Ticket> tickets) {
                 tickets.add(new Ticket(relic, value, filters(tables, entry), filters(dimensions, entry),
                         filters(biomes, entry)));
             }
-            return new RelicLootPool(chance, List.copyOf(tickets));
-        } catch (ReflectiveOperationException failure) {
-            throw new IllegalStateException("Relics read-only API unavailable: " + failure, failure);
+            return new RelicLootPool(probability, List.copyOf(tickets));
         }
     }
 
@@ -74,7 +121,7 @@ record RelicLootPool(double chance, List<Ticket> tickets) {
         return ((List<?>) getter.invoke(entry)).stream().map(Filter::decode).toList();
     }
 
-    DynamicStateToken token() {
+    private DynamicStateToken token() {
         var digest = LootCacheDigest.of(out -> {
             out.text(Double.toHexString(chance));
             out.integer(tickets.size());

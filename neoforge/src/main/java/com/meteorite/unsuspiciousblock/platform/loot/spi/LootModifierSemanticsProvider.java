@@ -15,7 +15,7 @@ public interface LootModifierSemanticsProvider {
     /** 返回匹配的 Codec 类型、提供方标识和语义版本，用于诊断与缓存。 */
     LootSemanticsRegistry.Target target();
 
-    /** 公开能力不足时返回原因，解析管线随即交由数据模板接手。 */
+    /** 公开能力不足时返回原因，该实例不参与同层裁决。 */
     @SuppressWarnings("unused") // 由需要核对公开能力的提供方消费。
     default @Nullable String unsupportedReason(IGlobalLootModifier modifier, LootSemanticsRegistry.AnalysisContext context) {
         return null;

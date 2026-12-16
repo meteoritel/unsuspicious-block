@@ -1874,6 +1874,7 @@
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.slot": "[%s] %s · 类型=%s · Tier %s（%s）· 来源=%s · 语义版本=%s · 可写入 L2=%s · 已解析=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.scope": "Phase 0 表域=%s · 外层概率上界=%s · 条件=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.codec": "DIRECT_CODEC 摘要=%s · 长度=%s · 预览：%s",
+  "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.binding": "绑定 %s · 来源=%s · 层级=%s · 语义版本=%s · 裁决=%s · 原因=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.diagnostic": "解析诊断：%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.profile": "运行期画像 %s · 类型=%s · 步数=%s · 宿主表=%s · 查询表=%s · 操作=%s",
   "command.unsuspiciousblock.usb.journal.catalog.glm.inspect.out_of_band": "调度外围 (OUT_OF_BAND) 事件=%s · 变化=%s",

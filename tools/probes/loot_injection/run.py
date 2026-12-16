@@ -769,7 +769,11 @@ def inspect_explanations(runtime, server, result, expectations):
             raise AssertionError(f'{table} 移除归因异常 {removals!r}')
         for modifier, selected in wanted.get('bindings', {}).items():
             slot, = [row for row in report['ordered_modifier'] if row['id'] == modifier]
-            if {row['kind']: row['decision'] for row in slot['bindings']} != selected:
+            decisions = {}
+            for binding in slot['bindings']:
+                decisions.setdefault(binding['kind'], []).append(binding['decision'])
+            if decisions.keys() != selected.keys() or any(
+                    expected_decision not in decisions[kind] for kind, expected_decision in selected.items()):
                 raise AssertionError(f'{table} 绑定决策异常 {slot!r}')
         if sorted(row['type'] for row in report['drafts']) != wanted.get('drafts', []) or any(
                 row.get('_review_required') is not True or not row['_observed_fields'] for row in report['drafts']):

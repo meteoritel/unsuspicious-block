@@ -14,6 +14,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmiss
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootConditionSemanticsProvider;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.Layer;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,7 +27,6 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -42,7 +44,8 @@ public final class NeoForgeLootConditionSemantics {
     private static final AtomicLong CONFIG_REVISION = new AtomicLong();
 
     private final AnalysisContext context;
-    private final ConditionTrust trust = ConditionTrust.load();
+    private final ConditionTrust trust;
+    private final Map<LootItemCondition, LootSpiSelection<LootConditionSemanticsProvider, AnalysisContext>> owners;
     private final LootSemanticsRegistry.Snapshot spi;
     private final LootConditionDescriptions descriptions;
     private final Map<LootItemCondition, Resolved> resolved = Collections.synchronizedMap(new IdentityHashMap<>());
@@ -55,6 +58,16 @@ public final class NeoForgeLootConditionSemantics {
         this.context = context;
         this.spi = spi;
         this.descriptions = descriptions;
+        trust = ConditionTrust.load();
+        owners = Collections.synchronizedMap(new IdentityHashMap<>());
+    }
+
+    private NeoForgeLootConditionSemantics(NeoForgeLootConditionSemantics previous) {
+        context = previous.context;
+        spi = previous.spi;
+        descriptions = previous.descriptions;
+        trust = previous.trust;
+        owners = previous.owners;
     }
 
     /** 捕获本轮数据包及 SPI，供平台绑定器在同一服务端资源代复用。 */
@@ -78,7 +91,8 @@ public final class NeoForgeLootConditionSemantics {
         CONFIG_REVISION.incrementAndGet();
     }
 
-    static long configRevision() {
+    /** 只读联动据此判断是否需要重新捕获配置。 */
+    public static long configRevision() {
         return CONFIG_REVISION.get();
     }
 
@@ -96,38 +110,29 @@ public final class NeoForgeLootConditionSemantics {
 
     /** 匹配当前代次唯一且版本相容的试验提供方。 */
     ConditionAdmission sampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        if (id == null) {
-            return ConditionAdmission.Blocked.FAILED;
+        var bound = resolve(condition, ops);
+        var selection = owners.get(condition);
+        if (selection == null) return ConditionAdmission.Blocked.UNDECLARED;
+        if (selection.problem() == LootSpiSelection.Problem.CONFLICT) return ConditionAdmission.Blocked.CONFLICT;
+        if (selection.problem() == LootSpiSelection.Problem.FAILED) return ConditionAdmission.Blocked.FAILED;
+        if (bound.result() != null) {
+            return bound.result().reason().equals("spi_binding_failed")
+                    ? ConditionAdmission.Blocked.FAILED : ConditionAdmission.Blocked.STATIC;
         }
-        var entries = spi.conditions().getOrDefault(id, List.of());
-        if (entries.isEmpty()) {
-            return ConditionAdmission.Blocked.UNDECLARED;
-        }
-        if (entries.size() > 1) {
-            return ConditionAdmission.Blocked.CONFLICT;
-        }
-        var entry = entries.getFirst();
+        var entry = selection.owner();
+        if (entry == null) return ConditionAdmission.Blocked.UNDECLARED;
         var target = entry.target();
-        if (!trust.permits(target)) {
-            return ConditionAdmission.Blocked.UNTRUSTED;
-        }
+        if (!trust.permits(target)) return ConditionAdmission.Blocked.UNTRUSTED;
+        var analysis = Objects.requireNonNull(selection.value());
         try {
-            ModVersionRange.require(id.getNamespace(), target.modVersionRange(), null);
-            var analysis = new AnalysisContext(context.server(), ops);
-            if (entry.provider().unsupportedReason(condition, analysis) != null) {
-                return ConditionAdmission.Blocked.UNDECLARED;
-            }
             if (entry.provider().deniesSampling(condition, analysis)) {
                 return ConditionAdmission.Blocked.DENIED;
             }
             var contract = entry.provider().sampling(condition, analysis);
-            if (contract == null) {
-                return ConditionAdmission.Blocked.UNDECLARED;
-            }
+            if (contract == null) return ConditionAdmission.Blocked.UNDECLARED;
             return new ConditionAdmission.Allowed(target.sourceId(), target.semanticVersion(), contract);
         } catch (RuntimeException | LinkageError | AssertionError failure) {
-            Constants.LOG.debug("{}Cannot bind loot condition trial for {}", Constants.LOG_TAG, id, failure);
+            Constants.LOG.debug("{}Cannot bind loot condition trial for {}", Constants.LOG_TAG, target.typeId(), failure);
             return ConditionAdmission.Blocked.FAILED;
         }
     }
@@ -148,19 +153,20 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     NeoForgeLootConditionSemantics freshSnapshot() {
-        return new NeoForgeLootConditionSemantics(context, spi, descriptions);
+        return new NeoForgeLootConditionSemantics(this);
     }
 
     Resolved resolve(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        if (ops != context.ops()) {
-            var existing = resolved.get(condition);
-            return existing == null ? bind(condition, ops) : existing;
-        }
         return resolved.computeIfAbsent(condition, key -> bind(key, ops));
     }
 
+    List<Binding> bindings(LootItemCondition condition) {
+        var bound = resolved.get(condition);
+        return bound == null ? List.of() : bound.bindings();
+    }
+
     private Resolved bind(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        List<String> diagnostics = new ArrayList<>();
+        List<Binding> bindings = List.of();
         var table = tableId(condition);
         if (table != null) {
             var scope = new TableScope.ExactTables(Set.of(table));
@@ -183,43 +189,47 @@ public final class NeoForgeLootConditionSemantics {
                     description, null, false), List.of(), null, null);
         }
         var entries = spi.conditions().getOrDefault(id, List.of());
-        if (entries.size() > 1) {
-            var providers = entries.stream().map(entry -> entry.target().sourceId()).sorted().toList();
-            return unresolved("spi_conflict", String.join(",", providers));
-        }
-        if (entries.size() == 1) {
-            var entry = entries.getFirst();
-            var provider = entry.provider();
-            try {
-                ModVersionRange.require(id.getNamespace(), entry.target().modVersionRange(), null);
-                var analysis = ops == context.ops() ? context : new AnalysisContext(context.server(), ops);
-                String reason = provider.unsupportedReason(condition, analysis);
-                if (reason != null) {
-                    diagnostics.add("Condition SPI unsupported " + id);
+        if (!entries.isEmpty()) {
+            var analysis = ops == context.ops() ? context : new AnalysisContext(context.server(), ops);
+            // 静态语义可随输入刷新，试探归属在整个资源代内保持不变。
+            var selection = owners.computeIfAbsent(condition, key -> LootSpiSelection.select(entries,
+                    Layer.BUILTIN_FALLBACK, provider -> provider.unsupportedReason(key, analysis),
+                    entry -> new LootSpiSelection.Attempt<>(analysis, null)));
+            bindings = selection.bindings();
+            if (selection.problem() != null) {
+                return unresolved(selection.problem(), bindings);
+            }
+            var entry = selection.owner();
+            if (entry != null) {
+                try {
+                    var result = entry.provider().resolve(condition, Objects.requireNonNull(selection.value()));
+                    if (result != null) {
+                        var token = result.stateToken();
+                        String origin = "spi:" + entry.target().sourceId() + "@" + entry.target().semanticVersion();
+                        return new Resolved(result.attributed(origin, "matched"), List.of(),
+                                token == null ? null : () -> entry.provider().currentState(token), null, bindings);
+                    }
+                    bindings = selection.ownerDecision("declined", "static_only");
+                } catch (RuntimeException | LinkageError | AssertionError failure) {
+                    return unresolved(LootSpiSelection.Problem.FAILED, selection.ownerDecision("failed", failure.toString()));
                 }
-                var result = reason == null ? provider.resolve(condition, analysis) : null;
-                if (result != null) {
-                    var token = result.stateToken();
-                    String origin = "spi:" + entry.target().sourceId() + "@" + entry.target().semanticVersion();
-                    return new Resolved(result.attributed(origin, "matched"), List.of(), token == null ? null : () -> provider.currentState(token), null);
-                }
-                diagnostics.add("Condition SPI declined " + id);
-            } catch (RuntimeException | LinkageError | AssertionError failure) {
-                return unresolved("spi_binding_failed", entry.target().sourceId());
             }
         }
         var binding = descriptions.config(id);
         var result = descriptions.resolve(condition, ops, config ->
                 configValues.computeIfAbsent(config, key -> Optional.ofNullable(resolveConfig(key))).orElse(null));
         if (binding != null && result != null && !result.reason().startsWith("binding_failed")) {
-            return new Resolved(result, diagnostics, () -> state(binding), binding);
+            return new Resolved(result, List.of(), () -> state(binding), binding, bindings);
         }
-        return new Resolved(result, diagnostics, null, null);
+        return new Resolved(result, List.of(), null, null, bindings);
     }
 
-    private static Resolved unresolved(String reason, String provider) {
-        var unknown = LootConditionSemanticResult.unknown(TableScope.Unrestricted.INSTANCE, "spi:" + provider, reason);
-        return new Resolved(unknown, List.of(reason), null, null);
+    private static Resolved unresolved(LootSpiSelection.Problem problem, List<Binding> bindings) {
+        String reason = problem == LootSpiSelection.Problem.CONFLICT ? "spi_conflict" : "spi_binding_failed";
+        var sources = bindings.stream().filter(binding -> binding.decision().equals("failed")
+                || binding.decision().equals("conflict")).map(Binding::source).sorted().toList();
+        var unknown = LootConditionSemanticResult.unknown(TableScope.Unrestricted.INSTANCE, "spi:" + String.join(",", sources), reason);
+        return new Resolved(unknown, List.of(reason), null, null, bindings);
     }
 
     static @Nullable ResourceLocation tableId(LootItemCondition condition) {
@@ -234,7 +244,13 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     record Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
-                    @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config) {
+                    @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config,
+                    List<Binding> bindings) {
+        Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
+                 @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config) {
+            this(result, diagnostics, currentState, config, List.of());
+        }
+
         Resolved {
             diagnostics = List.copyOf(diagnostics);
         }
