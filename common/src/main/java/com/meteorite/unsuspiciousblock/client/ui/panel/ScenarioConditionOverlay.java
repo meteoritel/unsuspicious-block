@@ -35,6 +35,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
@@ -482,8 +483,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         }
         graphics.fill(bounds.x() + 8, bounds.bottom() - 35, bounds.right() - 8, bounds.bottom() - 34, JournalPalette.SEPARATOR);
         confirmationRow.render(graphics, font, pointer);
-        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
-                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        UiTooltipPresenter.renderResolved(graphics, font, pointer, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private int statusPillColor(Status status) {
@@ -723,6 +723,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             control.setEnabled(!conflict && cancelProbe == null);
             modButtons.put(modId, control);
         }
-        modControls.endUpdate();
+        JournalControls.finishRows(modControls);
     }
 }

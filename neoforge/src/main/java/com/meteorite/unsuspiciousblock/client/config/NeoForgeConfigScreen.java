@@ -90,7 +90,7 @@ public final class NeoForgeConfigScreen extends UiThemedScreen {
         done.setBounds(width / 2 - 50, height - 28, 100, 20);
     }
     @Override public void onClose() { Minecraft.getInstance().setScreen(parent); }
-    @Override protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    @Override protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         graphics.drawCenteredString(font, title, width / 2, 18, theme().get().textScheme().title());
         var pointer = scope.pointer(x, y).resolve(content);
         for (UiWidget widget : content) widget.render(graphics, font, pointer);

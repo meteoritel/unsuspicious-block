@@ -20,6 +20,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
@@ -134,7 +135,7 @@ public final class WelcomeStatsPanel implements UiInputContainer {
                         item.stack().getHoverName(), () -> locateItem.accept(record.tableId(), item.signature()));
             }
         }
-        controls.endUpdate();
+        JournalControls.finishRows(controls);
     }
 
     private void addTarget(String id, Font font, UiRect rect, Component label, Runnable navigate) {

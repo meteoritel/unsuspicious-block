@@ -19,9 +19,9 @@
 
 ## 2. 版本与兼容策略
 
-三端使用 [`gradle.properties`](../../../gradle.properties) 中 `meteos_ui_kit_version` 锁定的同一精确版本。Gradle 从上游远程 Maven 仓库解析依赖。[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/) · [各平台依赖坐标](../foundation/architecture.md#45-meteos-ui-kit-依赖环境)
+三端使用 [`gradle.properties`](../../../gradle.properties) 中 `meteos_ui_kit_version` 锁定的同一精确版本。Alpha 从本机专用仓库解析，候选版与正式版默认从远程 Maven 解析。[仓库选择与各平台依赖坐标](../foundation/architecture.md#45-meteos-ui-kit-依赖环境)
 
-Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar 使用 `[版本]`，Jar-in-Jar 同时配置 `prefer`。`checkUiKitPackaging` 核对两端归档内嵌的库与元数据版本。[v0.1.1-rc2 固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/v0.1.1-rc2/docs/integration.md#固定版本消费)
+Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar 使用 `[版本]`，Jar-in-Jar 同时配置 `prefer`。`checkUiKitPackaging` 核对两端归档内嵌的库与元数据版本。
 
 ## 3. 接入规范
 
@@ -34,12 +34,12 @@ Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar �
 - **主题覆盖**：换根主题保留显式结构、完整 skin 与文字覆盖；组 `setStyle` / `clearStyleOverride` 广播到当前成员并更新后续默认值，组 `style()` 查询后续成员默认。单控件清结构与清完整 skin 使用各自明确入口。
 - **控件与输入**：`UiControl` 显式启用可聚焦能力并在“配对释放且仍命中”时执行动作；`UiControlGroup` 按稳定业务键复用列表项；`UiTextInput` / `UiTextArea` 自身持有草稿、选区与局部撤销，提交前由宿主执行业务校验。
 - **固定与动态操作**。`UiControls` 根据主题、角色与矩形创建可聚焦的文字按钮、图标按钮或热点。页面持有固定控件并注册到实际 `UiChildren`，动态操作由 `UiControlGroup` 按枚举或资源标识等稳定业务键复用。`UiControls.configureIcon` 更新既有控件的图标、提示与动作，宿主提供文案和业务回调。
-- **身份与层序**：`UiControlGroup.controls()` 返回当前控件的绘制层序，保留已有控件的首次创建顺序；更新时重新排列 `obtain` 调用只复用实例，已有控件的层序保持原样。按业务身份更新可用性、主题或几何时使用具名引用；均匀排布可以遍历布局列表。动态成员移除后重新加入会创建新实例，宿主同步更新所持引用。
+- **身份与层序**。`UiControlGroup` 按稳定键复用控件，存活控件按首次创建顺序绘制。动态组在 `endUpdate()` 后通过 `inputChildren().setTabOrder` 单独指定导航顺序。笔记行组由 `JournalControls.finishRows` 按从上到下、从左到右排列，网格按格子依次访问主动作和角标。成员移除后重新加入会创建新实例，宿主同步更新所持引用。
 - **布局组合**：不同用途的操作分别组成布局列表，几何分配与控件摆放共用同一列表顺序。`UiLinearLayout` 提供有界横纵几何，`UiFlowLayout` 提供按宽度换行几何；宿主负责将结果应用到实际控件，并按业务需求选择布局。
 - **单行呈现**：`UiTextInput` 保留原版编辑模型，私有视图统一无阴影正文、占位文字、光标、选区与鼠标寻址；颜色读取当前主题，水平窗口随编辑、resize 和语言资源更新。搜索及数值字段直接消费同一控件。
-- **笔记视口与工具**：宿主声明最小逻辑画布，`UiScreen.viewport()` 根据实际 framebuffer 与原版 GUI 倍率选择整数物理像素倍率，统一 GUI 与书页逻辑坐标的正逆换算；绘制、鼠标位置和拖动增量共用同一比例。像素不足 `1×` 时连续缩小以保留访问能力。`UnsuspiciousUiTheme.PARCHMENT` 通过 `UiThemes.builder()` 与 `UiSkinImages` + `UiNineSlice` 注入图集按钮皮肤，`UiAtlas` 托管统一 `ui_atlas.png` 精灵切片，`JournalControls` 组装图标、侧签/书签与翻页皮肤，点击与持续交互由 UI Kit 接管。
-- **Tooltip 与裁剪**。`UiTooltipPresenter.renderActive` 根据传入的 `UiInputScope` 和指针位置解析可呈现的命中，再转入原版 GUI 空间绘制。普通 kit Tooltip 使用主题的 `tooltipSkin()` 和当前作用域上的默认提示层。自定义呈现沿用作用域基线，物品提示由原版渲染及 Loader Hook 接管。自绘内容裁剪通过 `UiRenderLayers.enableScissor/disableScissor` 在 `finally` 中配对，提示在裁剪恢复后绘制。
-- **分页、滚动与表单**。分页复用 `UiPaginationState`。目录通过 `UiScrollContainer` 和 `UiGridMetrics` 处理滚动视口内的实际行格。配置、日志保留和管理详情使用 `UiFormBody` 装配字段、标签、动作与自绘说明，焦点监听器调用 `reveal(current)`。配置页页脚、管理页搜索行及场景确认动作通过 `UiWidgetRow` 登记真实控件。内容、自然高度或字体资源改变后调用 `invalidateLayout()`。
+- **笔记视口与工具**：宿主声明最小逻辑画布，`UiScreen.viewport()` 根据实际 framebuffer 与原版 GUI 倍率选择整数物理像素倍率，统一 GUI 与书页逻辑坐标的正逆换算；绘制、鼠标位置和拖动增量共用同一比例。绘制回调保留 `double` 逻辑指针，传给原版整数接口时再取整。像素不足 `1×` 时连续缩小以保留访问能力。`UnsuspiciousUiTheme.PARCHMENT` 通过 `UiThemes.builder()` 与 `UiSkinImages` + `UiNineSlice` 注入图集按钮皮肤，`UiAtlas` 托管统一 `ui_atlas.png` 精灵切片，`JournalControls` 组装图标、侧签/书签与翻页皮肤，点击与持续交互由 UI Kit 接管。
+- **Tooltip 与裁剪**。绘制期间布局与焦点稳定的页面将同层同帧的 `UiPointer` 交给 `UiTooltipPresenter.renderResolved`。绘制时会更新字段或画布位置的表单和灯箱在绘制后调用 `renderActive` 重新解析。两条路径都遵守 `allowsTooltip()`，按当前作用域的提示层在原版 GUI 空间绘制。自绘裁剪通过 `UiRenderLayers.enableScissor/disableScissor` 在 `finally` 中配对，提示在裁剪恢复后绘制。
+- **分页、滚动与表单**。分页复用 `UiPaginationState`。目录通过 `UiScrollContainer` 和 `UiGridMetrics` 处理滚动视口内的实际行格。配置、日志保留和管理详情使用 `UiFormBody` 装配字段、标签、动作与自绘说明，焦点监听器调用 `reveal(current)`。普通行整体滚入，配置页复合行用 `UiFormBody.Reveal.FOCUSED_CONTROL` 按键盘焦点子控件的真实边界滚入，鼠标点击保持滚动位置。配置页页脚、管理页搜索行及场景确认动作通过 `UiWidgetRow` 登记真实控件。内容、自然高度或字体资源改变后调用 `invalidateLayout()`。
 - **阻尼与成员帧**：`UiScrollView` 唯一持有实际偏移与阻尼目标。滚轮累积目标，恢复位置及焦点滚入立即定位，键盘平滑导航调用 `ensureVisibleSmoothly`。`UiScreen` 在准备、布局和选域后推进活动内容的 `advanceFrame(long)`，再解析命中与绘制；容器沿实际成员树转发，私有持有滚动视图的包装器转发帧和退出通知。表单推进后更新真实字段坐标，隐藏、禁用或切域结清旧目标。目录只提供内容和条目索引快照。
 
 ### 3.2 模态框与持续交互
@@ -50,9 +50,13 @@ Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar �
 
 ### 3.3 文档阅读与业务呈现
 
+场景摘要按钮使用 `UiLabelPresentation.Overflow.ELLIPSIS` 在控件文字带内按样式省略。提示、无障碍名称与快照使用完整摘要。
+
 场景页由 `ScenarioPageBuilder` 构造逻辑 `UiNode` 与业务动作，`ScenarioDetailPanel` 组合 `UiDocumentView`，通过背景回调识别 Heading payload 并绘制分区贴图。宿主绘制外边框并保存滚动位置，UI Kit 负责折行、滚动条、动作导航、裁剪与鼠标和键盘的配对激活。
 
-`ScenarioExpandedOverlay` 在同一灯箱内切换条件工作台与物品详情，两者共用 `LightboxBoardContent`。场景灯箱通过 `UiLightbox.Options.builder()` 和 `apply` 注入羊皮纸主题、九宫格底板、工具栏图标与提示，禁用点击遮罩关闭并显示平移锁定按钮。陶轮预览在构造灯箱时传入 `Options`，配置暗色主题、图标和关闭策略。灯箱将平移锁定状态同步给内容。锁定时，拖动会取消内容按压并保持平移位置。
+`ScenarioExpandedOverlay` 在同一灯箱内切换条件工作台与物品详情，两者共用 `LightboxBoardContent`。场景灯箱通过 `UiLightbox.Options.builder()` 和 `apply` 注入羊皮纸主题、九宫格底板、工具栏图标与提示，禁用点击遮罩关闭并显示平移锁定按钮。陶轮预览在构造灯箱时传入 `Options`，配置暗色主题、图标和关闭策略。灯箱将平移锁定状态同步给内容。锁定时，拖动会取消内容按压并保持平移位置。场景与陶轮共用 `LightboxLabels` 的默认文案，场景单独提供适配与平移提示。
+
+灯箱视口 `FRAME` 转发 `UiLayoutSource` 内容并叠加视口裁剪。画布按逆绘制顺序命中，可操作热点用 `lightbox/<id>` 与稳定的 `BoardTarget` 标识。空白区和滚动条只归属画布，纯展示热点和文档行的 `target` 为空。
 
 `UiDocument` 默认单行悬停滚动，reader 显式使用带样式折行。视觉续行共用逻辑父行和动作身份，leading/trailing 图标只出现一次；命中使用实际片段，Frame 使用自身裁剪和变换。`UiDocument.targets()` 提供实际叶子文档、出现路径、payload 与内容/屏幕矩形；`contentClip()` 给出祖先 Frame 裁剪，根外层由 reader 裁剪。出现路径服务当前内容树，跨内容版本的业务身份放入 payload。
 
@@ -74,14 +78,18 @@ Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar �
 
 ### 4.1 布局与帧采集
 
-`UiScreen.layoutNodes()` 从当前活动输入树提供原版 GUI 坐标的只读快照，包含稳定 key、原始矩形和有效裁剪。`UiOverlay` 转发当前内容的布局，模态字段与底层页面沿相同入口查询。`UiListView` 直接贡献列表根与可见行，管理树通过 `TreeRow.key()`、语言列表通过语言码提供行身份；行 target 仍为实际列表。宿主为自绘目录、日志及固定控件提供业务身份；未解锁条目遵守原有隐藏规则。实际绘制后读取快照，点击前使用 `isLayoutTarget` 校验真实 hitTest；查询不触发业务准备或业务动作。
+根完成准备、布局与选域后 `hasCommittedLayout()` 返回真。`activeInputScope()` 统一给出模态栈顶或当前页面作用域。`inspectPointerHit(guiX, guiY)` 从原版 GUI 坐标查询当前命中，准备前、调整尺寸后尚未重新提交或关屏后返回空命中。自定义 `hitTest` 可以刷新局部几何投影，读取路径应避免提交搜索或消费导航。
+
+`UiScreen.layoutNodes()` 从活动树提供原版 GUI 坐标的快照，包含稳定 key、原始矩形和有效裁剪。`UiOverlay` 转发当前内容的布局。管理树与语言列表用实际列表作为行 target，以 `TreeRow.key()` 或语言码标识行。未解锁条目遵守隐藏规则。实际绘制后读取快照，点击前用 `isLayoutTarget` 核对归属链。
+
+`UiLayoutNode.textBudget` 表示扣除边距和图标占位后的文字带宽。`UNMEASURED` 表示未测量，零表示无剩余空间。裁剪判断直接读取 `clipped()`，该值在逻辑空间计算，随缩放投影保留。
 
 `UiFrameCapture.capture(Path)` 接收客户端主线程请求，在后续完成帧采集并异步写入原尺寸 PNG。请求绑定当前世界、Screen 与窗口尺寸；采样前上下文变化、重复请求、目标已存在或停止会明确结清。库拥有帧生命周期与图像资源，AutoJS 调度、业务 readiness、断言和报告归[核心探针](../../../tools/probes/README.md)。
 
 ### 4.2 门禁
 
 1. **静态边界检查**：运行 `python tools/checks/check-ui-kit-boundaries.py`，核验：① 无仓内旧 kit 目录或残留包引用；② 仅消费 UI Kit `api` 包（禁止引用 `internal`）；③ UI Kit 仅由 `client` 所有者引用；④ `common` 无 Loader 导入。
-2. **构建与打包检查**：按[开发流程](../../guides/development.md)检查工作区报错后串行执行 `./gradlew.bat build --no-daemon`，并通过 `checkUiKitPackaging` 核对双端产出 JAR 中内嵌库与元数据的精确一致性（确认未误展开库 class 或混入开发样例）。
+2. **构建与打包检查**：按[开发流程](../../guides/development.md)检查工作区报错后按[仓库选择](../foundation/architecture.md#45-meteos-ui-kit-依赖环境)串行构建，并通过 `checkUiKitPackaging` 核对双端产出 JAR 中内嵌库与元数据的精确一致性（确认未误展开库 class 或混入开发样例）。
 
 ## 5. 相关文档
 

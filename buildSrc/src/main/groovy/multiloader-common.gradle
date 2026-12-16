@@ -21,11 +21,16 @@ tasks.withType(Javadoc).configureEach {
     options.addBooleanOption('quiet', true)
 }
 
+def kitMavenDir = providers.gradleProperty('usb_ui_kit_maven_dir').orNull
+if (!kitMavenDir && meteos_ui_kit_version.contains('-alpha')) {
+    kitMavenDir = providers.gradleProperty('meteos_ui_kit_maven_dir').orNull
+}
+
 repositories {
     exclusiveContent {
         forRepository { maven {
             name = 'MeteosUiKit'
-            url = 'https://meteoritel.github.io/meteo-s-ui-kit/'
+            url = kitMavenDir ? rootProject.file(kitMavenDir).toURI() : uri('https://meteoritel.github.io/meteo-s-ui-kit/')
         } }
         filter { includeGroup('com.meteorite.meteosuikit') }
     }

@@ -533,8 +533,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         drawDivider(graphics, footerDividerY);
         renderStatus(graphics, font, left, bounds.width() - PADDING * 2);
         confirmationRow.render(graphics, font, pointer);
-        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
-                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        UiTooltipPresenter.renderResolved(graphics, font, pointer, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private void renderLuckCard(GuiGraphics graphics, Font font, UiPointer pointer) {

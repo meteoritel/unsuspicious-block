@@ -122,7 +122,7 @@ public final class JournalLogNoteEditScreen extends UiThemedScreen {
 
     @Override public void onClose() { Minecraft.getInstance().setScreen(parent); }
 
-    @Override protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    @Override protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         graphics.drawCenteredString(font, title, width / 2, 20, theme().get().textScheme().title());
         var pointer = scope.pointer(x, y).resolve(content);
         for (UiWidget widget : content) widget.render(graphics, font, pointer);

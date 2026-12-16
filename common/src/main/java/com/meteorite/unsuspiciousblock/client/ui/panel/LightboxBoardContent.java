@@ -67,6 +67,10 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             Objects.requireNonNull(rect);
         }
 
+        boolean actionable() {
+            return action != null || secondaryAction != null;
+        }
+
         @Nullable UiAction action(int button) {
             return button == GLFW.GLFW_MOUSE_BUTTON_RIGHT ? secondaryAction : action;
         }
@@ -197,7 +201,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     private void syncTargets() {
         var next = new LinkedHashMap<String, BoardTarget>();
         for (var spot : hotspots) {
-            if (spot.action() == null && !readOnlyStop(spot.id())) continue;
+            if (!spot.actionable() && !readOnlyStop(spot.id())) {
+                continue;
+            }
             var target = targets.get(spot.id());
             if (target == null) target = new BoardTarget(spot);
             target.spot = spot;
@@ -695,16 +701,18 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (!canFocus() || !bounds().contains(x, y)) {
             return null;
         }
-        UiPointerHit base = UiPointerHit.leaf(this, x, y).preservingFocus();
         VerticalScrollbar scrollbar = verticalScrollbar(bounds());
         if (scrollbar != null && scrollbar.track().contains(x, y)) {
-            return base;
+            return UiPointerHit.leaf(this, x, y).preservingFocus();
         }
-        double localX = transform.toLocalX(x);
-        double localY = transform.toLocalY(y);
-        Hotspot hit = findHotspot(localX, localY);
-        if (hit != null && targets.containsKey(hit.id())) {
-            base = new UiPointerHit(List.of(this), x, y, targets.get(hit.id()), null);
+        Hotspot hit = findHotspot(transform.toLocalX(x), transform.toLocalY(y));
+        BoardTarget target = hit == null ? null : targets.get(hit.id());
+        UiPointerHit base;
+        if (hit != null && hit.actionable()) {
+            base = UiPointerHit.leaf(target, x, y).within(this);
+        } else {
+            // 只读停靠点允许键盘定位，自动点击只认有动作的叶子。
+            base = new UiPointerHit(List.of(this), x, y, target, null);
         }
         if (hit == null || hit.tooltip() == null || hit.tooltip().isEmpty()) {
             return base;
@@ -731,13 +739,15 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         UiRect clip = bounds();
         for (Hotspot spot : hotspots) {
             UiRect screenRect = screenBounds(spot);
-            nodes.add(new UiLayoutNode(
-                    spot.action() != null || spot.secondaryAction() != null
-                            ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW,
-                    screenRect, label(spot), screenRect.width(), screenRect.width(), true, true, List.of())
-                    .identified("lightbox/" + spot.id(), this).clippedTo(clip));
+            var kind = spot.actionable() ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW;
+            var node = new UiLayoutNode(kind, screenRect, label(spot), 0, UiLayoutNode.UNMEASURED,
+                    isEnabled(), isVisible(), List.of());
+            if (spot.actionable()) {
+                node = node.identified("lightbox/" + spot.id(), targets.get(spot.id()));
+            }
+            nodes.add(node);
         }
-        return List.of(new UiLayoutNode(UiLayoutNode.Kind.FRAME, clip, accessibleTitle, 0, clip.width(),
+        return List.of(new UiLayoutNode(UiLayoutNode.Kind.FRAME, clip, accessibleTitle, 0, UiLayoutNode.UNMEASURED,
                 isEnabled(), isVisible(), nodes).identified(shell.layoutKey(), this).clippedTo(clip));
     }
 

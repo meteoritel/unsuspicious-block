@@ -144,6 +144,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     if (group.unlocked()) {
                         configureNavigation(cell, groupTitle(group.id()),
                                 () -> openGroupFromStart(group.id()));
+                        configureSourceBadge(cell);
                     }
                 }
                 case ChildTableEntry child -> {
@@ -151,6 +152,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                         if (!child.calls().isEmpty()) {
                             configureNavigation(cell, child.displayName(), () -> navigationTarget = child);
                         }
+                        configureSourceBadge(cell);
                         if (!child.adjustmentHints().isEmpty()) {
                             configureRecommendation(cell, "recommend:" + child.tableId(), child.displayName(),
                                     () -> onRecommend.accept(SimulationAssistTarget.childTable(child.tableId())));
@@ -163,6 +165,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     if (JournalTooltipBuilder.hasLightboxDetail(data)) {
                         configureHotspot(cell.key(), cell.bounds(), item.displayName(), () -> onInspectItem.accept(data));
                     }
+                    configureSourceBadge(cell);
                     if (recommendable(item)) {
                         String storedKey = item.signature().toStoredKey();
                         configureRecommendation(cell, "recommend:item:" + storedKey, item.displayName(),
@@ -170,13 +173,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     }
                 }
             }
-            var badge = cell.badge();
-            if (badge != null) {
-                configureHotspot(SOURCE_ACTION + cell.key(), sourceBounds(cell), badge.label(),
-                        () -> focusModifier.accept(badge.owner()));
-            }
         }
         controls.endUpdate();
+        // 每格的主动作和角标连续访问，再进入下一格。
+        int tabIndex = 0;
+        for (UiControl action : visibleActions.values()) {
+            controls.inputChildren().setTabOrder(action, tabIndex++);
+        }
     }
 
     private void configureNavigation(GridCell cell, Component label, Runnable select) {
@@ -186,6 +189,14 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             resetHoverState();
             onNavigate.run();
         });
+    }
+
+    private void configureSourceBadge(GridCell cell) {
+        var badge = cell.badge();
+        if (badge != null) {
+            configureHotspot(SOURCE_ACTION + cell.key(), sourceBounds(cell), badge.label(),
+                    () -> focusModifier.accept(badge.owner()));
+        }
     }
 
     private void configureRecommendation(GridCell cell, String key, Component target, Runnable recommend) {

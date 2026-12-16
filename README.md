@@ -25,7 +25,7 @@
 
 - **Fabric**：需额外安装 [Fabric API](https://modrinth.com/mod/fabric-api)。
 - **NeoForge**：无额外必需依赖。
-- **界面依赖库**：模组使用 [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit)（`0.1.0-rc1`），发行版 JAR 已内嵌该库，玩家无需单独下载安装。
+- **界面依赖库**：模组使用 [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit)，发行版 JAR 已内嵌该库，玩家无需单独下载安装。
 
 详细联动规则、默认按键与配置文件位置见 Wiki 的[联动与设置](https://github.com/meteoritel/unsuspicious-block/wiki/zh-Compatibility-and-Settings)。
 
@@ -44,7 +44,7 @@
 ./gradlew build
 ```
 
-Windows PowerShell 下执行 `.\gradlew.bat build`。界面库依赖通过项目远程 Maven 自动解析，多平台构建细节与开发环境说明见[架构总览](docs/dev/foundation/architecture.md)与[开发流程](docs/guides/development.md)。
+在 Windows PowerShell 中按[UI Kit 依赖环境](docs/dev/foundation/architecture.md#45-meteos-ui-kit-依赖环境)选择仓库并构建。Alpha 版使用本机专用 Maven 目录。开发环境与检查顺序见[开发流程](docs/guides/development.md)。
 
 ## 许可协议
 

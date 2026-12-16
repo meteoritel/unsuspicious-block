@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.LightboxLabels;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiIconLightboxContent;
@@ -100,52 +101,6 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
         }
     });
     private static final UiIcon BACKGROUND = new UiIcon.Sprite(TEXTURE, 0, 0, 176, 166, 256, 256);
-    private static final UiLightbox.Labels LIGHTBOX_LABELS = new UiLightbox.Labels() {
-        @Override
-        public Component close() {
-            return lightboxText("close");
-        }
-
-        @Override
-        public Component zoomIn() {
-            return lightboxText("zoom_in");
-        }
-
-        @Override
-        public Component zoomOut() {
-            return lightboxText("zoom_out");
-        }
-
-        @Override
-        public Component fit() {
-            return lightboxText("fit");
-        }
-
-        @Override
-        public Component panLock() {
-            return lightboxText("pan_lock");
-        }
-
-        @Override
-        public Component panUnlock() {
-            return lightboxText("pan_unlock");
-        }
-
-        @Override
-        public Component previous() {
-            return lightboxText("previous");
-        }
-
-        @Override
-        public Component next() {
-            return lightboxText("next");
-        }
-
-        @Override
-        public Component position(int index, int total) {
-            return lightboxText("position", index, total);
-        }
-    };
     private static final Map<String, UiIcon> LIGHTBOX_ICONS = Map.of(
             "close", UiAtlas.icon(UiAtlas.Icon.POTTERY_LIGHTBOX_CLOSE),
             "fit", UiAtlas.icon(UiAtlas.Icon.POTTERY_LIGHTBOX_RESET),
@@ -330,7 +285,7 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
         ItemStack preview = previewStack(previewResult).copy();
         UiIconLightboxContent content = new UiIconLightboxContent(
                 createPreviewIcon(previewResult, manualRotation), () -> UnsuspiciousUiTheme.DARK);
-        UiLightbox next = new UiLightbox(LIGHTBOX_LABELS, content, this::closePreviewLightbox,
+        UiLightbox next = new UiLightbox(LightboxLabels.DEFAULT, content, this::closePreviewLightbox,
                 UiLightbox.Options.builder()
                         .theme(() -> UnsuspiciousUiTheme.DARK)
                         .icons(LIGHTBOX_ICONS)
@@ -349,10 +304,6 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
         lightbox = null;
         lightboxSource = ItemStack.EMPTY;
         current.onClosed();
-    }
-
-    private static Component lightboxText(String key, Object... args) {
-        return Component.translatable("screen.unsuspiciousblock.lightbox." + key, args);
     }
 
     /**
@@ -461,7 +412,7 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
             if (pointer.allowsTooltip() && (pointer.hit() == null || pointer.hit().owners().isEmpty())) {
                 renderTooltip(graphics, x, y);
             } else {
-                UiTooltipPresenter.renderActive(graphics, font, scope, x, y, UnsuspiciousUiTheme.DARK);
+                UiTooltipPresenter.renderResolved(graphics, font, pointer, UnsuspiciousUiTheme.DARK);
             }
         } else {
             lightbox.layer().render(graphics, font, x, y, 0);

@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.theme;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControlGroup;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiIcon;
@@ -14,6 +15,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /** 笔记按钮的图集与皮肤配方；输入、焦点和按压均由返回的 kit 控件持有。 */
@@ -22,10 +25,16 @@ public final class JournalControls {
     private JournalControls() {
     }
 
-    /** 构造书本左侧阶梯标签按钮（单行提示），底板与图标均取自统一图集。 */
-    public static UiControl sideTab(int x, int y, int width, int height, UiAtlas.SideTabKind kind,
-                                    UiAtlas.Icon icon, Component tooltip, Runnable action) {
-        return sideTab(x, y, width, height, kind, icon, List.of(tooltip), action);
+    /** 动态行按本次布局从上到下、从左到右导航，绘制与命中仍沿用控件组的层序。 */
+    public static void finishRows(UiControlGroup group) {
+        group.endUpdate();
+        var children = group.inputChildren();
+        var order = new ArrayList<>(children);
+        order.sort(Comparator.comparingInt((UiControl button) -> button.bounds().y())
+                .thenComparingInt(button -> button.bounds().x()));
+        for (int index = 0; index < order.size(); index++) {
+            children.setTabOrder(order.get(index), index);
+        }
     }
 
     /** 构造书本左侧阶梯标签按钮，悬停/焦点使用贴合剪影的亮态底板。 */

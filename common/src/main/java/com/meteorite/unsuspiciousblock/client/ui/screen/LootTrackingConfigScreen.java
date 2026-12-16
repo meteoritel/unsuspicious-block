@@ -452,7 +452,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
     }
 
     @Override
-    protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         super.renderThemedUi(graphics, x, y, delta);
         modals.render(graphics, font, UiPointer.at(x, y));
     }

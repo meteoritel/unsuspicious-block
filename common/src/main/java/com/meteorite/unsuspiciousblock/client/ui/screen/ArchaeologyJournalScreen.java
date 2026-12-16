@@ -9,7 +9,6 @@ import com.meteorite.meteosuikit.api.control.UiProgressBar;
 import com.meteorite.meteosuikit.api.control.UiScreen;
 import com.meteorite.meteosuikit.api.control.UiWidget;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.geometry.UiViewport;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputContext;
@@ -145,6 +144,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private boolean initialItemLocated;
     private final UiChildren<UiWidget> widgets = new UiChildren<>();
     private final List<UiWidget> widgetLayout = new ArrayList<>();
+    private boolean preparingContent;
     private final JournalContent content = new JournalContent();
     private final UiInputScope scope = new UiInputScope(content);
     private final UiLayers layers = new UiLayers(new UiLayer(scope,
@@ -308,6 +308,16 @@ public class ArchaeologyJournalScreen extends UiScreen {
     @Override
     protected void prepareUi() {
         if (rightPage == null) return;
+        preparingContent = true;
+        try {
+            prepareContent();
+        } finally {
+            preparingContent = false;
+        }
+        publishMembers();
+    }
+
+    private void prepareContent() {
         JournalBookBackground.BookLayout nextLayout = currentBookLayout();
         if (!nextLayout.equals(bookLayout)) {
             this.bookLayout = nextLayout;
@@ -323,7 +333,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
         rightPage.prepareUi();
         overlays.prepare(font);
         syncButtonState();
-        applySearchFocusRequest();
     }
 
     @Override
@@ -496,7 +505,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     @Override
-    protected void renderUi(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+    protected void renderUi(GuiGraphics guiGraphics, double mouseX, double mouseY, float partialTick) {
         List<UiLayer> topLayers = new ArrayList<>(overlays.layers());
         topLayers.addAll(confirmations.layers());
         layers.setOverlays(topLayers);
@@ -525,8 +534,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             UiRect tab = managementTab.bounds();
             UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE_HOVER).render(guiGraphics, tab.x(), tab.y());
         }
-        UiTooltipPresenter.renderActive(guiGraphics, font, scope, pointer.x(), pointer.y(),
-                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        UiTooltipPresenter.renderResolved(guiGraphics, font, pointer, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     // 检测服务端数据变更并按需刷新
@@ -540,12 +548,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
             syncCatalogProjection(false);
             this.updateItemGridPanel();
             restorePendingReading();
-            this.syncButtonState();
         } else if (refresh == JournalViewModel.Refresh.ORDER) {
             this.viewModel.reorderRows();
             syncCatalogProjection(false);
             updateItemGridPanel();
-            syncButtonState();
         } else if (refresh == JournalViewModel.Refresh.RIGHT_PAGE) {
             updateItemGridPanel();
         }
@@ -943,7 +949,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
         this.rightPage.getLogPanel().setNoteClickHandler(this::openNoteEditorForEntry);
 
         inputRouter().replaceChildren(scope, widgets, widgetLayout);
-        applySearchFocusRequest();
+        if (!preparingContent) {
+            publishMembers();
+        }
     }
 
     private void createExternalLinkButtons() {
@@ -1032,8 +1040,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
         }
     }
 
-    private void applySearchFocusRequest() {
+    private void publishMembers() {
         content.syncMembers();
+        applySearchFocusRequest();
+    }
+
+    private void applySearchFocusRequest() {
         if (!catalogToolbar.isSearchFocusRequested()) return;
         catalogToolbar.clearSearchFocusRequest();
         if (catalogToolbar.searchExpanded()) {
@@ -1234,7 +1246,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
         applyButtonState(this.rightPage.getLogDetailPanel().getDeleteButton(), isLogDetailMode,
                 isLogDetailMode && canEdit);
         syncUntrackedNotice();
-        content.syncMembers();
     }
 
     private void openManagement() {
@@ -1413,31 +1424,16 @@ public class ArchaeologyJournalScreen extends UiScreen {
         );
     }
 
-    /**
-     * 供只读诊断读取原版 GUI 坐标处当前活动层的真实指针命中结果。
-     */
-    public @Nullable UiPointerHit inspectPointerHit(double mouseX, double mouseY) {
-        if (this.rightPage == null) {
-            return null;
-        }
-        prepareUi();
-        UiViewport viewport = viewport();
-        UiInputScope activeScope = hasActiveModal() ? confirmations.top().inputScope() : inputScope();
-        return activeScope.content().hitTest(viewport.toLogical(mouseX), viewport.toLogical(mouseY));
-    }
-
-    // 将原版 GUI 坐标转换为手册逻辑坐标，并返回当前悬停的已解锁物品。
+    /** JEI 仅读取已提交的书页，在上层遮挡或指针捕获期间隐藏底层原料。 */
     public Optional<ItemStack> getHoveredItemStack(double mouseX, double mouseY) {
-        if (this.rightPage == null || (this.overlays.isOpen() || hasActiveModal())) {
+        if (!hasCommittedLayout() || activeInputScope() != scope || !scope.isActive()
+                || scope.interaction().pointerTarget() != null) {
             return Optional.empty();
         }
-        double logicalMouseX = viewport().toLogical(mouseX);
-        double logicalMouseY = viewport().toLogical(mouseY);
-        prepareUi();
-        UiPointer pointer = scope.pointer(logicalMouseX, logicalMouseY).resolve(content);
-        if (!pointer.allowsTooltip()) return Optional.empty();
-        UiPointerHit hit = pointer.hit();
-        if (hit == null) return Optional.empty();
+        UiPointerHit hit = inspectPointerHit(mouseX, mouseY);
+        if (hit == null) {
+            return Optional.empty();
+        }
         for (UiPointerHit.Row row : hit.rows()) {
             if (row.key() instanceof ItemStack stack && !stack.isEmpty()) {
                 return Optional.of(stack);

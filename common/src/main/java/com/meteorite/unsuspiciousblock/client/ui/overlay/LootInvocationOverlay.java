@@ -107,8 +107,7 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
         graphics.drawString(font, TextScroll.trimToWidth(font, title.getString(), WIDTH - INSET * 2, TextScroll.DEFAULT_ELLIPSIS),
                 bounds.x() + INSET, bounds.y() + INSET, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
         choices.render(graphics, font, pointer);
-        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
-                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        UiTooltipPresenter.renderResolved(graphics, font, pointer, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private void renderChoice(GuiGraphics graphics, Font font, Choice choice, int index, UiRect row,

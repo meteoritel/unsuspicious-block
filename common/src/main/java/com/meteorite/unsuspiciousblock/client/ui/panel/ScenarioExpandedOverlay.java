@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.LightboxLabels;
 import com.meteorite.meteosuikit.api.control.UiLightbox;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
@@ -24,23 +25,7 @@ import java.util.function.Supplier;
 final class ScenarioExpandedOverlay {
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
 
-    /** 灯箱通用文案：外壳的按钮与 tooltip 全部经由它取本地化文本；实例无状态，可复用。 */
-    static final UiLightbox.Labels LABELS = new UiLightbox.Labels() {
-        @Override
-        public Component close() {
-            return text("close");
-        }
-
-        @Override
-        public Component zoomIn() {
-            return text("zoom_in");
-        }
-
-        @Override
-        public Component zoomOut() {
-            return text("zoom_out");
-        }
-
+    private static final UiLightbox.Labels LABELS = new LightboxLabels() {
         @Override
         public Component fit() {
             return ScenarioSession.text("frame.reset");
@@ -54,21 +39,6 @@ final class ScenarioExpandedOverlay {
         @Override
         public Component panUnlock() {
             return ScenarioSession.text("frame.pan_unlock");
-        }
-
-        @Override
-        public Component previous() {
-            return text("previous");
-        }
-
-        @Override
-        public Component next() {
-            return text("next");
-        }
-
-        @Override
-        public Component position(int index, int total) {
-            return text("position", index, total);
         }
     };
 
@@ -190,7 +160,4 @@ final class ScenarioExpandedOverlay {
         return Component.translatable(KEY_PREFIX + "lightbox.item_detail.title", tableDisplayName);
     }
 
-    private static Component text(String key, Object... args) {
-        return Component.translatable("screen.unsuspiciousblock.lightbox." + key, args);
-    }
 }

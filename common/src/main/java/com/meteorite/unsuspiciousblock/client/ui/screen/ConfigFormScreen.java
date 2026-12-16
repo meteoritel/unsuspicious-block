@@ -8,10 +8,8 @@ import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.control.UiThemedScreen;
 import com.meteorite.meteosuikit.api.control.UiWidget;
 import com.meteorite.meteosuikit.api.control.UiWidgetRow;
-import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
-import com.meteorite.meteosuikit.api.input.UiFocusTarget;
 import com.meteorite.meteosuikit.api.input.UiInputScope;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
@@ -40,7 +38,6 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
 
     private final Screen parent;
     private final List<UiStatefulWidget> editors = new ArrayList<>();
-    private final List<UiFocusTarget> compactTargets = new ArrayList<>();
     private final UiFormBody body;
     private final UiControl reset = new UiControl();
     private final UiControl cancel = new UiControl();
@@ -63,7 +60,7 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
         content.add(body);
         content.add(footer);
         scope.setEscape(this::onClose);
-        scope.focus().setListener((previous, current) -> revealField(current));
+        scope.focus().setListener((previous, current) -> body.reveal(current));
     }
 
     protected final Screen parentScreen() {
@@ -101,37 +98,17 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
 
     /** 将紧凑控件组加入正文，Tab 滚动跟随组内的实际控件。 */
     protected final void addCompactSection(UiWidget section, int height) {
-        body.add(Component.empty(), section, height);
-        section.addFocusTargets(compactTargets::add);
+        body.add(Component.empty(), section, height, UiFormBody.Reveal.FOCUSED_CONTROL);
     }
 
     /** 将按宽度动态折行的展示或复合区块加入滚动正文。 */
     protected final void addDynamicSection(UiWidget section, UiFormLayout.Control measure) {
-        body.add(Component.empty(), section, measure, List.of());
-        section.addFocusTargets(compactTargets::add);
+        body.add(Component.empty(), section, measure, List.of(), UiFormBody.Reveal.FOCUSED_CONTROL);
     }
 
     /** 通知滚动正文重新测量动态高度的区块。 */
     protected final void invalidateBodyLayout() {
         body.invalidateLayout();
-    }
-
-    private void revealField(@Nullable UiFocusTarget target) {
-        if (target == null) return;
-        if (!compactTargets.contains(target)) {
-            body.reveal(target);
-            return;
-        }
-        // 鼠标按下后保持控件位置，释放时仍沿同一命中处理。
-        if (!target.isFocusVisible()) return;
-        int offset = body.offset();
-        UiRect viewport = body.bounds();
-        UiRect field = target.bounds();
-        if (field.y() < viewport.y()) {
-            body.setOffset(offset + field.y() - viewport.y());
-        } else if (field.bottom() > viewport.bottom()) {
-            body.setOffset(offset + field.bottom() - viewport.bottom());
-        }
     }
 
     protected abstract void resetDraft();
@@ -233,7 +210,7 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
     }
 
     @Override
-    protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         int width = viewport().logicalWidth();
         int height = viewport().logicalHeight();
         graphics.drawCenteredString(font, title, width / 2, 12, theme().get().textScheme().title());

@@ -283,7 +283,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
             Component text = category ? categories.get(index).name() : unlocked ? entries.get(index).displayName() : Component.empty();
             String key = category ? "category/" + categories.get(index).id()
                     : unlocked ? "table/" + entries.get(index).id() : "";
-            nodes.add(new UiLayoutNode(UiLayoutNode.Kind.CONTROL, rect, text, 0, 0, unlocked, true, List.of())
+            nodes.add(new UiLayoutNode(UiLayoutNode.Kind.CONTROL, rect, text, 0, UiLayoutNode.UNMEASURED, unlocked, true, List.of())
                     .identified(key, this).clippedTo(view.viewport()));
         }
         return List.copyOf(nodes);

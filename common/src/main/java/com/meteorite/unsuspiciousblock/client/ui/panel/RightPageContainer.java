@@ -364,7 +364,6 @@ public final class RightPageContainer implements UiInputContainer {
     }
 
     public void render(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
-        syncPageChrome();
         if (detailPageBlocked()) {
             String key = detailStatus == DetailStatus.LOADING ? "detail_loading" : "detail_unavailable";
             Component message = Component.translatable("screen.unsuspiciousblock.archaeology_journal." + key);

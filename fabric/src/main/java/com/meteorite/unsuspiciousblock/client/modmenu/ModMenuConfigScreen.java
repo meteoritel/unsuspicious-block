@@ -48,7 +48,7 @@ public final class ModMenuConfigScreen extends UiThemedScreen {
         }
     }
     @Override public void onClose() { Minecraft.getInstance().setScreen(parent); }
-    @Override protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    @Override protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         graphics.drawCenteredString(font, title, width / 2, 18, theme().get().textScheme().title());
         graphics.drawCenteredString(font, Component.translatable("unsuspiciousblock.config.common.scope"),
                 width / 2, controls.get(0).bounds().bottom() + 4, theme().get().textScheme().label());

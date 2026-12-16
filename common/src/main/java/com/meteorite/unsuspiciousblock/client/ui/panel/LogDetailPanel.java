@@ -105,7 +105,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         }
         for (IconSlot slot : tooltipSlots) {
             nodes.add(new UiLayoutNode(UiLayoutNode.Kind.ROW, slot.bounds(), slot.entry().stack().getHoverName(),
-                    0, 0, true, true, List.of()).identified(
+                    0, UiLayoutNode.UNMEASURED, true, true, List.of()).identified(
                     "log/loot/" + entry.entryId() + "/" + slot.entry().signatureKey(), this));
         }
         return nodes;

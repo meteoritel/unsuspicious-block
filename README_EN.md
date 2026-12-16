@@ -25,7 +25,7 @@
 
 - **Fabric**: Requires [Fabric API](https://modrinth.com/mod/fabric-api).
 - **NeoForge**: No additional required mods.
-- **UI Library**: Built with [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit) (`0.1.0-rc1`). Release JARs bundle the library automatically, so players do not need a separate download.
+- **UI Library**: Built with [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit). Release JARs bundle the library automatically, so players do not need a separate download.
 
 ## Documentation & Development
 
@@ -42,7 +42,7 @@ Requires **JDK 21**. Run Gradle from the repository root to build all modules:
 ./gradlew build
 ```
 
-On Windows PowerShell, run `.\gradlew.bat build`. The UI library dependency is resolved automatically from the project's remote Maven repository. See [Architecture Overview](docs/dev/foundation/architecture.md) and [Development Workflow](docs/guides/development.md) for multiloader build details.
+Follow the [UI Kit dependency setup](docs/dev/foundation/architecture.md#45-meteos-ui-kit-依赖环境) to build in PowerShell. Alpha versions require a local Maven repository. See the [development workflow](docs/guides/development.md) for environment setup and checks.
 
 ## Licensing
 

@@ -22,6 +22,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
@@ -205,7 +206,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         }
         placeButton(font, "cancel", UiControlRole.SECONDARY, Component.translatable("gui.cancel"), x + width - secondaryWidth, y, secondaryWidth,
                 owner::pop);
-        controls.endUpdate();
+        JournalControls.finishRows(controls);
     }
 
     private void retry() {
@@ -305,8 +306,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         graphics.drawString(font, text("recommend.title"), bounds.x() + 8, bounds.y() + 8, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
         document.render(graphics, font, pointer);
         controls.render(graphics, font, pointer);
-        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
-                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        UiTooltipPresenter.renderResolved(graphics, font, pointer, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     @Override

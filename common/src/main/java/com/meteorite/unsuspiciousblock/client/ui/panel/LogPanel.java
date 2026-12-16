@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.client.ui.panel;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.meteosuikit.api.text.UiTextMetrics;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 
 import net.minecraft.client.Minecraft;
@@ -96,7 +97,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
                 retry.configure(font, label, null, List.of(), JournalClientConnection.log()::retryHistory);
                 retry.setAccessibleName(label);
             }
-            controls.endUpdate();
+            JournalControls.finishRows(controls);
             return;
         }
         int bgX = layout.rightPageX() + 4;
@@ -145,7 +146,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
             }
             y += row.height();
         }
-        controls.endUpdate();
+        JournalControls.finishRows(controls);
     }
 
     private static List<Component> noteTooltipLines(ExcavationLogEntry entry) {

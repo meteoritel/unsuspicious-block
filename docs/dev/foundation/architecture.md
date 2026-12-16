@@ -146,7 +146,17 @@ Trinkets、Curios、Artifacts、ModMenu、Jade 与 JEI 均采用 `compileOnly`�
 
 ### 4.5 Meteo's UI Kit 依赖环境
 
-模组自有 GUI 消费 **Meteo's UI Kit** 的公开 API，依赖版本由 [`gradle.properties`](../../../gradle.properties) 的 `meteos_ui_kit_version` 锁定。[共享构建插件](../../../buildSrc/src/main/groovy/multiloader-common.gradle)通过 `exclusiveContent` 将 `com.meteorite.meteosuikit` 的依赖解析限定在上游远程 Maven 仓库。[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/) · [v0.1.1-rc2 固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/v0.1.1-rc2/docs/integration.md#固定版本消费)
+模组自有 GUI 消费 **Meteo's UI Kit** 的公开 API，依赖版本由 [`gradle.properties`](../../../gradle.properties) 的 `meteos_ui_kit_version` 锁定。[共享构建插件](../../../buildSrc/src/main/groovy/multiloader-common.gradle) 通过 `exclusiveContent` 为 `com.meteorite.meteosuikit` 指定唯一来源。Gradle 按以下优先级选择仓库。
+
+1. 显式设置 `usb_ui_kit_maven_dir` 时，仅使用该目录。
+2. Alpha 版本自动复用 UI Kit 的 `meteos_ui_kit_maven_dir`。在用户级 `~/.gradle/gradle.properties` 中将该属性设为专用 Maven 目录的绝对路径，IDEA 导入与命令行构建可共用同一配置。
+3. 没有适用的本地配置时使用[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/)，该仓库供应候选版与正式版。
+
+Alpha 版需先在 UI Kit 仓库向专用目录发布相同精确版本。配置好用户级属性后，重新加载 IDEA 的 Gradle 项目，或在本仓库根目录执行 `.\gradlew.bat build --no-daemon`。单次构建也可以显式指定与项目同级的仓库目录。
+
+```powershell
+.\gradlew.bat build --no-daemon "-Pusb_ui_kit_maven_dir=../.maven-repository"
+```
 
 | 构建单元 | 依赖声明 | 说明 |
 |---|---|---|

@@ -313,7 +313,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
     }
 
     @Override
-    protected void renderThemedBackground(GuiGraphics graphics, int x, int y, float delta) { }
+    protected void renderThemedBackground(GuiGraphics graphics, double x, double y, float delta) { }
 
     private void syncControls() {
         if (applyButton == null) return;
@@ -383,7 +383,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
     }
 
     @Override
-    protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         int left = panelLeft();
         int top = panelTop();
         int pWidth = panelWidth();

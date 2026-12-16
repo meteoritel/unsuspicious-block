@@ -11,7 +11,7 @@ import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.meteosuikit.api.text.UiLabelPresentation;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
@@ -19,6 +19,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
@@ -48,8 +49,6 @@ import static com.meteorite.unsuspiciousblock.client.state.ScenarioSession.text;
  * 网格页的紧凑条件栏：展示当前条件勾选摘要、打开条件勾选浮层与触发计算。
  */
 public final class ScenarioPanel implements UiInputContainer {
-    /** 场景选择器文本带之外的固定占用：左右内边距、下拉图标与图标间隔。 */
-    private static final int SCENE_LABEL_RESERVED = 2 + UiAtlas.ICON_SIZE + 3 + 2;
     private static final int STATUS_WIDTH = 18;
     private static final int CONTROL_GAP = 2;
     private static final int BUTTON_PADDING = 10;
@@ -110,7 +109,7 @@ public final class ScenarioPanel implements UiInputContainer {
         ScenarioTableSnapshot presentation = JournalClientConnection.scenario().snapshot(table);
         if (presentation == null || presentation.descriptor().options() == null) {
             controls.beginUpdate();
-            controls.endUpdate();
+            JournalControls.finishRows(controls);
             sceneControl = null;
             actionControl = null;
             sceneTooltip = UiRichTooltipSpec.EMPTY;
@@ -175,7 +174,7 @@ public final class ScenarioPanel implements UiInputContainer {
                 ? "modifiers.conditional_baseline_hint" : "modifiers.baseline_hint");
         int statusWidth = canCalculate ? font.width(action) + BUTTON_PADDING : STATUS_WIDTH;
         int available = width - (showStatus ? statusWidth + CONTROL_GAP : 0);
-        if (available - font.width(mods) - BUTTON_PADDING < SCENE_LABEL_RESERVED + STATUS_WIDTH) {
+        if (showMods && font.width(mods) + BUTTON_PADDING > available / 2) {
             mods = text("mods_short");
         }
         int modsWidth = font.width(mods) + BUTTON_PADDING;
@@ -196,7 +195,8 @@ public final class ScenarioPanel implements UiInputContainer {
             case ITEM, FINAL, CHILD -> selection;
         };
         sceneTooltip = ScenarioLabel.selectionTooltipSpec(options, choice.input());
-        scene.configure(font, fitSceneSummary(font, summary, sceneWidth),
+        scene.setTextOverflow(UiLabelPresentation.Overflow.ELLIPSIS);
+        scene.configure(font, summary,
                 UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
                 sceneTooltip.lines(), openConditions == null ? null : openConditions::run);
         scene.setAccessibleName(summary);
@@ -245,7 +245,7 @@ public final class ScenarioPanel implements UiInputContainer {
             button.setAccessibleName(text("mods_count", owners.size()).copy().append(" · ").append(text("modifiers.open_hint")));
         }
 
-        controls.endUpdate();
+        JournalControls.finishRows(controls);
     }
 
     private static boolean allConditionalAssumptions(ModifierNotice.Summary modifiers, Set<ResourceLocation> excludedRules) {
@@ -272,20 +272,6 @@ public final class ScenarioPanel implements UiInputContainer {
             if (hasHypotheticalCondition(condition.logicChildren())) return true;
         }
         return false;
-    }
-
-    /**
-     * 场景选择器摘要按控件实际可用文本宽度预裁剪：kit 控件内部只做硬裁，这里先以省略号收尾。
-     *
-     * <p>可用宽度按 kit 控件的文本带推算：左内边距 2 + 图标 10 + 间隔 3 + 右内边距 2。</p>
-     */
-    private static Component fitSceneSummary(Font font, Component summary, int controlWidth) {
-        int available = controlWidth - SCENE_LABEL_RESERVED;
-        String text = summary.getString();
-        if (available <= 0 || font.width(text) <= available) {
-            return summary;
-        }
-        return Component.literal(TextScroll.trimToWidth(font, text, available, TextScroll.DEFAULT_ELLIPSIS)).withStyle(summary.getStyle());
     }
 
     private UiControl place(String key, UiControlRole role, int left, int top, int controlWidth) {

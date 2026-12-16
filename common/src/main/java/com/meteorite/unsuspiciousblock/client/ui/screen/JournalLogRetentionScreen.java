@@ -186,7 +186,7 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
     }
 
     @Override
-    protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
+    protected void renderThemedUi(GuiGraphics graphics, double x, double y, float delta) {
         graphics.drawCenteredString(font, title, width / 2, 18, theme().get().textScheme().title());
         graphics.drawCenteredString(font, Component.translatable(PREFIX + "table", tableId.toString()),
                 width / 2, 33, theme().get().textScheme().label());
