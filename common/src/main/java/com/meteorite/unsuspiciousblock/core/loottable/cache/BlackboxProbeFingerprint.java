@@ -10,7 +10,7 @@ import org.jetbrains.annotations.Nullable;
 
 /** 常规黑箱试抽的持久身份，复用已捕获的调用、场景和测量规则输入。 */
 public record BlackboxProbeFingerprint(ResourceLocation table, LootCacheDigest digest) {
-    static final int FORMAT_VERSION = 5;
+    static final int FORMAT_VERSION = 6;
 
     /** 规则链、宿主、静态依赖与黑箱可选依赖分开编码，读取时只枚举有限轴组合。 */
     public record Inputs(ResourceLocation table, LootCacheDigest fixed, LootCacheDigest tool, float luck,

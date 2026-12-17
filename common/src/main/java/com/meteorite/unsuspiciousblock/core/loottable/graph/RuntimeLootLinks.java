@@ -2,9 +2,11 @@ package com.meteorite.unsuspiciousblock.core.loottable.graph;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.enchantment.ModEnchantments;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentCondition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.MergeMode;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
@@ -55,8 +57,10 @@ public final class RuntimeLootLinks {
      * 平台在源表中注入目标表的调用，保留生效规则的条件供目录与场景分析读取。
      */
     public record InjectionEdge(LootCallSite call, ResourceLocation modifier, String owner,
-                                String mode, List<LootConditionInfo> conditions, @Nullable String unreadableSource) {
+                                MergeMode mode, List<TriggerSpec> triggers, boolean countsForCompletion,
+                                List<LootConditionInfo> conditions, @Nullable String unreadableSource) {
         public InjectionEdge {
+            triggers = List.copyOf(triggers);
             conditions = List.copyOf(conditions);
         }
 

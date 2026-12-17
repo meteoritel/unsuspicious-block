@@ -215,8 +215,12 @@ public final class LootCacheStorage {
             }
             try {
                 var tag = NbtIo.readCompressed(source, NbtAccounter.create(format.maxShardBytes() * 2));
-                if (!tag.contains("format_version", Tag.TAG_INT) || tag.getInt("format_version") != format.version()
-                        || !tag.contains("bucket", Tag.TAG_INT) || tag.getInt("bucket") != bucket) {
+                if (tag.contains("format_version", Tag.TAG_INT) && tag.getInt("format_version") != format.version()) {
+                    replace(format.empty());
+                    return value;
+                }
+                if (!tag.contains("format_version", Tag.TAG_INT) || !tag.contains("bucket", Tag.TAG_INT)
+                        || tag.getInt("bucket") != bucket) {
                     throw new IOException("Invalid bucket header");
                 }
                 value = format.decoder().decode(tag, bucket);

@@ -1,29 +1,33 @@
 package com.meteorite.unsuspiciousblock.core.loottable.rules;
 
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonToken;
-import java.io.StringReader;
-import java.util.HashSet;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.meteorite.unsuspiciousblock.Constants;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
-import java.util.function.Function;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /** 从同一资源代次选取每个声明目标的完整配置。 */
 public final class RuleDataPacks {
+    /** 实例声明与诊断草案共用的现役版本。 */
+    public static final int MODIFIER_SCHEMA = 6;
+    /** 修改器实例声明的资源目录。 */
+    public static final String MODIFIER_DIRECTORY = "loot_modifier_rules";
     private static final int MAX_BYTES = 32 * 1024;
 
     private RuleDataPacks() {}
@@ -89,11 +93,21 @@ public final class RuleDataPacks {
                 if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("Declaration exceeds the size limit");
                 String text = new String(bytes, StandardCharsets.UTF_8);
                 var json = JsonParser.parseString(text).getAsJsonObject();
+                var version = json.get("schema_version");
+                if (directory.equals(MODIFIER_DIRECTORY) && version != null && version.isJsonPrimitive()
+                        && version.getAsJsonPrimitive().isNumber() && version.getAsBigDecimal().intValueExact() == 5) {
+                    Constants.LOG.warn("{}Skipping declaration file={} pack={} reason=v5 retired, migrate to schema_version {}",
+                            Constants.LOG_TAG, id, resource.sourcePackId(), MODIFIER_SCHEMA);
+                    continue;
+                }
                 targetIds = targets.apply(json);
                 if (usePriority && json.has("priority")) {
-                    priority = json.get("priority").getAsBigDecimal().intValueExact();
+                    var rank = json.get("priority");
+                    if (!rank.isJsonPrimitive() || !rank.getAsJsonPrimitive().isNumber()) {
+                        throw new IllegalArgumentException("Expected integer priority");
+                    }
+                    priority = rank.getAsBigDecimal().intValueExact();
                 }
-                var version = json.get("schema_version");
                 if (version == null || !version.isJsonPrimitive() || !version.getAsJsonPrimitive().isNumber()
                         || !versions.contains(version.getAsBigDecimal().intValueExact())) {
                     throw new IllegalArgumentException("Unsupported schema_version");

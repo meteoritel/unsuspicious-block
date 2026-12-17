@@ -1,15 +1,14 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
-import net.minecraft.server.packs.resources.ResourceManager;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,24 +28,12 @@ public final class LootRuleCapture {
         /** 确保给定表集合可能涉及的修改器完成编译，返回按原始加载顺序排列的最新激活规则。 */
         Activation ensureScope(Set<ResourceLocation> tables);
 
-        /** 解析本资源代的生效条件，并按需记录外部状态依赖。 */
-        default @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-            return Services.PLATFORM.resolveLootCondition(condition, ops);
-        }
+        /** 提供本代槽位与公共索引共享的条件归约入口。 */
+        StaticLootConditions conditions(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions);
 
         /** 与平台共用同一份生效条件声明。 */
         default LootConditionDescriptions descriptions(ResourceManager manager) {
             return LootConditionDescriptions.load(manager);
-        }
-
-        /** 由当前资源代的提供方判定试探许可。 */
-        default ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-            return ConditionAdmission.Blocked.UNDECLARED;
-        }
-
-        /** 只读已解析的候选轨迹，不触发新的提供方调用。 */
-        default List<Binding> conditionBindings(LootItemCondition condition) {
-            return List.of();
         }
 
         /** 仅检查影响指定活跃表集合的已编译修改器是否存在输入变动。 */
@@ -105,22 +92,13 @@ public final class LootRuleCapture {
         return provider.ensureScope(tables);
     }
 
-    /** 返回本代的平台条件语义，缺省时由公共条件声明解释。 */
-    public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        return provider.resolveCondition(condition, ops);
+    StaticLootConditions conditions(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {
+        return provider.conditions(ops, descriptions);
     }
 
     /** 当前捕获代的条件声明。 */
     public LootConditionDescriptions descriptions(ResourceManager manager) {
         return provider.descriptions(manager);
-    }
-
-    ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        return provider.admission(condition, ops);
-    }
-
-    List<Binding> conditionBindings(LootItemCondition condition) {
-        return provider.conditionBindings(condition);
     }
 
     /** 仅在服务端线程调用：仅刷新影响指定活跃表集合且输入变动的修改器。 */
@@ -179,8 +157,8 @@ public final class LootRuleCapture {
         }
 
         @Override
-        public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-            return conditions.apply(condition, ops);
+        public StaticLootConditions conditions(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {
+            return StaticLootConditions.fixed(ops, descriptions, condition -> conditions.apply(condition, ops));
         }
 
         @Override

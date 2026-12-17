@@ -25,12 +25,10 @@ final class WeightedEligibility {
     private final BitSet unreadable = new BitSet();
 
     static @Nullable WeightedEligibility compile(LootRuleSet rules, ResourceLocation table,
-                                                  RuleEffect.WeightedSelect pool) {
+                                                  List<LootRuleSet.EligibleChoice> choices) {
         var compiled = new WeightedEligibility();
-        for (var choice : pool.choices()) {
-            if (!rules.eligible(choice, table)) {
-                continue;
-            }
+        for (var option : choices) {
+            var choice = option.choice();
             Map<Read, Set<ResourceLocation>> matches = new HashMap<>();
             for (var condition : choice.conditions()) {
                 if (rules.certain(condition, table)) {

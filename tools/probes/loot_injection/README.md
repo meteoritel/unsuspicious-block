@@ -52,8 +52,8 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 | `fixture.json` | `--fixture` | 加载期列表变化、opaque fallback、外部 Mixin 共存、活跃顺序与真实抽取 |
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
-| `deepening.json` | `--fixture --rebuild-tables` | Schema v5 声明范围、重复具名子表调用、生效集合更新和资源代刷新 |
-| `semantic-matrix.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/semantic-matrix --include-table usb_loot_probe:extra/apple` | 正交复合 Debug 表：同次加载覆盖同签名变体合并（75%）、预算溢出 `Sampled` + 精确对照（100%）+ 未知追加、Schema v5 候选开放范围、`NeedsCondition` 与完成度资格 |
+| `deepening.json` | `--fixture --rebuild-tables` | Schema v6 声明范围、重复具名子表调用、生效集合更新和资源代刷新 |
+| `semantic-matrix.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/semantic-matrix --include-table usb_loot_probe:extra/apple` | 正交复合 Debug 表：同次加载覆盖同签名变体合并（75%）、预算溢出 `Sampled` + 精确对照（100%）+ 未知追加、Schema v6 候选开放范围、`NeedsCondition` 与完成度资格 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知修改器隔离、默认天气下的条件替换及真实掉落、未知来源组的首格与下钻 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 表范围、缺失工具关闭原生门控、可达的未知列表变换、固定种子真实掉落 |
 | `negated-ability.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/negated-ability` | 对照工具能力正反条件在外层、分支和加权选项的场景收集、目录路径、概率与固定种子掉落。独立上下文子表核对工具未绑定时的证据。`baselineRun` 按代次记录基准重算和缓存查询，传入 `--probability-cache <loot_cache 目录>` 可核对已有缓存 |

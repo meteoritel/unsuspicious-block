@@ -5,8 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
+import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ParseContext;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -18,8 +18,6 @@ import org.jetbrains.annotations.Nullable;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 final class LootRuleJson {
     private LootRuleJson() {}
@@ -39,14 +37,6 @@ final class LootRuleJson {
 
     static String string(JsonObject object, String key) {
         return string(required(object, key));
-    }
-
-    static @Nullable String optionalString(JsonObject object, String key) {
-        return object.has(key) ? string(object, key) : null;
-    }
-
-    static boolean flag(JsonObject object, String key, boolean fallback) {
-        return object.has(key) ? bool(object.get(key)) : fallback;
     }
 
     static boolean bool(JsonElement value) {
@@ -73,35 +63,38 @@ final class LootRuleJson {
         throw new IllegalArgumentException("Expected an array");
     }
 
-    static List<JsonElement> entries(JsonObject object, String key) {
-        return object.has(key) ? array(object.get(key)) : List.of();
-    }
-
     static ResourceLocation id(JsonElement value) {
-        var id = ResourceLocation.parse(string(value));
-        if (id.getPath().isEmpty()) throw new IllegalArgumentException("Empty resource path: " + value);
+        var id = ResourceLocation.tryParse(string(value));
+        if (id == null || id.getPath().isEmpty()) throw new IllegalArgumentException("Invalid resource ID: " + value);
         return id;
     }
 
-    static List<JsonElement> codecList(String path, JsonObject encoded) {
-        var values = new CodecPath(path).read(encoded);
-        if (values.size() == 1 && values.getFirst() instanceof JsonArray array && !path.endsWith("[]")) {
+    static List<JsonElement> codecList(CodecPath path, JsonObject encoded) {
+        var values = path.read(encoded);
+        if (values.size() == 1 && values.getFirst() instanceof JsonArray array && !path.expression().endsWith("[]")) {
             return array.asList();
         }
         return values;
     }
 
-    static TableScope scope(@Nullable JsonElement value, Supplier<JsonObject> codec) {
-        if (value == null) return TableScope.Unrestricted.INSTANCE;
-        var row = object(value);
-        if (row.size() != 1) throw new IllegalArgumentException("Expected exactly one table selector");
-        if (row.has("prefix")) {
-            var prefix = TableScope.Prefix.parse(string(row, "prefix"));
-            return new TableScope.PrefixTables(Set.of(prefix));
+    static void fields(JsonObject object, Set<String> allowed, String section) {
+        for (String name : object.keySet()) {
+            if (!allowed.contains(name)) {
+                throw new IllegalArgumentException(section + ": unsupported field '" + name + "'");
+            }
         }
-        List<JsonElement> tables = row.has("ids") ? array(row.get("ids"))
-                : codecList(string(row, "from_codec_id_list"), codec.get());
-        return new TableScope.ExactTables(tables.stream().map(LootRuleJson::id).collect(Collectors.toSet()));
+    }
+
+    static void fields(JsonObject object, String section, String... allowed) {
+        fields(object, Set.of(allowed), section);
+    }
+
+    static ResourceLocation tagId(String rawTag, ParseContext context) {
+        ResourceLocation tagId = ResourceLocation.tryParse(rawTag.substring(1));
+        if (tagId == null || tagId.getPath().isEmpty()) {
+            throw context.fail("Invalid tag id: " + rawTag);
+        }
+        return tagId;
     }
 
     static Item item(JsonElement value) {
@@ -122,6 +115,9 @@ final class LootRuleJson {
     }
 
     static List<LootItemCondition> predicates(JsonObject row, DynamicOps<JsonElement> ops) {
-        return entries(row, "conditions").stream().map(value -> predicate(value, ops)).toList();
+        if (!row.has("conditions")) {
+            return List.of();
+        }
+        return array(row.get("conditions")).stream().map(value -> predicate(value, ops)).toList();
     }
 }

@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "target_modifier": "usb_loot_probe:evolution_equal",
   "mode": "standalone",
   "tables": {
@@ -15,7 +15,7 @@
         "choices": [
           {
             "weight": 1,
-            "item": "minecraft:apple",
+            "items": ["minecraft:apple"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -25,7 +25,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -35,7 +35,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -45,7 +45,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -55,7 +55,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -65,7 +65,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -75,7 +75,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -85,7 +85,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -95,7 +95,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -105,7 +105,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -115,7 +115,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -125,7 +125,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -135,7 +135,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -145,7 +145,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -155,7 +155,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -165,7 +165,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -175,7 +175,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -185,7 +185,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -195,7 +195,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -205,7 +205,7 @@
           },
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",

@@ -1,8 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
-import java.util.Objects;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
@@ -10,8 +7,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootSmelting;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest.Writer;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentCondition;
@@ -20,9 +18,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddres
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.StackReplacement;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.StackReplacement;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
@@ -36,15 +34,16 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.CompositeLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -52,12 +51,14 @@ import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -414,24 +415,60 @@ public final class MeasurementInputs {
             }
             case BranchModel.Sequential ignored -> out.text("sequential");
         }
-        list(out, rules.matchingBranches(rule, table), (writer, indexed) -> {
+        var branches = rules.effectiveBranches(rule, table);
+        if (structureOnly) {
+            observationBranches(out, branches, table);
+            return;
+        }
+        list(out, branches, (writer, indexed) -> {
+            branchInputs(writer, indexed);
             var branch = indexed.branch();
-            writer.integer(indexed.index());
-            scope(writer, branch.scope());
-            list(writer, branch.inputTests(), (target, input) -> {
-                optional(target, input.item(), (hash, item) -> id(hash, BuiltInRegistries.ITEM.getKey(item)));
-                bool(target, input.present());
+            notes(writer, branch.prerequisites());
+            var effect = branch.effect();
+            writer.text(effect.change().name());
+            list(writer, effect.items(), this::stack);
+            optional(writer, effect.removedItem(), (target, item) -> id(target, BuiltInRegistries.ITEM.getKey(item)));
+            bool(writer, effect instanceof RuleEffect.WeightedSelect);
+            list(writer, indexed.choices(), (target, ticket) -> {
+                target.integer(ticket.index());
+                var choice = ticket.choice();
+                number(target, choice.weight());
+                conditions(target, choice.conditions());
+                list(target, choice.items(), this::stack);
             });
-            list(writer, branch.requirements(), MeasurementInputs::requirement);
-            conditions(writer, branch.conditions());
-            trigger(writer, branch.trigger());
-            bool(writer, branch.notes().countsForCompletion());
-            notes(writer, branch.notes().conditions());
-            effect(writer, branch.effect(), table);
+            optional(writer, effect.invocation(), (target, call) ->
+                    draw(target, call.table(), call.kind(), call.freshContext(), table));
+            optional(writer, effect.opaque(), this::opaque);
         });
     }
 
-    private void effect(Writer out, RuleEffect effect, ResourceLocation query) {
+    private void branchInputs(Writer writer, LootRuleSet.EffectiveBranch indexed) {
+        var branch = indexed.branch();
+        writer.integer(indexed.index());
+        scope(writer, branch.scope());
+        list(writer, branch.inputTests(), (target, input) -> {
+            optional(target, input.item(), (hash, item) -> id(hash, BuiltInRegistries.ITEM.getKey(item)));
+            bool(target, input.present());
+        });
+        list(writer, branch.requirements(), MeasurementInputs::requirement);
+        conditions(writer, branch.conditions());
+        trigger(writer, branch.trigger());
+    }
+
+    // 见证账本独立绑定真实结构，保留其持久化的分支编码与完整票位。
+    private void observationBranches(Writer out, List<LootRuleSet.EffectiveBranch> branches, ResourceLocation table) {
+        list(out, branches, (writer, indexed) -> {
+            branchInputs(writer, indexed);
+            var branch = indexed.branch();
+            bool(writer, branch.notes().countsForCompletion());
+            var annotations = new ArrayList<>(branch.prerequisites());
+            annotations.addAll(branch.notes().conditions());
+            notes(writer, annotations);
+            observationEffect(writer, branch.effect(), table);
+        });
+    }
+
+    private void observationEffect(Writer out, RuleEffect effect, ResourceLocation query) {
         switch (effect) {
             case RuleEffect.NoOp ignored -> out.text("no_op");
             case RuleEffect.AppendItems(var stacks) -> {
@@ -460,24 +497,28 @@ public final class MeasurementInputs {
                 out.text(merge.name());
                 draw(out, table, kind, fresh, query);
             }
-            case RuleEffect.OpaqueEffect(var mutation, var scope, var candidates) -> {
+            case RuleEffect.OpaqueEffect open -> {
                 out.text("opaque_effect");
-                out.text(mutation.name());
-                switch (scope) {
-                    case ItemScope.Unrestricted ignored -> out.text("unrestricted");
-                    case ItemScope.Namespaces(var namespaces) -> {
-                        out.text("namespaces");
-                        out.integer(namespaces.size());
-                        namespaces.stream().sorted().forEach(out::text);
-                    }
-                    case ItemScope.Items(var scopedItems) -> {
-                        out.text("items");
-                        outputItems(out, scopedItems.stream().sorted().toList());
-                    }
-                }
-                outputItems(out, candidates);
+                opaque(out, open);
             }
         }
+    }
+
+    private void opaque(Writer out, RuleEffect.OpaqueEffect effect) {
+        out.text(effect.mutation().name());
+        switch (effect.outputScope()) {
+            case ItemScope.Unrestricted ignored -> out.text("unrestricted");
+            case ItemScope.Namespaces(var namespaces) -> {
+                out.text("namespaces");
+                out.integer(namespaces.size());
+                namespaces.stream().sorted().forEach(out::text);
+            }
+            case ItemScope.Items(var scopedItems) -> {
+                out.text("items");
+                outputItems(out, scopedItems.stream().sorted().toList());
+            }
+        }
+        outputItems(out, effect.openCandidates());
     }
 
     private void draw(Writer out, ResourceLocation target, LootCallSite.Kind kind,

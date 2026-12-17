@@ -6,191 +6,222 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.MergeMode;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.OpaqueMutationKind;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
+import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ParseContext;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
-final class LootDeclaredEffects {
-    static final String OUTPUT_NAMESPACES = "output_namespaces";
-    private static final List<String> ITEM_SOURCES = List.of("stack_from_codec", "items_from_codec", "from_codec_item_list", "items");
-    private static final TableScope ARCHAEOLOGY_TABLES = new TableScope.PrefixTables(Set.of(TableScope.Prefix.parse("archaeology/")));
-    private final DynamicOps<JsonElement> ops;
-    private final Supplier<JsonObject> codec;
+/** 模板与实例共享的效果语法。仅 Codec 字段读取保留到槽位绑定期。 */
+record LootDeclaredEffects(DynamicOps<JsonElement> ops) {
+    private static final List<String> ITEM_SOURCES = List.of("stack_from_codec", "items_from_codec", "items");
 
-    LootDeclaredEffects(DynamicOps<JsonElement> ops, Supplier<JsonObject> codec) {
-        this.ops = ops;
-        this.codec = codec;
+    @FunctionalInterface
+    interface EffectDeclaration {
+        RuleEffect bind(Fields fields);
     }
 
-    /** 绑定效果并按表域拆分复合效果（如 {@code replace_archaeology}），自动过滤空表域项。 */
-    List<ScopedEffect> bindScoped(String kind, JsonObject payload, TableScope branchScope,
-                                  Set<ResourceLocation> registeredTables) {
-        if (branchScope.isEmpty()) {
-            return List.of();
-        }
-        if (!kind.equals("replace_archaeology")) {
-            return List.of(new ScopedEffect(branchScope, bind(kind, payload)));
-        }
-
-        List<ScopedEffect> splitEffects = new ArrayList<>(2);
-        TableScope archaeologyScope = branchScope.intersect(ARCHAEOLOGY_TABLES);
-        if (!archaeologyScope.isEmpty()) {
-            splitEffects.add(new ScopedEffect(archaeologyScope, bind("replace_all", payload)));
-        }
-
-        // 在当前资源代注册表上求考古前缀的补集，普通宿主表保留追加语义。
-        Set<ResourceLocation> nonArchaeologyTables = registeredTables.stream()
-                .filter(branchScope::includes)
-                .filter(tableId -> !ARCHAEOLOGY_TABLES.includes(tableId))
-                .collect(Collectors.toSet());
-        if (!nonArchaeologyTables.isEmpty()) {
-            splitEffects.add(new ScopedEffect(new TableScope.ExactTables(nonArchaeologyTables), bind("append", payload)));
-        }
-        return List.copyOf(splitEffects);
+    @FunctionalInterface
+    private interface Stacks {
+        List<ItemStack> read(Fields fields);
     }
 
-    /** 绑定后的效果与其有效非空表域。 */
-    record ScopedEffect(TableScope scope, RuleEffect effect) {}
-
-    RuleEffect bind(String kind, JsonObject row) {
-        if (row.has(OUTPUT_NAMESPACES) && !kind.equals("opaque_append") && !kind.equals("opaque_replace")) {
-            throw new IllegalArgumentException("output_namespaces requires opaque_append or opaque_replace");
+    private record Choice(double weight, Stacks stacks, List<LootItemCondition> conditions) {
+        RuleEffect.Choice bind(Fields fields) {
+            return new RuleEffect.Choice(weight, stacks.read(fields), conditions);
         }
+    }
+
+    /** 已校验路径的动态输入，字面量效果不会访问修改器 Codec。 */
+    record Fields(Supplier<JsonObject> codec, DynamicOps<JsonElement> ops) {
+        List<ItemStack> stacks(CodecPath path) {
+            var values = LootRuleJson.codecList(path, codec.get());
+            return values.stream().map(entry -> LootRuleJson.stack(entry, ops)).toList();
+        }
+
+        ItemStack stack(CodecPath path) {
+            return LootRuleJson.stack(path.single(codec.get()), ops);
+        }
+
+        Item item(CodecPath path) {
+            return LootRuleJson.item(path.single(codec.get()));
+        }
+
+        ResourceLocation table(CodecPath path) {
+            return LootRuleJson.id(path.single(codec.get()));
+        }
+    }
+
+    static EffectDeclaration parse(JsonObject owner, DynamicOps<JsonElement> ops, ParseContext context) {
+        var location = context.withSection(context.section() + ".effect");
+        try {
+            var effect = LootRuleJson.object(LootRuleJson.required(owner, "effect"));
+            return new LootDeclaredEffects(ops).parseEffect(effect);
+        } catch (IllegalArgumentException failure) {
+            throw location.fail(failure.getMessage(), failure);
+        }
+    }
+
+    private EffectDeclaration parseEffect(JsonObject effect) {
+        String kind = LootRuleJson.string(effect, "kind");
         return switch (kind) {
-            case "no_op" -> new RuleEffect.NoOp();
-            case "clear" -> new RuleEffect.ReplaceAll(List.of());
-            case "append", "append_items" -> items(row, false);
-            case "replace_all" -> items(row, true);
-            case "remove_item" -> new RuleEffect.RemoveItem(LootRuleJson.item(field(row, "item", "item_from_codec")));
-            case "weighted_select" -> weighted(row);
-            case "invoke_table" -> invoke(row);
-            case "opaque_append" -> opaque(row, OpaqueMutationKind.APPEND_ONLY);
-            case "opaque_replace" -> opaque(row, OpaqueMutationKind.REPLACE_OR_CLEAR);
+            case "no_op", "clear" -> {
+                LootRuleJson.fields(effect, kind, "kind");
+                RuleEffect fixed = kind.equals("clear") ? new RuleEffect.ReplaceAll(List.of()) : new RuleEffect.NoOp();
+                yield fields -> fixed;
+            }
+            case "append_items", "replace_all" -> {
+                LootRuleJson.fields(effect, kind, "kind", "items", "stack_from_codec", "items_from_codec", "split_stacks");
+                var stacks = parseStacks(effect);
+                if (kind.equals("append_items")) {
+                    yield fields -> new RuleEffect.AppendItems(stacks.read(fields));
+                }
+                yield fields -> new RuleEffect.ReplaceAll(stacks.read(fields));
+            }
+            case "opaque_append", "opaque_replace" -> {
+                LootRuleJson.fields(effect, kind, "kind", "items", "stack_from_codec", "items_from_codec", "output_namespaces");
+                var mutation = kind.equals("opaque_append") ? OpaqueMutationKind.APPEND_ONLY : OpaqueMutationKind.REPLACE_OR_CLEAR;
+                var scope = outputScope(effect);
+                Stacks stacks = ITEM_SOURCES.stream().anyMatch(effect::has) ? parseStacks(effect) : fields -> List.of();
+                yield fields -> {
+                    var candidates = stacks.read(fields).stream()
+                            .map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())).toList();
+                    return new RuleEffect.OpaqueEffect(mutation, scope, candidates);
+                };
+            }
+            case "remove_item" -> {
+                LootRuleJson.fields(effect, kind, "kind", "item", "item_from_codec");
+                if (effect.has("item") == effect.has("item_from_codec")) {
+                    throw new IllegalArgumentException("Expected exactly one of item or item_from_codec");
+                }
+                if (effect.has("item")) {
+                    var removal = new RuleEffect.RemoveItem(LootRuleJson.item(effect.get("item")));
+                    yield fields -> removal;
+                }
+                var path = new CodecPath(LootRuleJson.string(effect, "item_from_codec"));
+                yield fields -> new RuleEffect.RemoveItem(fields.item(path));
+            }
+            case "weighted_select" -> weighted(effect);
+            case "invoke_table" -> invoke(effect);
             default -> throw new IllegalArgumentException("Unknown effect: " + kind);
         };
     }
 
-    private RuleEffect items(JsonObject row, boolean replace) {
-        if (ITEM_SOURCES.stream().noneMatch(row::has)) {
-            throw new IllegalArgumentException("An item effect requires an item source");
-        }
-        var stacks = stacks(row);
-        if (LootRuleJson.flag(row, "open_candidates", false)) {
-            if (stacks.isEmpty()) return new RuleEffect.NoOp();
-            return new RuleEffect.OpaqueEffect(replace ? OpaqueMutationKind.REPLACE_OR_CLEAR : OpaqueMutationKind.APPEND_ONLY,
-                    new ItemScope.Unrestricted(),
-                    stacks.stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())).toList());
-        }
-        return replace ? new RuleEffect.ReplaceAll(stacks) : new RuleEffect.AppendItems(stacks);
-    }
-
-    private RuleEffect opaque(JsonObject row, OpaqueMutationKind mutation) {
-        var items = stacks(row).stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())).toList();
-        return new RuleEffect.OpaqueEffect(mutation, outputScope(row), items);
-    }
-
-    private static ItemScope outputScope(JsonObject row) {
-        if (!row.has(OUTPUT_NAMESPACES)) {
+    private static ItemScope outputScope(JsonObject effect) {
+        if (!effect.has("output_namespaces")) {
             return new ItemScope.Unrestricted();
         }
         var namespaces = new LinkedHashSet<String>();
-        for (var entry : LootRuleJson.array(row.get(OUTPUT_NAMESPACES))) {
+        for (var entry : LootRuleJson.array(effect.get("output_namespaces"))) {
             namespaces.add(LootRuleJson.string(entry));
         }
         return new ItemScope.Namespaces(namespaces);
     }
 
-    private RuleEffect weighted(JsonObject row) {
-        var choices = new ArrayList<RuleEffect.Choice>();
+    private EffectDeclaration weighted(JsonObject effect) {
+        LootRuleJson.fields(effect, "weighted_select", "kind", "choices", "merge_mode");
+        var merge = merge(effect);
+        if (merge == MergeMode.REPLACE_IF_NONEMPTY) {
+            throw new IllegalArgumentException("replace_if_nonempty requires invoke_table");
+        }
+        var choices = new ArrayList<Choice>();
         double total = 0;
-        for (var element : LootRuleJson.array(LootRuleJson.required(row, "choices"))) {
-            var choice = LootRuleJson.object(element);
-            double weight = LootRuleJson.number(LootRuleJson.required(choice, "weight")).doubleValue();
-            var outputs = choice.has("item") ? List.of(LootRuleJson.stack(choice.get("item"), ops)) : stacks(choice);
-            choices.add(new RuleEffect.Choice(weight, outputs, LootRuleJson.predicates(choice, ops)));
-            total += weight;
+        for (var entry : LootRuleJson.array(LootRuleJson.required(effect, "choices"))) {
+            try {
+                var choice = LootRuleJson.object(entry);
+                LootRuleJson.fields(choice, "choice", "weight", "items", "stack_from_codec", "items_from_codec",
+                        "split_stacks", "conditions");
+                double weight = LootRuleJson.number(LootRuleJson.required(choice, "weight")).doubleValue();
+                if (!(weight > 0) || !Double.isFinite(total + weight)) {
+                    throw new IllegalArgumentException("Expected positive weight and finite total");
+                }
+                total += weight;
+                choices.add(new Choice(weight, parseStacks(choice), LootRuleJson.predicates(choice, ops)));
+            } catch (IllegalArgumentException failure) {
+                throw new IllegalArgumentException("choices[" + choices.size() + "]: " + failure.getMessage(), failure);
+            }
         }
-        if (choices.isEmpty() || !Double.isFinite(total)) {
-            throw new IllegalArgumentException("Weighted selection requires choices with a finite total weight");
+        if (choices.isEmpty()) {
+            throw new IllegalArgumentException("Weighted selection requires choices");
         }
-        return new RuleEffect.WeightedSelect(choices, merge(row));
+        var alternatives = List.copyOf(choices);
+        return fields -> {
+            var bound = alternatives.stream().map(choice -> choice.bind(fields)).toList();
+            return new RuleEffect.WeightedSelect(bound, merge);
+        };
     }
 
-    private RuleEffect invoke(JsonObject row) {
-        var table = LootRuleJson.id(field(row, "table", "table_from_codec"));
-        var kind = switch (LootRuleJson.string(row, "call_kind")) {
+    private static EffectDeclaration invoke(JsonObject effect) {
+        LootRuleJson.fields(effect, "invoke_table", "kind", "table", "table_from_codec", "call_kind", "merge_mode", "fresh_context");
+        if (effect.has("table") == effect.has("table_from_codec")) {
+            throw new IllegalArgumentException("Expected exactly one of table or table_from_codec");
+        }
+        var kind = switch (LootRuleJson.string(effect, "call_kind")) {
             case "modifier_raw" -> LootCallSite.Kind.MODIFIER_RAW;
             case "modifier_split_raw" -> LootCallSite.Kind.MODIFIER_SPLIT_RAW;
             case "modifier_fresh_raw" -> LootCallSite.Kind.MODIFIER_FRESH_RAW;
             case "modifier_full" -> LootCallSite.Kind.MODIFIER_FULL;
             default -> throw new IllegalArgumentException("Unknown modifier call_kind");
         };
-        FreshContext fresh = null;
-        if (row.has("fresh_context")) {
-            if (kind != LootCallSite.Kind.MODIFIER_FRESH_RAW) {
-                throw new IllegalArgumentException("fresh_context requires modifier_fresh_raw");
-            }
-            fresh = FreshContext.valueOf(LootRuleJson.string(row, "fresh_context").toUpperCase(Locale.ROOT));
+        if (effect.has("fresh_context") && kind != LootCallSite.Kind.MODIFIER_FRESH_RAW) {
+            throw new IllegalArgumentException("fresh_context requires modifier_fresh_raw");
         }
-        return new RuleEffect.InvokeTable(table, merge(row), kind, fresh);
+        var fresh = effect.has("fresh_context")
+                ? FreshContext.valueOf(LootRuleJson.string(effect, "fresh_context").toUpperCase(Locale.ROOT)) : null;
+        var merge = merge(effect);
+        if (effect.has("table")) {
+            var call = new RuleEffect.InvokeTable(LootRuleJson.id(effect.get("table")), merge, kind, fresh);
+            return fields -> call;
+        }
+        var path = new CodecPath(LootRuleJson.string(effect, "table_from_codec"));
+        return fields -> new RuleEffect.InvokeTable(fields.table(path), merge, kind, fresh);
     }
 
-    private static MergeMode merge(JsonObject row) {
-        return row.has("merge_mode")
-                ? MergeMode.valueOf(LootRuleJson.string(row, "merge_mode").toUpperCase(Locale.ROOT)) : MergeMode.APPEND;
+    private static MergeMode merge(JsonObject effect) {
+        return effect.has("merge_mode")
+                ? MergeMode.valueOf(LootRuleJson.string(effect, "merge_mode").toUpperCase(Locale.ROOT)) : MergeMode.APPEND;
     }
 
-    private JsonElement field(JsonObject row, String literal, String fromCodec) {
-        if (row.has(literal) && row.has(fromCodec)) throw new IllegalArgumentException("Conflicting sources for " + literal);
-        return row.has(fromCodec) ? new CodecPath(LootRuleJson.string(row, fromCodec)).single(codec.get())
-                : LootRuleJson.required(row, literal);
+    private Stacks parseStacks(JsonObject source) {
+        if (ITEM_SOURCES.stream().filter(source::has).count() != 1) {
+            throw new IllegalArgumentException("Expected exactly one of " + ITEM_SOURCES);
+        }
+        Stacks stacks;
+        if (source.has("items")) {
+            var fixed = LootRuleJson.array(source.get("items")).stream()
+                    .map(entry -> LootRuleJson.stack(entry, ops)).toList();
+            stacks = fields -> fixed;
+        } else if (source.has("stack_from_codec")) {
+            var path = new CodecPath(LootRuleJson.string(source, "stack_from_codec"));
+            stacks = fields -> List.of(fields.stack(path));
+        } else {
+            var path = new CodecPath(LootRuleJson.string(source, "items_from_codec"));
+            stacks = fields -> fields.stacks(path);
+        }
+        if (source.has("split_stacks") && LootRuleJson.bool(source.get("split_stacks"))) {
+            return fields -> split(stacks.read(fields));
+        }
+        return stacks;
     }
 
-    private List<ItemStack> stacks(JsonObject row) {
-        var input = stackValues(row);
-        boolean split = LootRuleJson.flag(row, "split_stacks", false);
+    private static List<ItemStack> split(List<ItemStack> stacks) {
         var result = new ArrayList<ItemStack>();
-        for (var value : input) {
-            var stack = LootRuleJson.stack(value, ops);
-            if (!split || stack.getCount() <= stack.getMaxStackSize()) {
-                result.add(stack);
-                continue;
-            }
-            // 与原版 StackSplitter 一样保留组件，并拆到组件声明的最大栈数。
+        for (var stack : stacks) {
             for (int remaining = stack.getCount(); remaining > 0; remaining -= stack.getMaxStackSize()) {
                 result.add(stack.copyWithCount(Math.min(remaining, stack.getMaxStackSize())));
             }
         }
         return List.copyOf(result);
-    }
-
-    private List<JsonElement> stackValues(JsonObject row) {
-        if (ITEM_SOURCES.stream().filter(row::has).count() > 1) {
-            throw new IllegalArgumentException("Conflicting item sources");
-        }
-        if (row.has("stack_from_codec")) {
-            return List.of(new CodecPath(LootRuleJson.string(row, "stack_from_codec")).single(codec.get()));
-        }
-        if (row.has("items_from_codec")) return LootRuleJson.codecList(LootRuleJson.string(row, "items_from_codec"), codec.get());
-        if (row.has("from_codec_item_list")) return LootRuleJson.codecList(LootRuleJson.string(row, "from_codec_item_list"), codec.get());
-        if (row.get("items") instanceof JsonObject binding) {
-            if (binding.size() != 1) throw new IllegalArgumentException("Expected one item list binding");
-            if (binding.has("ids")) return LootRuleJson.array(binding.get("ids"));
-            return LootRuleJson.codecList(LootRuleJson.string(binding, "from_codec_item_list"), codec.get());
-        }
-        return LootRuleJson.entries(row, "items");
     }
 }

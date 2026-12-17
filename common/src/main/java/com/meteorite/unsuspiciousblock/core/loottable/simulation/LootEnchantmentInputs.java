@@ -98,8 +98,9 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
             if (disabledMods.contains(rule.owner())) {
                 continue;
             }
-            for (var branch : rules.matchingBranches(rule, query)) {
-                if (!(branch.branch().effect() instanceof RuleEffect.InvokeTable effect)) {
+            for (var branch : rules.effectiveBranches(rule, query)) {
+                var effect = branch.branch().effect().invocation();
+                if (effect == null) {
                     continue;
                 }
                 boolean fresh = effect.freshContext() != null || effect.kind() == LootCallSite.Kind.MODIFIER_FRESH_RAW;

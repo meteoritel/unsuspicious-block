@@ -4,11 +4,11 @@ import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldConditi
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
-import net.minecraft.advancements.critereon.LocationPredicate;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import net.minecraft.advancements.critereon.LocationPredicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
@@ -77,25 +77,16 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         for (var rule : modifiers) {
             if (input.disabledMods().contains(rule.owner())) continue;
             recordGroup.accept(rule.conditions());
-            for (var indexed : rules.matchingBranches(rule, table)) {
+            for (var indexed : rules.effectiveBranches(rule, table)) {
                 var branch = indexed.branch();
                 if (host != null && branch.requirements().stream().anyMatch(value -> host.test(value).chance() == 0)) continue;
-                var conditions = combine(rule.conditions(), branch.conditions());
-                recordGroup.accept(conditions);
-                switch (branch.effect()) {
-                    case RuleEffect.InvokeTable call -> pending.add(TableCall.draw(call.table(), call.kind(), call.freshContext(), table));
-                    case RuleEffect.WeightedSelect selection -> {
-                        for (var choice : selection.choices()) {
-                            if (rules.eligible(choice, table)) {
-                                recordGroup.accept(combine(conditions, choice.conditions()));
-                            }
-                        }
-                    }
-                    case RuleEffect.NoOp ignored -> {}
-                    case RuleEffect.AppendItems ignored -> {}
-                    case RuleEffect.ReplaceAll ignored -> {}
-                    case RuleEffect.RemoveItem ignored -> {}
-                    case RuleEffect.OpaqueEffect ignored -> {}
+                recordGroup.accept(indexed.conditions());
+                var call = branch.effect().invocation();
+                if (call != null) {
+                    pending.add(TableCall.draw(call.table(), call.kind(), call.freshContext(), table));
+                }
+                for (var option : indexed.choices()) {
+                    recordGroup.accept(combine(indexed.conditions(), option.choice().conditions()));
                 }
             }
         }

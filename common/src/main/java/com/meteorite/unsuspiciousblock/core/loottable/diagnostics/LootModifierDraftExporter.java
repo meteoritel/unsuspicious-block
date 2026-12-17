@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -34,7 +35,7 @@ public final class LootModifierDraftExporter {
 
     private static JsonObject draft(LootModifierDiagnostics.DraftSource source) {
         JsonObject draft = new JsonObject();
-        draft.addProperty("schema_version", source.typeTemplate() ? 1 : 5);
+        draft.addProperty("schema_version", source.typeTemplate() ? 1 : RuleDataPacks.MODIFIER_SCHEMA);
         draft.addProperty(REVIEW_REQUIRED, true);
         JsonArray notes = new JsonArray();
         notes.add("Review the codec fields, operation semantics, table scope, conditions, and probability before use.");

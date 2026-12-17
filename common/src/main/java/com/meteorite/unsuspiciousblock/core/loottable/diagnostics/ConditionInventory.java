@@ -5,17 +5,11 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescrip
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Map;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.functions.FilteredFunction;
@@ -27,6 +21,12 @@ import net.minecraft.world.level.storage.loot.predicates.CompositeLootItemCondit
 import net.minecraft.world.level.storage.loot.predicates.ConditionReference;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 
 /** 发布目录时记录不可变的结构位置。导出阶段不再访问原生条件。 */
 public record ConditionInventory(List<Entry> entries, List<Declaration> declarations, boolean truncated,
@@ -124,15 +124,10 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
                         "not_applicable", "no_isolation", List.of()));
             }
             conditions(rule.conditions(), root);
-            var branches = rule.domain().branches().branches();
-            for (int i = 0; i < branches.size(); i++) {
-                var branch = branches.get(i);
-                String path = root + "/branches/" + i;
-                conditions(branch.conditions(), path);
-                if (branch.effect() instanceof RuleEffect.WeightedSelect select) {
-                    for (int j = 0; j < select.choices().size(); j++) {
-                        conditions(select.choices().get(j).conditions(), path + "/choices/" + j);
-                    }
+            for (var indexed : rules.effectiveBranches(rule, table)) {
+                conditions(indexed.branch().conditions(), indexed.position());
+                for (var option : indexed.choices()) {
+                    conditions(option.choice().conditions(), indexed.position() + "/choices/" + option.index());
                 }
             }
         }

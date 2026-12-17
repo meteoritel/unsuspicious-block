@@ -1,37 +1,36 @@
 package com.meteorite.unsuspiciousblock.core.loottable.injection;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
-
 import com.google.gson.JsonElement;
-import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget.Stage;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ModifierProjection.Candidate;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.ListChange;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
@@ -50,7 +49,7 @@ public final class DeclaredInjectionExpansion {
     private DeclaredInjectionExpansion() {}
 
     /** 场景分支保留声明来源和路径见证，共用静态目录的签名与规则。 */
-    public record Contribution(String source, String mode, List<ContributionPath> paths) {
+    public record Contribution(String source, ListChange mode, List<ContributionPath> paths) {
         public Contribution {
             paths = List.copyOf(paths);
         }
@@ -172,7 +171,7 @@ public final class DeclaredInjectionExpansion {
 
     private record NativeItem(List<LootAcquisitionPath> paths, Set<LootOriginKind> origins) {}
 
-    private record PendingContribution(String source, String mode, List<ItemDefinition> items) {
+    private record PendingContribution(String source, ListChange mode, List<ItemDefinition> items) {
         private Contribution branches() {
             return new Contribution(source, mode, items.stream()
                     .flatMap(item -> item.acquisitionPaths().stream()
@@ -183,7 +182,7 @@ public final class DeclaredInjectionExpansion {
 
     /** 原始声明只在这里转换一次；opaque 条件在后续复制中保持原有出处身份。 */
     public static Map<ResourceLocation, ExpandedTable> build(Map<ResourceLocation, TableDefinition> tables,
-            Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
+            Map<ResourceLocation, List<Candidate>> declarations,
             Map<ResourceLocation, List<InjectionEdge>> bySource,
             CatalogTopology topology, Map<ResourceLocation, List<ChildEntrance>> entrances,
             Map<ResourceLocation, ProjectionBudget.Table> budgets,
@@ -198,11 +197,11 @@ public final class DeclaredInjectionExpansion {
             var budget = budgets.get(id);
             List<PendingContribution> contributions = new ArrayList<>();
             Set<PathSource> pathSources = new HashSet<>();
-            for (DeclaredLootInjection rule : declarations.getOrDefault(id, List.of())) {
+            for (Candidate rule : declarations.getOrDefault(id, List.of())) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
                 String source = CatalogTopology.injectionSource(rule.source());
                 var route = new PathSource(rule.signature(), null, source, rule.source(), rule.countsForCompletion());
-                long references = rule.conditions().size() + (rule.chance() < 1.0F ? 1L : 0L);
+                long references = rule.conditions().size();
                 if (!keepPath(pathSources, route, budget, references, 2)) continue;
                 contributions.add(expandDeclaration(rule, source, ops, rules));
             }
@@ -248,8 +247,10 @@ public final class DeclaredInjectionExpansion {
                                 var inherited = rules.mergeConditions(edge.conditions(), nested.conditions());
                                 String unreadableSource = edge.unreadableSource() == null
                                         ? nested.unreadableSource() : edge.unreadableSource();
-                                var nestedEdge = new InjectionEdge(nested.call(), edge.modifier(), edge.owner(), edge.mode(), inherited,
-                                        unreadableSource);
+                                var triggers = new ArrayList<>(edge.triggers());
+                                triggers.addAll(nested.triggers());
+                                var nestedEdge = new InjectionEdge(nested.call(), edge.modifier(), edge.owner(), edge.mode(),
+                                        triggers, edge.countsForCompletion() && nested.countsForCompletion(), inherited, unreadableSource);
                                 pending.addFirst(new ChildCall(nestedEdge, nested.owner(), retained, visited));
                             }
                         }
@@ -278,16 +279,12 @@ public final class DeclaredInjectionExpansion {
         return Collections.unmodifiableMap(result);
     }
 
-    private static PendingContribution expandDeclaration(DeclaredLootInjection rule, @Nullable String source,
+    private static PendingContribution expandDeclaration(Candidate rule, @Nullable String source,
                                                           DynamicOps<JsonElement> ops, NormalizedRulePool.Builder rules) {
-        List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
-        if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
-                LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
         ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
                 Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION), ops);
-        var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
-        item = withPaths(item, List.of(new LootAcquisitionPath(null, null, rules.conditions(conditions), List.of(),
-                uncertainty, false, null, List.of(), List.of(), source,
+        item = withPaths(item, List.of(new LootAcquisitionPath(null, null, rules.conditions(rule.conditions()), List.of(),
+                rule.uncertainty(), false, null, List.of(), List.of(), source,
                 rule.countsForCompletion(), source, rule.quantity())));
         return new PendingContribution(rule.source(), rule.mode(), List.of(item));
     }
@@ -301,6 +298,7 @@ public final class DeclaredInjectionExpansion {
             DynamicOps<JsonElement> ops, NormalizedRulePool.Builder rules) {
         List<LootConditionInfo> conditions = edge.conditions();
         String source = CatalogTopology.injectionSource(edge.owner());
+        boolean uncertainTrigger = edge.triggers().stream().anyMatch(trigger -> !(trigger instanceof TriggerSpec.ExactChance));
         boolean keptEntrance = false;
         if (retained != null && retained.equals(edge.target())) {
             var route = new EntranceSource(retained, edge.owner());
@@ -341,7 +339,7 @@ public final class DeclaredInjectionExpansion {
                 }
                 var signature = unreadableSource == null ? item.signature()
                         : LootResultSignature.similarInjection(item.id(), unreadableSource);
-                boolean countsForCompletion = unreadableSource == null && path.countsForCompletion();
+                boolean countsForCompletion = unreadableSource == null && edge.countsForCompletion() && path.countsForCompletion();
                 var route = new PathSource(signature, childSource, inlineSource, edge.owner(), countsForCompletion);
                 long references = (long) conditions.size() + path.inheritedConditions().size()
                         + path.entryConditions().size() + path.luckRequirements().size() + path.functions().size();
@@ -349,7 +347,7 @@ public final class DeclaredInjectionExpansion {
                 paths.computeIfAbsent(signature, ignored -> new ArrayList<>()).add(new LootAcquisitionPath(
                         childSource, path.sourceItemTag(), path.entryConditions(),
                         rules.mergeConditions(conditions, path.inheritedConditions()),
-                        path.functionUncertainty(), path.luckAffected(), path.luckGate(),
+                        uncertainTrigger ? UncertaintyLevel.RUNTIME : path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                         path.luckRequirements(), path.functions(), inlineSource, countsForCompletion,
                         source, path.quantity()));
             }

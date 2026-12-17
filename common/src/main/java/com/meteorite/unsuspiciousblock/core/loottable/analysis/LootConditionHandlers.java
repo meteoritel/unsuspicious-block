@@ -165,9 +165,8 @@ public final class LootConditionHandlers {
     }
 
     /** 原版专用模型与逻辑节点沿用各自的上下文判定，扩展注册仍可独立覆盖说明。 */
-    public static boolean nativeModel(LootItemCondition condition) {
-        var type = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        return type != null && NATIVE_TYPES.contains(type);
+    public static boolean nativeModel(ResourceLocation type) {
+        return NATIVE_TYPES.contains(type);
     }
 
     private LootConditionHandlers() {
@@ -284,21 +283,6 @@ public final class LootConditionHandlers {
     private static final ThreadLocal<Analysis> ANALYSIS = new ThreadLocal<>();
     private static final int MAX_ENTITY_PREDICATE_DEPTH = 2;
 
-    /**
-     * 同一次递归分析共用解析时的注册表上下文，离开后恢复外层上下文。
-     */
-    public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
-                                                     LootConditionDescriptions descriptions) {
-        return analyzeAll(conditions, ops, descriptions, null);
-    }
-
-    /** 绑定声明位置，让无法编码的条件也能在重建时复用其出处。 */
-    public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
-                                                     LootConditionDescriptions descriptions, @Nullable String position) {
-        return analyzeAll(conditions, ops, descriptions, position, null,
-                condition -> resolveSemantic(condition, ops, descriptions));
-    }
-
     /** 使用调用方冻结的条件解析结果，供目录与求值共享同一配置快照。 */
     public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
             LootConditionDescriptions descriptions, @Nullable String position,
@@ -337,18 +321,6 @@ public final class LootConditionHandlers {
             else CONDITION_POSITION.set(parent);
         }
         return results;
-    }
-
-    /**
-     * 统一读取平台条件与数据包描述。调用方可按资源代次冻结返回的值。
-     * 未识别的条件继续交由通用 handler 以未知语义展示。
-     */
-    public static @Nullable LootConditionSemanticResult resolveSemantic(LootItemCondition condition,
-            DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {
-        if (nativeModel(condition)) return null;
-        var platform = Services.PLATFORM.resolveLootCondition(condition, ops);
-        if (platform != null) return platform;
-        return descriptions.resolve(condition, ops);
     }
 
     private static LootConditionInfo analyze(LootItemCondition condition) {
@@ -729,6 +701,13 @@ public final class LootConditionHandlers {
 
     // ==================== 类别 A：概率型条件 ====================
 
+    /** 从规则精确触发率直接生成展示叶子，与原版常量随机条件共享百分比和支持集格式。 */
+    public static LootConditionInfo declaredChance(double chance) {
+        var id = ResourceLocation.withDefaultNamespace("random_chance");
+        return RandomChanceHandler.constant(id, (float) chance)
+                .withIdentity(new ConditionIdentity("modifier_chance:" + Double.toHexString(chance), true));
+    }
+
     /**
      * 处理 random_chance：精确保留声明的小数百分比，其余动态形态明确说明“动态”。
      * <p>
@@ -744,10 +723,7 @@ public final class LootConditionHandlers {
             if (!(condition instanceof LootItemRandomChanceCondition(NumberProvider provider))) return null;
             ResourceLocation id = keyOf(condition);
             if (provider instanceof ConstantValue(float value) && Float.isFinite(value)) {
-                return withDeclaredChance(new LootConditionInfo(id,
-                        Component.translatable(I18N_PREFIX + "random_chance",
-                                LootReadableFormat.exactPercentNumber(value)), value), value, value)
-                        .withSemantics(new ConditionSemantics.Chance(value));
+                return constant(id, value);
             }
             if (provider instanceof UniformGenerator(NumberProvider min, NumberProvider max)) {
                 Float first = finiteValue(min);
@@ -773,6 +749,13 @@ public final class LootConditionHandlers {
 
         private static @Nullable Float finiteValue(NumberProvider provider) {
             return provider instanceof ConstantValue(float value) && Float.isFinite(value) ? value : null;
+        }
+
+        private static LootConditionInfo constant(ResourceLocation id, float value) {
+            return withDeclaredChance(new LootConditionInfo(id,
+                    Component.translatable(I18N_PREFIX + "random_chance",
+                            LootReadableFormat.exactPercentNumber(value)), value), value, value)
+                    .withSemantics(new ConditionSemantics.Chance(value));
         }
 
         private static LootConditionInfo withDeclaredChance(LootConditionInfo info, float min, float max) {

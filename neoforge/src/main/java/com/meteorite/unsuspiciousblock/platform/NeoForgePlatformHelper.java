@@ -88,7 +88,7 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     @Override
     public @Nullable LootConditionSemanticResult resolveLootCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         var semantics = NeoForgeLootProbabilityRules.conditions();
-        return semantics == null ? null : semantics.resolveCondition(condition, ops);
+        return semantics == null ? null : semantics.authority().semantic(condition);
     }
 
     /** 公共声明通过平台读取生效的标准配置。 */

@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "target_modifier": "usb_loot_probe:evolution_sparse",
   "mode": "standalone",
   "tables": {
@@ -15,12 +15,12 @@
         "choices": [
           {
             "weight": 1,
-            "item": "minecraft:bone",
+            "items": ["minecraft:bone"],
             "conditions": []
           },
           {
             "weight": 2,
-            "item": "minecraft:apple",
+            "items": ["minecraft:apple"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",
@@ -30,7 +30,7 @@
           },
           {
             "weight": 3,
-            "item": "minecraft:quartz",
+            "items": ["minecraft:quartz"],
             "conditions": [
               {
                 "condition": "minecraft:random_chance",

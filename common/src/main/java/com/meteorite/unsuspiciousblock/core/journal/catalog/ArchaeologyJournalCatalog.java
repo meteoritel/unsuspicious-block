@@ -25,7 +25,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.Inj
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.ResourceAnalysis;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ModifierProjection.Candidate;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
@@ -174,7 +174,7 @@ public final class ArchaeologyJournalCatalog {
                     children.stream().map(ChildTableProbability::pending).toList(), projection.coverage(),
                     lootRules.hasOpenOutputs(tableId), Map.of(), rulePool.notices(lootRules.notices(tableId))));
         }
-        Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
+        Map<ResourceLocation, List<Candidate>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> {
             if (topology.retains(id)) {
                 declarations.put(id, lootRules.items(id, signatureExclusions));
@@ -265,7 +265,7 @@ public final class ArchaeologyJournalCatalog {
                              Map<ResourceLocation, TableDefinition> staticTables,
                              Map<ResourceLocation, ResourceLocation> defaultTools,
                              Map<ResourceLocation, ExpandedTable> expansions, NormalizedRulePool rulePool,
-                             Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
+                             Map<ResourceLocation, List<Candidate>> declarations,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
                              List<Set<ResourceLocation>> nativeCycleComponents) {
     }

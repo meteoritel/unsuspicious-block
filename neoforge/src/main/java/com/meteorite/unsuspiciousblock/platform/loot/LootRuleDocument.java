@@ -1,11 +1,12 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.platform.loot.LootDeclaredEffects.EffectDeclaration;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -16,7 +17,7 @@ import java.util.Set;
  * 战利品修改器声明的强类型边界 AST。
  * <p>
  * 外部数据包 JSON 在加载边界一次性解析并校验为本文件中的不可变记录，
- * 避免原始 {@link JsonObject} 穿透到规则编译与条件绑定逻辑中。
+ * 避免原始 JSON 穿透到规则编译与条件绑定逻辑中。
  */
 sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, LootRuleDocument.OverlayDocument {
     /** 声明来源的数据包文件定位。 */
@@ -99,7 +100,7 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
         }
     }
 
-    /** 叠加声明：仅在 Tier 1/2 已有领域规则之上补充外层条件绑定、说明注解与开放候选。 */
+    /** 叠加声明：在基础规则之上补充外层条件绑定、说明注解与开放候选。 */
     record OverlayDocument(ResourceLocation sourceFile,
                            int schemaVersion,
                            ResourceLocation targetModifier,
@@ -122,11 +123,6 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
     enum BranchOrdering {
         /** 各分支依次独立求值。 */
         SEQUENTIAL,
-        /**
-         * 确定性 {@code if / else if} 路由：只按前序分支的 {@code (TableScope, 确定性条件)} 排他，
-         * 前序分支内部的 {@code trigger} 属于命中该分支后的概率/世界门控，失败不会回落到后续分支。
-         */
-        FIRST_MATCHING,
         /** 各分支严格互斥，剩余概率质量由 {@code noOpMass} 显式声明。 */
         EXCLUSIVE
     }
@@ -140,9 +136,9 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
     }
 
     /** 按表路径前缀匹配。 */
-    record PrefixTable(String rawPrefix) implements TableSelector {
+    record PrefixTable(TableScope.Prefix prefix) implements TableSelector {
         public PrefixTable {
-            Objects.requireNonNull(rawPrefix, "rawPrefix");
+            Objects.requireNonNull(prefix, "prefix");
         }
     }
 
@@ -163,26 +159,17 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
     /** 结构部件位置条件选择器。 */
     sealed interface StructureSelector permits ExplicitStructures, CodecStructureList {}
 
-    /** 显式声明的结构 ID 或结构标签列表。 */
-    record ExplicitStructures(List<String> rawEntries) implements StructureSelector {
-        public ExplicitStructures {
-            rawEntries = List.copyOf(rawEntries);
-        }
-    }
+    /** 已按本代注册表与标签解析的结构部件条件。 */
+    record ExplicitStructures(LootItemCondition predicate) implements StructureSelector {}
 
-    /** 从 Codec 字段读取结构列表，缺失时可使用显式回退列表。 */
-    record CodecStructureList(CodecPath codecPath, @Nullable List<String> fallbackWhenAbsent) implements StructureSelector {
-        public CodecStructureList {
-            Objects.requireNonNull(codecPath, "codecPath");
-            fallbackWhenAbsent = fallbackWhenAbsent == null ? null : List.copyOf(fallbackWhenAbsent);
-        }
-    }
+    /** 仅缺少目标路径时采用声明中的结构条件。 */
+    record CodecStructureList(CodecPath codecPath, @Nullable LootItemCondition fallbackWhenAbsent) implements StructureSelector {}
 
     /** 单条独立执行分支的解析结果。 */
     record BranchSpec(String id,
                       TableSelector tables,
                       List<ContextRequirement> requirements,
-                      List<JsonElement> rawPredicates,
+                      List<LootItemCondition> predicates,
                       @Nullable StructureSelector locationStructures,
                       AnnotationSpec annotations,
                       TriggerDeclaration trigger,
@@ -195,7 +182,7 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
             Objects.requireNonNull(trigger, "trigger");
             Objects.requireNonNull(effect, "effect");
             requirements = List.copyOf(requirements);
-            rawPredicates = List.copyOf(rawPredicates);
+            predicates = List.copyOf(predicates);
         }
     }
 
@@ -215,18 +202,9 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
     /** 场景假设与可选的装备必要前提。 */
     record AssumptionSpec(String translationKey,
                           boolean completesTrigger,
-                          @Nullable EquipmentSpec necessaryEquipment) {
+                          @Nullable EquipmentRequirement necessaryEquipment) {
         public AssumptionSpec {
             Objects.requireNonNull(translationKey, "translationKey");
-        }
-    }
-
-    /** 装备必要条件声明。 */
-    record EquipmentSpec(String provider, ResourceLocation itemId, EquipmentRequirement.Role role) {
-        public EquipmentSpec {
-            Objects.requireNonNull(provider, "provider");
-            Objects.requireNonNull(itemId, "itemId");
-            Objects.requireNonNull(role, "role");
         }
     }
 
@@ -250,30 +228,15 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
                              @Nullable CodecPath upperBoundFromCodec,
                              boolean completesTrigger) implements TriggerDeclaration {}
 
-    /**
-     * 世界事实触发声明。
-     * <p>
-     * {@code disableWhenZeroSeedThreshold} 表达地点种子门槛（如某结构是否存在石板），
-     * 而非单次抽取的随机率上界：仅当该门槛等于 {@code 0} 时可证明分支永不触发并短路为 0 概率，
-     * 非零值仍按世界事实保留，不当作单次抽取概率上界。
-     */
+    /** 世界事实触发声明。 */
     record WorldFactTrigger(@Nullable Double literalUpperBound,
                             @Nullable CodecPath upperBoundFromCodec,
-                            @Nullable CodecPath disableWhenZeroSeedThreshold,
                             boolean completesTrigger) implements TriggerDeclaration {}
-
-    /** 规范化后的列表效果声明（已在边界消除 {@code effect} 与 {@code operation} 的双形态差异）。 */
-    record EffectDeclaration(String kind, JsonObject payload) {
-        public EffectDeclaration {
-            Objects.requireNonNull(kind, "kind");
-            Objects.requireNonNull(payload, "payload");
-        }
-    }
 
     /** 叠加模式的外层未解析条件绑定声明。 */
     record OuterConditionBindingSpec(@Nullable String id,
                                      ResourceLocation conditionType,
-                                     @Nullable JsonElement expectedConditionJson,
+                                     @Nullable LootItemCondition expectedCondition,
                                      @Nullable Integer matchIndex,
                                      PredicateSource predicateSource) {
         public OuterConditionBindingSpec {
@@ -286,9 +249,9 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
     sealed interface PredicateSource permits LiteralPredicate, CodecPredicate {}
 
     /** 直接内联在声明 JSON 中的谓词对象。 */
-    record LiteralPredicate(JsonElement predicateJson) implements PredicateSource {
+    record LiteralPredicate(LootItemCondition predicate) implements PredicateSource {
         public LiteralPredicate {
-            Objects.requireNonNull(predicateJson, "predicateJson");
+            Objects.requireNonNull(predicate, "predicate");
         }
     }
 
@@ -302,16 +265,16 @@ sealed interface LootRuleDocument permits LootRuleDocument.StandaloneDocument, L
     /** 开放候选物品组声明。 */
     record CandidateGroupSpec(String id,
                               TableSelector tables,
-                              List<JsonElement> rawPredicates,
-                              List<String> rawItemEntries,
+                              List<LootItemCondition> predicates,
+                              List<ResourceLocation> items,
                               AnnotationSpec annotations,
                               boolean countsForCompletion) {
         public CandidateGroupSpec {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(tables, "tables");
             Objects.requireNonNull(annotations, "annotations");
-            rawPredicates = List.copyOf(rawPredicates);
-            rawItemEntries = List.copyOf(rawItemEntries);
+            predicates = List.copyOf(predicates);
+            items = List.copyOf(items);
         }
     }
 }

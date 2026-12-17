@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "target_modifier": "usb_loot_probe:binding_template",
   "mode": "overlay",
   "target_modifier_type": "usb_loot_probe:roll"

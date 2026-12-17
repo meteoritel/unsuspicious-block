@@ -1,12 +1,12 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "mode": "standalone",
   "target_modifier": "usb_loot_probe:ability_rewards",
   "branches": [
     {
       "id": "positive",
       "conditions": [{"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}],
-      "effect": {"kind": "append", "items": ["minecraft:gold_ingot"]}
+      "effect": {"kind": "append_items", "items": ["minecraft:gold_ingot"]}
     },
     {
       "id": "negative",
@@ -16,7 +16,7 @@
           "term": {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
         }
       ],
-      "effect": {"kind": "append", "items": ["minecraft:emerald"]}
+      "effect": {"kind": "append_items", "items": ["minecraft:emerald"]}
     },
     {
       "id": "true_and_not",
@@ -32,7 +32,7 @@
           ]
         }
       ],
-      "effect": {"kind": "append", "items": ["minecraft:lapis_lazuli"]}
+      "effect": {"kind": "append_items", "items": ["minecraft:lapis_lazuli"]}
     },
     {
       "id": "false_or_not",
@@ -48,7 +48,7 @@
           ]
         }
       ],
-      "effect": {"kind": "append", "items": ["minecraft:redstone"]}
+      "effect": {"kind": "append_items", "items": ["minecraft:redstone"]}
     },
     {
       "id": "false_and",
@@ -61,7 +61,7 @@
           ]
         }
       ],
-      "effect": {"kind": "append", "items": ["minecraft:coal"]}
+      "effect": {"kind": "append_items", "items": ["minecraft:coal"]}
     },
     {
       "id": "true_or",
@@ -74,7 +74,7 @@
           ]
         }
       ],
-      "effect": {"kind": "append", "items": ["minecraft:quartz"]}
+      "effect": {"kind": "append_items", "items": ["minecraft:quartz"]}
     }
   ]
 }

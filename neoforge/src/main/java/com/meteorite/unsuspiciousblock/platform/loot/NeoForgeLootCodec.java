@@ -14,7 +14,6 @@ final class NeoForgeLootCodec {
     private final IGlobalLootModifier modifier;
     private final DynamicOps<JsonElement> ops;
     private @Nullable Type type;
-    private @Nullable Encoding encoding;
 
     NeoForgeLootCodec(IGlobalLootModifier modifier, DynamicOps<JsonElement> ops) {
         this.modifier = modifier;
@@ -36,27 +35,36 @@ final class NeoForgeLootCodec {
         return codecType == null ? instance.getNamespace() : codecType.getNamespace();
     }
 
-    synchronized Encoding encode() {
-        if (encoding != null) return encoding;
-        try {
-            var json = IGlobalLootModifier.DIRECT_CODEC.encodeStart(ops, modifier).getOrThrow().getAsJsonObject();
-            String canonical = LootCodecCanonicalizer.json(json).toString();
-            String digest = LootCacheDigest.of(writer -> writer.text(canonical)).toString();
-            encoding = new Encoding(json, canonical, digest, null);
-        } catch (RuntimeException | LinkageError | AssertionError failure) {
-            encoding = new Encoding(null, null, null, failure.toString());
+    Reader reader() {
+        return new Reader();
+    }
+
+    /** 一次解析或一次诊断内共享编码结果，资源代只持有类型信息。 */
+    final class Reader {
+        private @Nullable Encoding encoding;
+
+        Encoding encode() {
+            if (encoding != null) return encoding;
+            try {
+                var json = IGlobalLootModifier.DIRECT_CODEC.encodeStart(ops, modifier).getOrThrow().getAsJsonObject();
+                String canonical = LootCodecCanonicalizer.json(json).toString();
+                String digest = LootCacheDigest.of(writer -> writer.text(canonical)).toString();
+                encoding = new Encoding(json, canonical, digest, null);
+            } catch (RuntimeException | LinkageError | AssertionError failure) {
+                encoding = new Encoding(null, null, null, failure.toString());
+            }
+            return encoding;
         }
-        return encoding;
-    }
 
-    synchronized @Nullable Encoding cached() {
-        return encoding;
-    }
+        @Nullable Encoding cached() {
+            return encoding;
+        }
 
-    JsonObject copyJson() {
-        var entry = encode();
-        if (entry.json() == null) throw new IllegalStateException(entry.failure());
-        return entry.json().deepCopy();
+        JsonObject copyJson() {
+            var entry = encode();
+            if (entry.json() == null) throw new IllegalStateException(entry.failure());
+            return entry.json().deepCopy();
+        }
     }
 
     record Type(@Nullable ResourceLocation id, @Nullable String failure) {}

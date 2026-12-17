@@ -13,6 +13,53 @@ import java.util.Objects;
 
 /** 规则对当前战利品列表执行的领域操作。 */
 public sealed interface RuleEffect {
+    /** 本效果直接产出的固定栈，单选产物由各自选项携带。 */
+    default List<ItemStack> items() {
+        return List.of();
+    }
+
+    /** 按声明顺序保留各票位及其内嵌条件。 */
+    default List<Choice> choices() {
+        return List.of();
+    }
+
+    /** 只有具名调用引入子表依赖。 */
+    default @Nullable InvokeTable invocation() {
+        return this instanceof InvokeTable call ? call : null;
+    }
+
+    /** 开放效果同时描述可能的变更与候选范围。 */
+    default @Nullable OpaqueEffect opaque() {
+        return this instanceof OpaqueEffect open ? open : null;
+    }
+
+    /** 列表删除只匹配指定物品。 */
+    default @Nullable Item removedItem() {
+        return this instanceof RemoveItem(var item) ? item : null;
+    }
+
+    /** 分离已知合并、定向编辑与不透明变更，避免把可能清空误记成必然替换。 */
+    sealed interface ListChange permits MergeMode, OpaqueMutationKind, Edit {
+        /** 用于稳定的规则指纹。 */
+        String name();
+    }
+
+    /** 不引入新产物的列表编辑。 */
+    enum Edit implements ListChange { KEEP, CLEAR, REMOVE_ITEM }
+
+    /** 每种效果的列表变更由规则模型统一给出。 */
+    default ListChange change() {
+        return switch (this) {
+            case NoOp ignored -> Edit.KEEP;
+            case RemoveItem ignored -> Edit.REMOVE_ITEM;
+            case AppendItems ignored -> MergeMode.APPEND;
+            case ReplaceAll replacement -> replacement.items.isEmpty() ? Edit.CLEAR : MergeMode.REPLACE_ALWAYS;
+            case WeightedSelect selection -> selection.mergeMode();
+            case InvokeTable call -> call.mergeMode();
+            case OpaqueEffect open -> open.mutation();
+        };
+    }
+
     /** 保留当前列表。 */
     record NoOp() implements RuleEffect {}
 
@@ -90,10 +137,10 @@ public sealed interface RuleEffect {
     }
 
     /** 子表回调与宿主原有列表的合并方式。 */
-    enum MergeMode { APPEND, REPLACE_ALWAYS, REPLACE_IF_NONEMPTY }
+    enum MergeMode implements ListChange { APPEND, REPLACE_ALWAYS, REPLACE_IF_NONEMPTY }
 
     /** 对未知列表修改能证明的存活约束。 */
-    enum OpaqueMutationKind { APPEND_ONLY, REPLACE_OR_CLEAR, ARBITRARY }
+    enum OpaqueMutationKind implements ListChange { APPEND_ONLY, REPLACE_OR_CLEAR, ARBITRARY }
 
     private static List<ItemStack> copy(List<ItemStack> items) {
         return items.stream().map(ItemStack::copy).toList();

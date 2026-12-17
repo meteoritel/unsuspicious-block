@@ -1,13 +1,17 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement.EntityRole;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement.EntityRole;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement.PlayerRole;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.platform.loot.LootDeclaredEffects.EffectDeclaration;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.AnnotationSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.AssumptionSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.BranchOrdering;
@@ -16,8 +20,6 @@ import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CandidateG
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CodecPredicate;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CodecStructureList;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CodecTableList;
-import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.EffectDeclaration;
-import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.EquipmentSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ExactTrigger;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ExplicitStructures;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ExplicitTables;
@@ -35,7 +37,17 @@ import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.Unrestrict
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.UpperBoundTrigger;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.WorldConditionNoteSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.WorldFactTrigger;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -46,15 +58,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * Schema v5 战利品修改器声明的边界 JSON 解析与严格白名单校验器。
- * <p>
- * 仅负责把原始 {@link JsonObject} 校验并转换为不可变的 {@link LootRuleDocument}，
- * 不接触注册表、服务端实例或 Codec 运行期求值。
- */
-final class LootRuleV5Parser {
-    static final int SCHEMA_VERSION = 5;
-
+/** 加载时将实例声明及字面量谓词解析为当前资源代的类型化规则。 */
+record LootRuleParser(AnalysisContext analysis) {
+    private static final int MAX_CANDIDATES = 256;
     private static final Pattern IDENTIFIER_PATTERN = Pattern.compile("[a-zA-Z0-9_.-]{1,160}");
 
     private static final Set<String> STANDALONE_ALLOWED_KEYS = Set.of(
@@ -62,8 +68,7 @@ final class LootRuleV5Parser {
             "target_modifier", "target_modifier_type",
             "mod_version", "mod_version_range",
             "tables", "branch_model", "no_op_mass",
-            "context_requirements", "requires_origin", "requires_entity", "entity_role", "requires_player", "player_role",
-            "requires_block_state", "requires_tool",
+            "context_requirements",
             "branches", "candidates"
     );
 
@@ -72,7 +77,7 @@ final class LootRuleV5Parser {
             "target_modifier", "target_modifier_type",
             "mod_version", "mod_version_range",
             "condition_bindings", "candidates",
-            "assumption", "necessary_equipped_item", "completes_trigger", "world_conditions"
+            "assumption", "necessary_equipped_item", "world_conditions"
     );
 
     private static final Set<String> CONTEXT_REQUIREMENT_KEYS = Set.of(
@@ -81,19 +86,15 @@ final class LootRuleV5Parser {
 
     private static final Set<String> BRANCH_ALLOWED_KEYS = Set.of(
             "id", "tables", "conditions", "location_structures",
-            "context_requirements", "requires_origin", "requires_entity", "entity_role", "requires_player", "player_role",
-            "requires_block_state", "requires_tool",
+            "context_requirements",
             "assumption", "necessary_equipped_item", "completes_trigger", "world_conditions",
             "probability", "counts_for_completion",
-            "effect", "operation",
-            "items", "item", "item_from_codec", "stack_from_codec", "items_from_codec",
-            "from_codec_item_list", "open_candidates", "split_stacks", LootDeclaredEffects.OUTPUT_NAMESPACES,
-            "choices", "table", "table_from_codec", "call_kind", "merge_mode", "fresh_context"
+            "effect"
     );
 
     private static final Set<String> CANDIDATE_ALLOWED_KEYS = Set.of(
             "id", "tables", "conditions", "items", "counts_for_completion",
-            "assumption", "necessary_equipped_item", "completes_trigger", "world_conditions"
+            "assumption", "necessary_equipped_item", "world_conditions"
     );
 
     private static final Set<String> OUTER_BINDING_ALLOWED_KEYS = Set.of(
@@ -101,19 +102,14 @@ final class LootRuleV5Parser {
     );
 
     private static final Set<String> PROBABILITY_ALLOWED_KEYS = Set.of(
-            "mode", "chance", "upper_bound", "upper_bound_from_codec", "seed_threshold_from_codec"
+            "mode", "chance", "upper_bound", "upper_bound_from_codec"
     );
 
     private static final Set<String> EQUIPMENT_ALLOWED_KEYS = Set.of("provider", "item", "player");
     private static final Set<String> WORLD_NOTE_ALLOWED_KEYS = Set.of("key", "assumption", "threshold_from_codec");
     private static final Set<String> STRUCTURE_ALLOWED_KEYS = Set.of("ids", "from_codec_id_list", "when_absent");
 
-    private LootRuleV5Parser() {}
-
-    /**
-     * 解析并校验单份 Schema v5 声明 JSON。
-     */
-    static LootRuleDocument parse(ResourceLocation sourceFile, JsonObject rootJson) {
+    LootRuleDocument parse(ResourceLocation sourceFile, JsonObject rootJson) {
         ParseContext fileContext = new ParseContext(sourceFile, null, null);
         ResourceLocation targetModifier = parseResourceId(rootJson, "target_modifier", fileContext);
         ParseContext documentContext = fileContext.withModifier(targetModifier);
@@ -124,6 +120,9 @@ final class LootRuleV5Parser {
         String modVersionRange = optionalString(rootJson, "mod_version_range", documentContext);
         String exactModVersion = optionalString(rootJson, "mod_version", documentContext);
         String mode = requiredString(rootJson, "mode", documentContext);
+        if (modVersionRange != null && exactModVersion != null) {
+            throw documentContext.fail("Choose mod_version or mod_version_range");
+        }
 
         return switch (mode) {
             case "standalone" -> parseStandalone(rootJson, sourceFile, targetModifier, targetModifierType,
@@ -134,7 +133,7 @@ final class LootRuleV5Parser {
         };
     }
 
-    private static StandaloneDocument parseStandalone(JsonObject rootJson,
+    private StandaloneDocument parseStandalone(JsonObject rootJson,
                                                       ResourceLocation sourceFile,
                                                       ResourceLocation targetModifier,
                                                       @Nullable ResourceLocation targetModifierType,
@@ -155,15 +154,15 @@ final class LootRuleV5Parser {
 
         List<CandidateGroupSpec> candidates = parseCandidates(rootJson, documentContext);
         if (branchOrdering == BranchOrdering.EXCLUSIVE && !candidates.isEmpty()) {
-            throw documentContext.fail("Grouped candidates require a sequential or first_matching branch_model");
+            throw documentContext.fail("Grouped candidates require a sequential branch_model");
         }
 
-        return new StandaloneDocument(sourceFile, SCHEMA_VERSION, targetModifier, targetModifierType,
+        return new StandaloneDocument(sourceFile, RuleDataPacks.MODIFIER_SCHEMA, targetModifier, targetModifierType,
                 modVersionRange, exactModVersion, tables, sharedRequirements, branchOrdering, noOpMass,
                 branches, candidates);
     }
 
-    private static OverlayDocument parseOverlay(JsonObject rootJson,
+    private OverlayDocument parseOverlay(JsonObject rootJson,
                                                 ResourceLocation sourceFile,
                                                 ResourceLocation targetModifier,
                                                 @Nullable ResourceLocation targetModifierType,
@@ -176,7 +175,7 @@ final class LootRuleV5Parser {
         AnnotationSpec annotations = parseAnnotations(rootJson, documentContext.withSection("overlay"));
         List<CandidateGroupSpec> candidates = parseCandidates(rootJson, documentContext);
 
-        return new OverlayDocument(sourceFile, SCHEMA_VERSION, targetModifier, targetModifierType,
+        return new OverlayDocument(sourceFile, RuleDataPacks.MODIFIER_SCHEMA, targetModifier, targetModifierType,
                 modVersionRange, exactModVersion, conditionBindings, annotations, candidates);
     }
 
@@ -187,7 +186,6 @@ final class LootRuleV5Parser {
         String rawModel = requiredString(rootJson, "branch_model", context);
         return switch (rawModel) {
             case "sequential" -> BranchOrdering.SEQUENTIAL;
-            case "first_matching" -> BranchOrdering.FIRST_MATCHING;
             case "exclusive" -> BranchOrdering.EXCLUSIVE;
             default -> throw context.fail("Unknown branch_model: " + rawModel);
         };
@@ -203,7 +201,7 @@ final class LootRuleV5Parser {
         return parseProbability(rootJson.get("no_op_mass"), context.withSection("no_op_mass"));
     }
 
-    private static List<BranchSpec> parseBranches(JsonObject rootJson, ParseContext documentContext) {
+    private List<BranchSpec> parseBranches(JsonObject rootJson, ParseContext documentContext) {
         List<JsonElement> rawBranches = optionalArray(rootJson, "branches", documentContext);
         List<BranchSpec> parsedBranches = new ArrayList<>(rawBranches.size());
         Set<String> seenBranchIds = new HashSet<>();
@@ -221,22 +219,22 @@ final class LootRuleV5Parser {
 
             TableSelector tables = parseTableSelector(branchJson.get("tables"), branchContext);
             List<ContextRequirement> requirements = parseContextRequirements(branchJson, branchContext);
-            List<JsonElement> rawPredicates = optionalArray(branchJson, "conditions", branchContext);
+            var predicates = parsePredicates(branchJson, branchContext);
             StructureSelector locationStructures = branchJson.has("location_structures")
                     ? parseStructureSelector(requireObject(branchJson.get("location_structures"), branchContext), branchContext)
                     : null;
             AnnotationSpec annotations = parseAnnotations(branchJson, branchContext);
             TriggerDeclaration trigger = parseTrigger(branchJson, annotations, branchContext);
-            EffectDeclaration effect = parseEffect(branchJson, branchContext);
+            EffectDeclaration effect = LootDeclaredEffects.parse(branchJson, analysis.ops(), branchContext);
             boolean countsForCompletion = optionalBoolean(branchJson, "counts_for_completion", true, branchContext);
 
-            parsedBranches.add(new BranchSpec(branchId, tables, requirements, rawPredicates,
+            parsedBranches.add(new BranchSpec(branchId, tables, requirements, predicates,
                     locationStructures, annotations, trigger, effect, countsForCompletion));
         }
         return List.copyOf(parsedBranches);
     }
 
-    private static List<CandidateGroupSpec> parseCandidates(JsonObject rootJson, ParseContext documentContext) {
+    private List<CandidateGroupSpec> parseCandidates(JsonObject rootJson, ParseContext documentContext) {
         List<JsonElement> rawCandidates = optionalArray(rootJson, "candidates", documentContext);
         List<CandidateGroupSpec> parsedGroups = new ArrayList<>(rawCandidates.size());
         Set<String> seenGroupIds = new HashSet<>();
@@ -253,7 +251,7 @@ final class LootRuleV5Parser {
             requireAllowedKeys(candidateJson, CANDIDATE_ALLOWED_KEYS, "candidate group", groupContext);
 
             TableSelector tables = parseTableSelector(candidateJson.get("tables"), groupContext);
-            List<JsonElement> rawPredicates = optionalArray(candidateJson, "conditions", groupContext);
+            var predicates = parsePredicates(candidateJson, groupContext);
             List<JsonElement> rawItems = requireArray(requireField(candidateJson, "items", groupContext), groupContext);
             List<String> itemEntries = new ArrayList<>(rawItems.size());
             for (JsonElement rawItem : rawItems) {
@@ -266,13 +264,13 @@ final class LootRuleV5Parser {
             AnnotationSpec annotations = parseAnnotations(candidateJson, groupContext);
             boolean countsForCompletion = optionalBoolean(candidateJson, "counts_for_completion", false, groupContext);
 
-            parsedGroups.add(new CandidateGroupSpec(groupId, tables, rawPredicates, itemEntries,
+            parsedGroups.add(new CandidateGroupSpec(groupId, tables, predicates, resolveCandidateItemIds(itemEntries, groupContext),
                     annotations, countsForCompletion));
         }
         return List.copyOf(parsedGroups);
     }
 
-    private static List<OuterConditionBindingSpec> parseOuterConditionBindings(JsonObject rootJson,
+    private List<OuterConditionBindingSpec> parseOuterConditionBindings(JsonObject rootJson,
                                                                                ParseContext documentContext) {
         List<JsonElement> rawBindings = optionalArray(rootJson, "condition_bindings", documentContext);
         List<OuterConditionBindingSpec> parsedBindings = new ArrayList<>(rawBindings.size());
@@ -292,9 +290,14 @@ final class LootRuleV5Parser {
             requireAllowedKeys(bindingJson, OUTER_BINDING_ALLOWED_KEYS, "condition_binding", bindingContext);
 
             ResourceLocation conditionType = parseResourceId(bindingJson, "condition_type", bindingContext);
-            JsonElement expectedConditionJson = bindingJson.has("matches") ? bindingJson.get("matches").deepCopy() : null;
+            LootItemCondition expected = bindingJson.has("matches")
+                    ? parsePredicate(bindingJson.get("matches"), bindingContext.withSection(bindingContext.section() + ".matches"))
+                    : null;
+            if (expected != null && !conditionType.equals(BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(expected.getType()))) {
+                throw bindingContext.fail("matches must describe condition_type " + conditionType);
+            }
             Integer matchIndex = bindingJson.has("match_index")
-                    ? parseNonNegativeInt(bindingJson.get("match_index"), "match_index", bindingContext)
+                    ? parseMatchIndex(bindingJson.get("match_index"), bindingContext)
                     : null;
 
             boolean hasLiteralPredicate = bindingJson.has("predicate");
@@ -304,10 +307,10 @@ final class LootRuleV5Parser {
             }
 
             PredicateSource predicateSource = hasLiteralPredicate
-                    ? new LiteralPredicate(bindingJson.get("predicate").deepCopy())
+                    ? new LiteralPredicate(parsePredicate(bindingJson.get("predicate"), bindingContext))
                     : new CodecPredicate(parseCodecPath(bindingJson, "predicate_from_codec", bindingContext));
 
-            parsedBindings.add(new OuterConditionBindingSpec(bindingId, conditionType, expectedConditionJson,
+            parsedBindings.add(new OuterConditionBindingSpec(bindingId, conditionType, expected,
                     matchIndex, predicateSource));
         }
         return List.copyOf(parsedBindings);
@@ -329,7 +332,11 @@ final class LootRuleV5Parser {
             return UnrestrictedTables.INSTANCE;
         }
         if (selectorJson.has("prefix")) {
-            return new PrefixTable(requiredString(selectorJson, "prefix", context));
+            try {
+                return new PrefixTable(TableScope.Prefix.parse(requiredString(selectorJson, "prefix", context)));
+            } catch (IllegalArgumentException failure) {
+                throw context.fail(failure.getMessage(), failure);
+            }
         }
         if (selectorJson.has("ids")) {
             List<JsonElement> rawIds = requireArray(selectorJson.get("ids"), context);
@@ -345,7 +352,7 @@ final class LootRuleV5Parser {
         throw context.fail("Unknown table selector field: " + selectorJson.keySet());
     }
 
-    private static StructureSelector parseStructureSelector(JsonObject structureJson, ParseContext context) {
+    private StructureSelector parseStructureSelector(JsonObject structureJson, ParseContext context) {
         requireAllowedKeys(structureJson, STRUCTURE_ALLOWED_KEYS, "location_structures", context);
 
         boolean hasIds = structureJson.has("ids");
@@ -358,25 +365,85 @@ final class LootRuleV5Parser {
             if (structureJson.has("when_absent")) {
                 throw context.fail("location_structures.when_absent requires from_codec_id_list");
             }
-            return new ExplicitStructures(parseStringList(structureJson.get("ids"), context));
+            return new ExplicitStructures(structures(parseStringList(structureJson.get("ids"), context), context));
         }
 
         CodecPath codecPath = parseCodecPath(structureJson, "from_codec_id_list", context);
-        List<String> fallbackWhenAbsent = structureJson.has("when_absent")
-                ? parseStringList(structureJson.get("when_absent"), context)
+        var fallbackWhenAbsent = structureJson.has("when_absent")
+                ? structures(parseStringList(structureJson.get("when_absent"), context), context)
                 : null;
         return new CodecStructureList(codecPath, fallbackWhenAbsent);
     }
 
-    private static List<ContextRequirement> parseContextRequirements(JsonObject containerJson, ParseContext context) {
-        JsonObject requirementJson = containerJson;
-        if (containerJson.has("context_requirements")) {
-            if (CONTEXT_REQUIREMENT_KEYS.stream().anyMatch(containerJson::has)) {
-                throw context.fail("Do not mix context_requirements object with top-level requires_* fields");
+    @SuppressWarnings("resource") // 注册表借用当前服务端资源代。
+    LootItemCondition structures(List<String> rawEntries, ParseContext branchContext) {
+        var structureRegistry = analysis.server().registryAccess().registryOrThrow(Registries.STRUCTURE);
+        Set<Holder<Structure>> structures = new LinkedHashSet<>();
+
+        for (String rawEntry : rawEntries) {
+            if (rawEntry.startsWith("#")) {
+                ResourceLocation tagId = LootRuleJson.tagId(rawEntry, branchContext);
+                TagKey<Structure> tagKey = TagKey.create(Registries.STRUCTURE, tagId);
+                var members = structureRegistry.getTag(tagKey)
+                        .orElseThrow(() -> branchContext.fail("Unknown structure tag: " + rawEntry));
+                members.forEach(structures::add);
+            } else {
+                ResourceLocation structureId = ResourceLocation.tryParse(rawEntry);
+                if (structureId == null || structureId.getPath().isEmpty()) {
+                    throw branchContext.fail("Invalid structure id: " + rawEntry);
+                }
+                ResourceKey<Structure> structureKey = ResourceKey.create(Registries.STRUCTURE, structureId);
+                Holder<Structure> holder = structureRegistry.getHolder(structureKey)
+                        .orElseThrow(() -> branchContext.fail("Unknown structure: " + rawEntry));
+                structures.add(holder);
             }
-            requirementJson = requireObject(containerJson.get("context_requirements"), context);
-            requireAllowedKeys(requirementJson, CONTEXT_REQUIREMENT_KEYS, "context_requirements", context);
         }
+        return LoadedLootLocation.structurePieceCondition(List.copyOf(structures));
+    }
+
+    private static List<ResourceLocation> resolveCandidateItemIds(List<String> rawEntries, ParseContext groupContext) {
+        Set<ResourceLocation> itemIds = new LinkedHashSet<>();
+
+        for (String rawEntry : rawEntries) {
+            if (rawEntry.startsWith("#")) {
+                ResourceLocation tagId = LootRuleJson.tagId(rawEntry, groupContext);
+                TagKey<Item> itemTag = TagKey.create(Registries.ITEM, tagId);
+                var tagMembers = BuiltInRegistries.ITEM.getTag(itemTag)
+                        .orElseThrow(() -> groupContext.fail("Unknown candidate item tag: " + rawEntry));
+                for (Holder<Item> holder : tagMembers) {
+                    if (holder.value() == Items.AIR) {
+                        continue;
+                    }
+                    itemIds.add(BuiltInRegistries.ITEM.getKey(holder.value()));
+                    if (itemIds.size() > MAX_CANDIDATES) {
+                        throw groupContext.fail("Candidate item count exceeds maximum limit " + MAX_CANDIDATES);
+                    }
+                }
+            } else {
+                try {
+                    var item = LootRuleJson.item(new JsonPrimitive(rawEntry));
+                    itemIds.add(BuiltInRegistries.ITEM.getKey(item));
+                } catch (IllegalArgumentException failure) {
+                    throw groupContext.fail(failure.getMessage(), failure);
+                }
+                if (itemIds.size() > MAX_CANDIDATES) {
+                    throw groupContext.fail("Candidate item count exceeds maximum limit " + MAX_CANDIDATES);
+                }
+            }
+        }
+
+        if (itemIds.isEmpty()) {
+            throw groupContext.fail("Candidate item group resolved to zero valid items");
+        }
+        return List.copyOf(itemIds);
+    }
+
+    private static List<ContextRequirement> parseContextRequirements(JsonObject containerJson, ParseContext context) {
+        if (!containerJson.has("context_requirements")) {
+            return List.of();
+        }
+        var requirementJson = requireObject(containerJson.get("context_requirements"), context);
+        requireAllowedKeys(requirementJson, CONTEXT_REQUIREMENT_KEYS, "context_requirements", context);
 
         List<ContextRequirement> requirements = new ArrayList<>();
         if (optionalBoolean(requirementJson, "requires_origin", false, context)) {
@@ -416,7 +483,7 @@ final class LootRuleV5Parser {
         if (containerJson.has("assumption")) {
             String key = parseIdentifier(containerJson, "assumption", context);
             boolean completesTrigger = optionalBoolean(containerJson, "completes_trigger", false, context);
-            EquipmentSpec equipment = containerJson.has("necessary_equipped_item")
+            EquipmentRequirement equipment = containerJson.has("necessary_equipped_item")
                     ? parseEquipment(requireObject(containerJson.get("necessary_equipped_item"), context), context)
                     : null;
             assumption = new AssumptionSpec(key, completesTrigger, equipment);
@@ -445,13 +512,18 @@ final class LootRuleV5Parser {
         return new AnnotationSpec(assumption, worldNotes);
     }
 
-    private static EquipmentSpec parseEquipment(JsonObject equipmentJson, ParseContext context) {
+    private static EquipmentRequirement parseEquipment(JsonObject equipmentJson, ParseContext context) {
         requireAllowedKeys(equipmentJson, EQUIPMENT_ALLOWED_KEYS, "necessary_equipped_item", context);
         String provider = requiredString(equipmentJson, "provider", context);
-        ResourceLocation itemId = parseResourceId(equipmentJson, "item", context);
+        var item = requireField(equipmentJson, "item", context);
         String rawRole = requiredString(equipmentJson, "player", context);
         EquipmentRequirement.Role role = parseEnum(EquipmentRequirement.Role.class, rawRole, "player", context);
-        return new EquipmentSpec(provider, itemId, role);
+        try {
+            var itemId = BuiltInRegistries.ITEM.getKey(LootRuleJson.item(item));
+            return new EquipmentRequirement(provider, itemId, role);
+        } catch (IllegalArgumentException failure) {
+            throw context.fail(failure.getMessage(), failure);
+        }
     }
 
     private static TriggerDeclaration parseTrigger(JsonObject branchJson,
@@ -460,7 +532,7 @@ final class LootRuleV5Parser {
         boolean completesTrigger = annotations.assumption() != null && annotations.assumption().completesTrigger();
         if (!branchJson.has("probability")) {
             if (annotations.assumption() != null && !completesTrigger) {
-                return new WorldFactTrigger(null, null, null, false);
+                return new WorldFactTrigger(null, null, false);
             }
             return new ExactTrigger(1.0);
         }
@@ -476,17 +548,9 @@ final class LootRuleV5Parser {
         CodecPath upperBoundFromCodec = probabilityJson.has("upper_bound_from_codec")
                 ? parseCodecPath(probabilityJson, "upper_bound_from_codec", probabilityContext)
                 : null;
-        CodecPath seedThresholdFromCodec = probabilityJson.has("seed_threshold_from_codec")
-                ? parseCodecPath(probabilityJson, "seed_threshold_from_codec", probabilityContext)
-                : null;
-
         if (literalUpperBound != null && upperBoundFromCodec != null) {
             throw probabilityContext.fail("Conflicting probability upper bounds: specify only upper_bound or upper_bound_from_codec");
         }
-        if (seedThresholdFromCodec != null && !mode.equals("world_fact")) {
-            throw probabilityContext.fail("seed_threshold_from_codec is only supported in world_fact mode");
-        }
-
         return switch (mode) {
             case "exact" -> {
                 if (literalUpperBound != null || upperBoundFromCodec != null) {
@@ -508,38 +572,36 @@ final class LootRuleV5Parser {
                 if (probabilityJson.has("chance")) {
                     throw probabilityContext.fail("world_fact probability mode does not accept chance");
                 }
-                yield new WorldFactTrigger(literalUpperBound, upperBoundFromCodec, seedThresholdFromCodec, completesTrigger);
+                yield new WorldFactTrigger(literalUpperBound, upperBoundFromCodec, completesTrigger);
             }
             default -> throw probabilityContext.fail("Unknown probability mode: " + mode);
         };
     }
 
-    private static EffectDeclaration parseEffect(JsonObject branchJson, ParseContext context) {
-        boolean hasEffect = branchJson.has("effect");
-        boolean hasOperation = branchJson.has("operation");
-        if (hasEffect == hasOperation) {
-            throw context.fail("Branch requires exactly one of effect or operation");
+    private List<LootItemCondition> parsePredicates(JsonObject owner, ParseContext context) {
+        var entries = optionalArray(owner, "conditions", context);
+        var predicates = new ArrayList<LootItemCondition>();
+        for (int index = 0; index < entries.size(); index++) {
+            var location = context.withSection(context.section() + ".conditions[" + index + "]");
+            predicates.add(parsePredicate(entries.get(index), location));
         }
+        return List.copyOf(predicates);
+    }
 
-        if (hasEffect && branchJson.get("effect") instanceof JsonObject effectObject) {
-            if (branchJson.has(LootDeclaredEffects.OUTPUT_NAMESPACES)) {
-                throw context.fail("output_namespaces must be inside the effect object");
-            }
-            String kind = requiredString(effectObject, "kind", context);
-            return new EffectDeclaration(kind, effectObject.deepCopy());
+    private LootItemCondition parsePredicate(JsonElement predicate, ParseContext context) {
+        try {
+            return LootRuleJson.predicate(predicate, analysis.ops());
+        } catch (IllegalArgumentException failure) {
+            throw context.fail(failure.getMessage(), failure);
         }
-
-        String fieldName = hasEffect ? "effect" : "operation";
-        String kind = requiredString(branchJson, fieldName, context);
-        return new EffectDeclaration(kind, branchJson.deepCopy());
     }
 
     private static void requireAllowedKeys(JsonObject object, Set<String> allowedKeys,
                                            String label, ParseContext context) {
-        for (String key : object.keySet()) {
-            if (!allowedKeys.contains(key)) {
-                throw context.fail("Unsupported field '" + key + "' in " + label);
-            }
+        try {
+            LootRuleJson.fields(object, allowedKeys, label);
+        } catch (IllegalArgumentException failure) {
+            throw context.fail(failure.getMessage(), failure);
         }
     }
 
@@ -611,18 +673,18 @@ final class LootRuleV5Parser {
         return object.has(key) ? requireBoolean(object.get(key), context) : fallback;
     }
 
-    private static int parseNonNegativeInt(JsonElement element, String key, ParseContext context) {
+    private static int parseMatchIndex(JsonElement element, ParseContext context) {
         if (!(element instanceof JsonPrimitive primitive) || !primitive.isNumber()) {
-            throw context.fail("Expected a non-negative integer for " + key);
+            throw context.fail("Expected a non-negative integer for match_index");
         }
         try {
             int parsed = primitive.getAsBigDecimal().intValueExact();
             if (parsed < 0) {
-                throw context.fail(key + " must be >= 0");
+                throw context.fail("match_index must be >= 0");
             }
             return parsed;
         } catch (ArithmeticException failure) {
-            throw context.fail("Expected an integer for " + key, failure);
+            throw context.fail("Expected an integer for match_index", failure);
         }
     }
 

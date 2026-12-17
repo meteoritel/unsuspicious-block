@@ -13,7 +13,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.InvokeTable;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
@@ -23,8 +22,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.platform.Services;
-import java.util.*;
-import java.util.function.Consumer;
 import net.minecraft.advancements.critereon.ItemPredicate;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -35,6 +32,7 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.IntRange;
 import net.minecraft.world.level.storage.loot.LootContext;
@@ -49,6 +47,9 @@ import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * 从正在生效的表中提取可有界计算的规则，保留引用和条件短路。
@@ -154,7 +155,7 @@ final class LootProgramCompiler {
         var model = domain.branches();
         double noOpMass = model instanceof BranchModel.Exclusive exclusive ? exclusive.noOpMass() : 0;
         var effects = new ArrayList<LootProgram.Effect>();
-        for (var indexed : rules.matchingBranches(rule, query)) {
+        for (var indexed : rules.effectiveBranches(rule, query)) {
             checkBudget(depth);
             var branch = indexed.branch();
             int mark = trials.mark();
@@ -169,13 +170,12 @@ final class LootProgramCompiler {
                     else if (!outcome) gate = Gate.NEVER;
                 }
             }
-            for (var note : branch.notes().conditions()) {
-                if (!(note.semantics() instanceof Controlled)) continue;
-                Boolean outcome = note.source() == null ? null : environment.outcome(note.source());
-                if (outcome == null) outcome = profile.conditionOutcome(note.identity());
+            for (var prerequisite : branch.prerequisites()) {
+                Boolean outcome = prerequisite.source() == null ? null : environment.outcome(prerequisite.source());
+                if (outcome == null) outcome = profile.conditionOutcome(prerequisite.identity());
                 if (outcome == null) {
-                    var reason = EquipmentRequirement.from(note) == null ? UnknownReason.WORLD_FACT : UnknownReason.PLAYER_STATE;
-                    gate = gate.and(Gate.fact(note.identity(), reason));
+                    var reason = EquipmentRequirement.from(prerequisite) == null ? UnknownReason.WORLD_FACT : UnknownReason.PLAYER_STATE;
+                    gate = gate.and(Gate.fact(prerequisite.identity(), reason));
                 } else if (!outcome) gate = Gate.NEVER;
             }
             if (gate.impossible()) {
@@ -186,28 +186,17 @@ final class LootProgramCompiler {
             boolean unreadable = outer.unreadableCondition() || conditions.unreadableCondition();
             var tests = branch.inputTests();
             var causes = gate.reason() == null ? Set.<UnknownReason>of() : Set.of(gate.reason());
-            var effect = switch (branch.effect()) {
-                case RuleEffect.NoOp ignored -> throw new IllegalStateException("No-op branches do not reach compilation");
-                case RuleEffect.AppendItems(var items) -> new LootProgram.Effect(gate, Operation.APPEND, items,
-                        List.of(), 1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
-                case RuleEffect.ReplaceAll(var items) -> new LootProgram.Effect(gate, Operation.REPLACE, items,
-                        List.of(), 1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
-                case RuleEffect.RemoveItem(var item) -> new LootProgram.Effect(gate, Operation.REMOVE_ITEM, List.of(),
-                        List.of(), 1, tests, item, owner, unreadable, List.of(), List.of(), causes, null);
-                case RuleEffect.WeightedSelect selection -> new LootProgram.Effect(gate, operation(selection.mergeMode()),
-                        List.of(), List.of(), 1, tests, null, owner, unreadable, List.of(), weightedSelection(query, selection), causes, null);
-                case InvokeTable call -> new LootProgram.Effect(gate, operation(call.mergeMode()), List.of(),
-                        List.of(compileCall(LootRuleSet.call(id, rule.id(), indexed.index(), call),
-                                call.freshContext(), input, depth + 1)),
-                        1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
-                case RuleEffect.OpaqueEffect opaque -> new LootProgram.Effect(gate,
-                        switch (opaque.mutation()) {
-                            case APPEND_ONLY -> Operation.UNKNOWN_APPEND;
-                            case REPLACE_OR_CLEAR -> Operation.UNKNOWN_REPLACE;
-                            case ARBITRARY -> Operation.UNKNOWN;
-                        }, List.of(), List.of(), 1, tests, null, owner, true,
-                        opaque.openCandidates().stream().map(BuiltInRegistries.ITEM::get).toList(), List.of(), causes, opaque);
-            };
+            var action = branch.effect();
+            var call = action.invocation();
+            var draws = call == null ? List.<LootProgram.Call>of()
+                    : List.of(compileCall(indexed.call(id, call), call.freshContext(), input, depth + 1));
+            var weighted = action instanceof RuleEffect.WeightedSelect selection
+                    ? weightedSelection(query, selection, indexed.choices()) : List.<LootProgram.WeightedDraw>of();
+            var opaque = action.opaque();
+            var possible = opaque == null ? List.<Item>of()
+                    : opaque.openCandidates().stream().map(BuiltInRegistries.ITEM::get).toList();
+            var effect = new LootProgram.Effect(gate, operation(action), action.items(), draws, 1, tests,
+                    action.removedItem(), owner, unreadable || opaque != null, possible, weighted, causes, opaque);
             effects.add(effect);
         }
         if (effects.isEmpty()) return null;
@@ -216,8 +205,9 @@ final class LootProgramCompiler {
                 sequential, domain.provenance());
     }
 
-    private List<LootProgram.WeightedDraw> weightedSelection(ResourceLocation query, RuleEffect.WeightedSelect selection) {
-        var masks = rules.eligibility(query, selection);
+    private List<LootProgram.WeightedDraw> weightedSelection(ResourceLocation query, RuleEffect.WeightedSelect selection,
+                                                             List<LootRuleSet.EligibleChoice> choices) {
+        var masks = rules.eligibility(query, selection, choices);
         if (masks != null) {
             var draw = masks.select(environment, host);
             if (draw != null) {
@@ -225,10 +215,8 @@ final class LootProgramCompiler {
             }
         }
         var eligible = new ArrayList<LootProgram.WeightedChoice>();
-        for (var choice : selection.choices()) {
-            if (!rules.eligible(choice, query)) {
-                continue;
-            }
+        for (var option : choices) {
+            var choice = option.choice();
             var gate = all(choice.conditions());
             if (gate.impossible()) continue;
             eligible.add(new LootProgram.WeightedChoice(gate, choice.weight(), choice.items()));
@@ -236,11 +224,23 @@ final class LootProgramCompiler {
         return eligible.isEmpty() ? List.of() : List.of(new LootProgram.WeightedDraw(List.copyOf(eligible)));
     }
 
-    private static Operation operation(RuleEffect.MergeMode merge) {
-        return switch (merge) {
-            case APPEND -> Operation.APPEND;
-            case REPLACE_ALWAYS -> Operation.REPLACE;
-            case REPLACE_IF_NONEMPTY -> Operation.REPLACE_IF_NONEMPTY;
+    private static Operation operation(RuleEffect action) {
+        return switch (action.change()) {
+            case RuleEffect.Edit edit -> switch (edit) {
+                case CLEAR -> Operation.REPLACE;
+                case REMOVE_ITEM -> Operation.REMOVE_ITEM;
+                case KEEP -> throw new IllegalStateException("No-op branches are not executable");
+            };
+            case RuleEffect.MergeMode merge -> switch (merge) {
+                case APPEND -> Operation.APPEND;
+                case REPLACE_ALWAYS -> Operation.REPLACE;
+                case REPLACE_IF_NONEMPTY -> Operation.REPLACE_IF_NONEMPTY;
+            };
+            case RuleEffect.OpaqueMutationKind mutation -> switch (mutation) {
+                case APPEND_ONLY -> Operation.UNKNOWN_APPEND;
+                case REPLACE_OR_CLEAR -> Operation.UNKNOWN_REPLACE;
+                case ARBITRARY -> Operation.UNKNOWN;
+            };
         };
     }
 

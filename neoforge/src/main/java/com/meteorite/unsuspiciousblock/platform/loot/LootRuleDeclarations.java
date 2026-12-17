@@ -4,34 +4,27 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Domain;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.OpaqueMutationKind;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
-import com.meteorite.unsuspiciousblock.platform.loot.LootConditionCombiner.BranchSelector;
-import com.meteorite.unsuspiciousblock.platform.loot.LootDeclaredEffects.ScopedEffect;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.AnnotationSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.AssumptionSpec;
-import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.BranchOrdering;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.BranchSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CandidateGroupSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CodecPredicate;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CodecStructureList;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.CodecTableList;
-import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.EquipmentSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ExactTrigger;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ExplicitStructures;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.ExplicitTables;
@@ -49,20 +42,11 @@ import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.UpperBound
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.WorldConditionNoteSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootRuleDocument.WorldFactTrigger;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
-import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.TagKey;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
-import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -78,35 +62,23 @@ import java.util.function.Supplier;
 /**
  * 战利品修改器实例声明加载与领域编译器。
  * <p>
- * 负责单次扫描 {@code loot_modifier_rules} 数据包目录并按 {@code schema_version} 分发至对应版本解析器；
+ * 一次扫描 {@code loot_modifier_rules} 数据包并解析当前版本的声明。
  * 随后以语义独立的 {@link #bindStandalone} 与 {@link #bindOverlay} 入口将强类型声明编译为领域模型。
  */
 final class LootRuleDeclarations {
-    private static final String DIRECTORY = "loot_modifier_rules";
-    private static final Set<Integer> SUPPORTED_SCHEMAS = Set.of(LootRuleV5Parser.SCHEMA_VERSION);
-    private static final int MAX_CANDIDATES = 256;
-
-    private final AnalysisContext analysisContext;
+    private final LootRuleParser parser;
     private final Map<Target, LootRuleDocument> documents;
     private final RuleDataPacks.Sources<Target> sources = new RuleDataPacks.Sources<>();
     private record Target(ResourceLocation modifier, String mode) {}
-    private final Set<ResourceLocation> registeredTables;
 
-    @SuppressWarnings("resource") // 结构与战利品表键集合由当前服务端资源代持有。
-    LootRuleDeclarations(AnalysisContext analysisContext) {
-        this.analysisContext = analysisContext;
-
-        Set<ResourceLocation> knownTables = new HashSet<>(
-                analysisContext.server().reloadableRegistries().getKeys(Registries.LOOT_TABLE));
-        knownTables.add(LootTableIdCondition.UNKNOWN_LOOT_TABLE);
-        this.registeredTables = Set.copyOf(knownTables);
-
+    LootRuleDeclarations(AnalysisContext analysisContext, ResourceManager resources) {
+        parser = new LootRuleParser(analysisContext);
         this.documents = RuleDataPacks.ranked(
-                analysisContext.server().getResourceManager(),
-                DIRECTORY,
-                SUPPORTED_SCHEMAS,
+                resources,
+                RuleDataPacks.MODIFIER_DIRECTORY,
+                Set.of(RuleDataPacks.MODIFIER_SCHEMA),
                 json -> new Target(RuleDataPacks.target(json, "target_modifier"), LootRuleJson.string(json, "mode")),
-                LootRuleV5Parser::parse,
+                parser::parse,
                 sources
         );
     }
@@ -177,73 +149,29 @@ final class LootRuleDeclarations {
                                      ParseContext documentContext) {
         TableScope ruleScope = resolveTableScope(standalone.tables(), codecSupplier, documentContext);
         List<RuleBranch> compiledBranches = new ArrayList<>();
-        List<BranchSelector> priorSelectors = new ArrayList<>();
 
-        for (BranchSpec branchSpec : standalone.branches()) {
-            ParseContext branchContext = documentContext.withSection("branch:" + branchSpec.id());
-            List<RuleBranch> expandedBranches = compileBranch(
-                    standalone.targetModifier(), branchSpec, ruleScope, standalone.sharedRequirements(),
-                    codecSupplier, branchContext);
-
-            if (standalone.branchOrdering() == BranchOrdering.FIRST_MATCHING) {
-                expandedBranches = applyFirstMatchingGuards(expandedBranches, standalone.sharedRequirements(),
-                        priorSelectors, branchContext);
+        for (BranchSpec branch : standalone.branches()) {
+            ParseContext location = documentContext.withSection("branch:" + branch.id());
+            var scope = ruleScope.intersect(resolveTableScope(branch.tables(), codecSupplier, location));
+            if (!scope.isEmpty()) {
+                compiledBranches.add(compileBranch(standalone.targetModifier(), branch, scope,
+                        standalone.sharedRequirements(), codecSupplier, location));
             }
-            compiledBranches.addAll(expandedBranches);
         }
 
         List<RuleBranch> candidateBranches = compileCandidates(
                 standalone.targetModifier(), standalone.candidates(), ruleScope, codecSupplier,
                 compiledBranches, documentContext);
 
-        BranchModel branchModel = assembleBranchModel(
-                standalone.branchOrdering(), standalone.noOpMass(), compiledBranches, candidateBranches, documentContext);
+        BranchModel branchModel = switch (standalone.branchOrdering()) {
+            case SEQUENTIAL -> new BranchModel.Sequential(concat(compiledBranches, candidateBranches));
+            case EXCLUSIVE -> new BranchModel.Exclusive(compiledBranches, standalone.noOpMass());
+        };
         RuleProvenance provenance = new RuleProvenance(
                 RuleProvenance.Tier.DATAPACK_INSTANCE,
                 standalone.sourceFile().toString(),
                 Integer.toString(standalone.schemaVersion()));
         return new Domain(provenance, ruleScope, branchModel);
-    }
-
-    private List<RuleBranch> applyFirstMatchingGuards(List<RuleBranch> expandedBranches,
-                                                      List<ContextRequirement> sharedRequirements,
-                                                      List<BranchSelector> priorSelectors,
-                                                      ParseContext branchContext) {
-        for (RuleBranch branch : expandedBranches) {
-            if (!branch.requirements().equals(sharedRequirements)) {
-                throw branchContext.fail("first_matching requires all branches to share the same context requirements");
-            }
-        }
-
-        List<RuleBranch> reachableBranches = new ArrayList<>(expandedBranches.size());
-        for (RuleBranch branch : expandedBranches) {
-            RuleBranch guarded = LootConditionCombiner.excludePriorSelectors(
-                    branch, priorSelectors, registeredTables, branchContext);
-            if (guarded != null) {
-                reachableBranches.add(guarded);
-            }
-        }
-
-        for (RuleBranch branch : expandedBranches) {
-            priorSelectors.add(new BranchSelector(branch.scope(), branch.conditions()));
-        }
-        return reachableBranches;
-    }
-
-    private static BranchModel assembleBranchModel(BranchOrdering ordering,
-                                                   double noOpMass,
-                                                   List<RuleBranch> compiledBranches,
-                                                   List<RuleBranch> candidateBranches,
-                                                   ParseContext documentContext) {
-        return switch (ordering) {
-            case SEQUENTIAL, FIRST_MATCHING -> new BranchModel.Sequential(concat(compiledBranches, candidateBranches));
-            case EXCLUSIVE -> {
-                if (!candidateBranches.isEmpty()) {
-                    throw documentContext.fail("Grouped candidates require a sequential or first_matching branch_model");
-                }
-                yield new BranchModel.Exclusive(compiledBranches, noOpMass);
-            }
-        };
     }
 
     private Binding compileOverlay(OverlayDocument overlay,
@@ -255,7 +183,7 @@ final class LootRuleDeclarations {
         List<LootItemCondition> updatedOuterConditions = bindOuterConditions(
                 overlay.conditionBindings(), codecSupplier, outerConditions, conditionSemantics, documentContext);
 
-        List<LootConditionInfo> addedAnnotations = buildAnnotations(
+        var addedAnnotations = buildAnnotations(
                 overlay.targetModifier(), "overlay", overlay.annotations(), codecSupplier, documentContext);
 
         BranchModel baseBranchModel = baseDomain.branches();
@@ -263,10 +191,11 @@ final class LootRuleDeclarations {
         for (RuleBranch existingBranch : baseBranchModel.branches()) {
             RuleBranch.BranchNotes mergedNotes = new RuleBranch.BranchNotes(
                     existingBranch.notes().countsForCompletion(),
-                    concat(existingBranch.notes().conditions(), addedAnnotations));
+                    concat(existingBranch.notes().conditions(), addedAnnotations.notes()));
             annotatedBranches.add(new RuleBranch(
                     existingBranch.scope(), existingBranch.inputTests(), existingBranch.requirements(),
-                    existingBranch.conditions(), existingBranch.trigger(), existingBranch.effect(), mergedNotes));
+                    existingBranch.conditions(), concat(existingBranch.prerequisites(), addedAnnotations.prerequisites()),
+                    existingBranch.trigger(), existingBranch.effect(), mergedNotes));
         }
 
         List<RuleBranch> candidateBranches = compileCandidates(
@@ -296,51 +225,30 @@ final class LootRuleDeclarations {
         return new RuleProvenance(baseProvenance.tier(), combinedSource, combinedVersion);
     }
 
-    private List<RuleBranch> compileBranch(ResourceLocation modifierId,
-                                           BranchSpec branchSpec,
-                                           TableScope parentScope,
-                                           List<ContextRequirement> sharedRequirements,
-                                           Supplier<JsonObject> codecSupplier,
-                                           ParseContext branchContext) {
-        TableScope branchScope = parentScope.intersect(
-                resolveTableScope(branchSpec.tables(), codecSupplier, branchContext));
-        if (branchScope.isEmpty()) {
-            return List.of();
-        }
-
+    private RuleBranch compileBranch(ResourceLocation modifierId,
+                                     BranchSpec branchSpec,
+                                     TableScope branchScope,
+                                     List<ContextRequirement> sharedRequirements,
+                                     Supplier<JsonObject> codecSupplier,
+                                     ParseContext branchContext) {
         List<ContextRequirement> mergedRequirements = concat(sharedRequirements, branchSpec.requirements());
-        List<LootItemCondition> branchConditions = new ArrayList<>(
-                parsePredicates(branchSpec.rawPredicates(), branchContext));
+        List<LootItemCondition> branchConditions = new ArrayList<>(branchSpec.predicates());
         if (branchSpec.locationStructures() != null) {
             branchConditions.add(resolveStructureCondition(
                     branchSpec.locationStructures(), codecSupplier, branchContext));
         }
 
-        List<LootConditionInfo> branchAnnotationList = buildAnnotations(
+        var branchAnnotations = buildAnnotations(
                 modifierId, branchSpec.id(), branchSpec.annotations(), codecSupplier, branchContext);
         RuleBranch.BranchNotes branchNotes = new RuleBranch.BranchNotes(
-                branchSpec.countsForCompletion(), branchAnnotationList);
+                branchSpec.countsForCompletion(), branchAnnotations.notes());
         TriggerSpec compiledTrigger = compileTrigger(branchSpec.trigger(), codecSupplier, branchContext);
 
-        LootDeclaredEffects effectBinder = new LootDeclaredEffects(analysisContext.ops(), codecSupplier);
-        List<ScopedEffect> scopedEffects = bindScopedEffects(
-                effectBinder, branchSpec.effect(), branchScope, branchContext);
-
-        List<RuleBranch> resultBranches = new ArrayList<>(scopedEffects.size());
-        for (ScopedEffect scopedEffect : scopedEffects) {
-            resultBranches.add(new RuleBranch(scopedEffect.scope(), List.of(), mergedRequirements,
-                    branchConditions, compiledTrigger, scopedEffect.effect(), branchNotes));
-        }
-        return List.copyOf(resultBranches);
-    }
-
-    private List<ScopedEffect> bindScopedEffects(LootDeclaredEffects effectBinder,
-                                                 LootRuleDocument.EffectDeclaration effectDeclaration,
-                                                 TableScope branchScope,
-                                                 ParseContext branchContext) {
+        var fields = new LootDeclaredEffects.Fields(codecSupplier, parser.analysis().ops());
         try {
-            return effectBinder.bindScoped(
-                    effectDeclaration.kind(), effectDeclaration.payload(), branchScope, registeredTables);
+            RuleEffect effect = branchSpec.effect().bind(fields);
+            return new RuleBranch(branchScope, List.of(), mergedRequirements, branchConditions,
+                    branchAnnotations.prerequisites(), compiledTrigger, effect, branchNotes);
         } catch (IllegalArgumentException failure) {
             throw branchContext.fail(failure.getMessage(), failure);
         }
@@ -367,8 +275,16 @@ final class LootRuleDeclarations {
                     binding, outerConditions, conditionSemantics, bindingContext);
             int targetIndex = selectTargetOuterConditionIndex(binding, matchingIndexes, boundIndexes, bindingContext);
 
-            JsonElement predicateJson = resolvePredicateJson(binding.predicateSource(), codecSupplier, bindingContext);
-            LootItemCondition replacement = parsePredicate(predicateJson, bindingContext);
+            var replacement = switch (binding.predicateSource()) {
+                case LiteralPredicate(var condition) -> condition;
+                case CodecPredicate(var path) -> {
+                    try {
+                        yield LootRuleJson.predicate(path.single(codecSupplier.get()), parser.analysis().ops());
+                    } catch (IllegalArgumentException failure) {
+                        throw bindingContext.fail(failure.getMessage(), failure);
+                    }
+                }
+            };
             updatedConditions.set(targetIndex, replacement);
             boundIndexes.add(targetIndex);
         }
@@ -379,9 +295,8 @@ final class LootRuleDeclarations {
                                                                 List<LootItemCondition> outerConditions,
                                                                 NeoForgeLootConditionSemantics conditionSemantics,
                                                                 ParseContext bindingContext) {
-        JsonElement expectedCanonical = binding.expectedConditionJson() == null
-                ? null
-                : LootCodecCanonicalizer.json(binding.expectedConditionJson());
+        var expected = binding.expectedCondition();
+        var expectedCanonical = expected == null ? null : canonicalCondition(expected, bindingContext);
 
         List<Integer> matchingIndexes = new ArrayList<>();
         for (int index = 0; index < outerConditions.size(); index++) {
@@ -390,14 +305,10 @@ final class LootRuleDeclarations {
             if (!binding.conditionType().equals(registeredType)) {
                 continue;
             }
-            if (LootConditionHandlers.get(binding.conditionType()) != null) {
+            if (!conditionSemantics.authority().canBindOuter(registeredType, condition)) {
                 continue;
             }
-            var semanticResult = conditionSemantics.resolveCondition(condition, analysisContext.ops());
-            if (semanticResult != null && semanticResult.cacheable()) {
-                continue;
-            }
-            if (expectedCanonical != null && !matchesCanonicalCondition(condition, expectedCanonical, bindingContext)) {
+            if (expectedCanonical != null && !expectedCanonical.equals(canonicalCondition(condition, bindingContext))) {
                 continue;
             }
             matchingIndexes.add(index);
@@ -405,12 +316,10 @@ final class LootRuleDeclarations {
         return matchingIndexes;
     }
 
-    private boolean matchesCanonicalCondition(LootItemCondition condition,
-                                              JsonElement expectedCanonical,
-                                              ParseContext bindingContext) {
+    private JsonElement canonicalCondition(LootItemCondition condition, ParseContext bindingContext) {
         try {
-            JsonElement encoded = LootItemCondition.DIRECT_CODEC.encodeStart(analysisContext.ops(), condition).getOrThrow();
-            return expectedCanonical.equals(LootCodecCanonicalizer.json(encoded));
+            JsonElement encoded = LootItemCondition.DIRECT_CODEC.encodeStart(parser.analysis().ops(), condition).getOrThrow();
+            return LootCodecCanonicalizer.json(encoded);
         } catch (RuntimeException failure) {
             throw bindingContext.fail("Failed to encode outer condition for canonical matching: " + failure.getMessage(), failure);
         }
@@ -446,21 +355,6 @@ final class LootRuleDeclarations {
         return selectedIndex;
     }
 
-    private static JsonElement resolvePredicateJson(LootRuleDocument.PredicateSource source,
-                                                    Supplier<JsonObject> codecSupplier,
-                                                    ParseContext bindingContext) {
-        return switch (source) {
-            case LiteralPredicate(JsonElement predicateJson) -> predicateJson;
-            case CodecPredicate(CodecPath codecPath) -> {
-                try {
-                    yield codecPath.single(codecSupplier.get());
-                } catch (IllegalArgumentException failure) {
-                    throw bindingContext.fail(failure.getMessage(), failure);
-                }
-            }
-        };
-    }
-
     private List<RuleBranch> compileCandidates(ResourceLocation modifierId,
                                                List<CandidateGroupSpec> candidateGroups,
                                                TableScope ruleScope,
@@ -476,9 +370,9 @@ final class LootRuleDeclarations {
                 continue;
             }
 
-            List<LootItemCondition> groupConditions = parsePredicates(group.rawPredicates(), groupContext);
-            List<ResourceLocation> itemIds = resolveCandidateItemIds(group.rawItemEntries(), groupContext);
-            List<LootConditionInfo> groupAnnotations = buildAnnotations(
+            List<LootItemCondition> groupConditions = group.predicates();
+            List<ResourceLocation> itemIds = group.items();
+            var groupAnnotations = buildAnnotations(
                     modifierId, group.id(), group.annotations(), codecSupplier, groupContext);
 
             boolean matchedHost = false;
@@ -500,12 +394,13 @@ final class LootRuleDeclarations {
                 matchedHost = true;
                 RuleBranch.BranchNotes mergedNotes = new RuleBranch.BranchNotes(
                         group.countsForCompletion(),
-                        concat(hostBranch.notes().conditions(), groupAnnotations));
+                        concat(hostBranch.notes().conditions(), groupAnnotations.notes()));
                 compiledCandidates.add(new RuleBranch(
                         sharedScope,
                         hostBranch.inputTests(),
                         hostBranch.requirements(),
                         concat(hostBranch.conditions(), groupConditions),
+                        concat(hostBranch.prerequisites(), groupAnnotations.prerequisites()),
                         hostBranch.trigger(),
                         new RuleEffect.OpaqueEffect(OpaqueMutationKind.APPEND_ONLY,
                                 new ItemScope.Items(Set.copyOf(itemIds)), itemIds),
@@ -519,55 +414,16 @@ final class LootRuleDeclarations {
         return List.copyOf(compiledCandidates);
     }
 
-    private static List<ResourceLocation> resolveCandidateItemIds(List<String> rawEntries, ParseContext groupContext) {
-        Set<ResourceLocation> itemIds = new LinkedHashSet<>();
-
-        for (String rawEntry : rawEntries) {
-            if (rawEntry.startsWith("#")) {
-                ResourceLocation tagId = parseTagId(rawEntry, groupContext);
-                TagKey<Item> itemTag = TagKey.create(Registries.ITEM, tagId);
-                var tagMembers = BuiltInRegistries.ITEM.getTag(itemTag)
-                        .orElseThrow(() -> groupContext.fail("Unknown candidate item tag: " + rawEntry));
-                for (Holder<Item> holder : tagMembers) {
-                    if (holder.value() == Items.AIR) {
-                        continue;
-                    }
-                    itemIds.add(BuiltInRegistries.ITEM.getKey(holder.value()));
-                    if (itemIds.size() > MAX_CANDIDATES) {
-                        throw groupContext.fail("Candidate item count exceeds maximum limit " + MAX_CANDIDATES);
-                    }
-                }
-            } else {
-                Item item = resolveRegisteredItem(rawEntry, groupContext);
-                itemIds.add(BuiltInRegistries.ITEM.getKey(item));
-                if (itemIds.size() > MAX_CANDIDATES) {
-                    throw groupContext.fail("Candidate item count exceeds maximum limit " + MAX_CANDIDATES);
-                }
-            }
-        }
-
-        if (itemIds.isEmpty()) {
-            throw groupContext.fail("Candidate item group resolved to zero valid items");
-        }
-        return List.copyOf(itemIds);
-    }
-
     private TableScope resolveTableScope(TableSelector selector,
                                          Supplier<JsonObject> codecSupplier,
                                          ParseContext context) {
         return switch (selector) {
             case UnrestrictedTables ignored -> TableScope.Unrestricted.INSTANCE;
-            case PrefixTable(String rawPrefix) -> {
-                try {
-                    yield new TableScope.PrefixTables(Set.of(TableScope.Prefix.parse(rawPrefix)));
-                } catch (IllegalArgumentException failure) {
-                    throw context.fail(failure.getMessage(), failure);
-                }
-            }
+            case PrefixTable(var prefix) -> new TableScope.PrefixTables(Set.of(prefix));
             case ExplicitTables(Set<ResourceLocation> tableIds) -> new TableScope.ExactTables(tableIds);
             case CodecTableList(CodecPath codecPath) -> {
                 try {
-                    List<JsonElement> rawValues = LootRuleJson.codecList(codecPath.expression(), codecSupplier.get());
+                    List<JsonElement> rawValues = LootRuleJson.codecList(codecPath, codecSupplier.get());
                     Set<ResourceLocation> tableIds = new LinkedHashSet<>();
                     for (JsonElement value : rawValues) {
                         tableIds.add(LootRuleJson.id(value));
@@ -580,92 +436,59 @@ final class LootRuleDeclarations {
         };
     }
 
-    @SuppressWarnings("resource") // 结构注册表生命周期由服务端持有。
     private LootItemCondition resolveStructureCondition(StructureSelector selector,
                                                         Supplier<JsonObject> codecSupplier,
-                                                        ParseContext branchContext) {
-        List<String> rawEntries = resolveStructureEntries(selector, codecSupplier, branchContext);
-        Registry<Structure> structureRegistry = analysisContext.server().registryAccess().registryOrThrow(Registries.STRUCTURE);
-        Set<Holder<Structure>> structures = new LinkedHashSet<>();
-
-        for (String rawEntry : rawEntries) {
-            if (rawEntry.startsWith("#")) {
-                ResourceLocation tagId = parseTagId(rawEntry, branchContext);
-                TagKey<Structure> tagKey = TagKey.create(Registries.STRUCTURE, tagId);
-                var members = structureRegistry.getTag(tagKey)
-                        .orElseThrow(() -> branchContext.fail("Unknown structure tag: " + rawEntry));
-                members.forEach(structures::add);
-            } else {
-                ResourceLocation structureId = ResourceLocation.tryParse(rawEntry);
-                if (structureId == null || structureId.getPath().isEmpty()) {
-                    throw branchContext.fail("Invalid structure id: " + rawEntry);
-                }
-                ResourceKey<Structure> structureKey = ResourceKey.create(Registries.STRUCTURE, structureId);
-                Holder<Structure> holder = structureRegistry.getHolder(structureKey)
-                        .orElseThrow(() -> branchContext.fail("Unknown structure: " + rawEntry));
-                structures.add(holder);
-            }
-        }
-        return LoadedLootLocation.structurePieceCondition(List.copyOf(structures));
-    }
-
-    private static List<String> resolveStructureEntries(StructureSelector selector,
-                                                        Supplier<JsonObject> codecSupplier,
-                                                        ParseContext branchContext) {
+                                                        ParseContext context) {
         return switch (selector) {
-            case ExplicitStructures(List<String> rawEntries) -> rawEntries;
-            case CodecStructureList(CodecPath codecPath, @Nullable List<String> fallbackWhenAbsent) -> {
+            case ExplicitStructures(var predicate) -> predicate;
+            case CodecStructureList(var path, var fallback) -> {
                 try {
-                    List<JsonElement> encodedValues = LootRuleJson.codecList(codecPath.expression(), codecSupplier.get());
-                    List<String> resolvedEntries = new ArrayList<>(encodedValues.size());
-                    for (JsonElement element : encodedValues) {
-                        resolvedEntries.add(LootRuleJson.string(element));
-                    }
-                    yield List.copyOf(resolvedEntries);
+                    var values = LootRuleJson.codecList(path, codecSupplier.get());
+                    var entries = values.stream().map(LootRuleJson::string).toList();
+                    yield parser.structures(entries, context);
                 } catch (CodecPath.MissingField missing) {
-                    if (fallbackWhenAbsent != null) {
-                        yield fallbackWhenAbsent;
+                    if (fallback != null) {
+                        yield fallback;
                     }
-                    throw branchContext.fail(missing.getMessage(), missing);
+                    throw context.fail(missing.getMessage(), missing);
                 } catch (IllegalArgumentException failure) {
-                    throw branchContext.fail(failure.getMessage(), failure);
+                    throw context.fail(failure.getMessage(), failure);
                 }
             }
         };
     }
 
-    private List<LootConditionInfo> buildAnnotations(ResourceLocation modifierId,
-                                                     String sectionName,
-                                                     AnnotationSpec annotations,
-                                                     Supplier<JsonObject> codecSupplier,
-                                                     ParseContext context) {
+    private record Annotations(List<LootConditionInfo> prerequisites, List<LootConditionInfo> notes) {}
+
+    private static Annotations buildAnnotations(ResourceLocation modifierId, String sectionName,
+                                                AnnotationSpec annotations, Supplier<JsonObject> codecSupplier,
+                                                ParseContext context) {
         if (annotations.isEmpty()) {
-            return List.of();
+            return new Annotations(List.of(), List.of());
         }
 
-        List<LootConditionInfo> infos = new ArrayList<>();
+        var prerequisites = new ArrayList<LootConditionInfo>();
+        var notes = new ArrayList<LootConditionInfo>();
         AssumptionSpec assumption = annotations.assumption();
         if (assumption != null) {
             LootConditionInfo assumptionInfo = createAnnotationInfo(
                     modifierId, sectionName, assumption.translationKey(), true, null);
-            EquipmentSpec equipment = assumption.necessaryEquipment();
+            var equipment = assumption.necessaryEquipment();
             if (equipment != null) {
-                Item verifiedItem = resolveRegisteredItem(equipment.itemId().toString(), context);
-                ResourceLocation itemKey = BuiltInRegistries.ITEM.getKey(verifiedItem);
-                assumptionInfo = new EquipmentRequirement(equipment.provider(), itemKey, equipment.role())
-                        .attach(assumptionInfo);
+                assumptionInfo = equipment.attach(assumptionInfo);
             }
-            infos.add(assumptionInfo);
+            prerequisites.add(assumptionInfo);
         }
 
         for (WorldConditionNoteSpec worldNote : annotations.worldConditions()) {
             Double threshold = worldNote.thresholdFromCodec() == null
                     ? null
                     : readCodecProbability(worldNote.thresholdFromCodec(), codecSupplier, context);
-            infos.add(createAnnotationInfo(
+            var target = worldNote.controlledAssumption() ? prerequisites : notes;
+            target.add(createAnnotationInfo(
                     modifierId, sectionName, worldNote.translationKey(), worldNote.controlledAssumption(), threshold));
         }
-        return List.copyOf(infos);
+        return new Annotations(List.copyOf(prerequisites), List.copyOf(notes));
     }
 
     private static LootConditionInfo createAnnotationInfo(ResourceLocation modifierId,
@@ -702,15 +525,7 @@ final class LootRuleDeclarations {
                         ? new TriggerSpec.ExactChance(resolvedUpper)
                         : new TriggerSpec.BoundedChance(resolvedUpper);
             }
-            case WorldFactTrigger(Double literalUpper, CodecPath codecUpperPath,
-                                  CodecPath disableWhenZeroSeedThreshold, boolean completesTrigger) -> {
-                // 地点种子门槛决定某处结构是否具备触发资格，非零值不折算为单次抽取概率上界；仅 0 值可确定短路禁用。
-                if (disableWhenZeroSeedThreshold != null) {
-                    double seedThreshold = readCodecProbability(disableWhenZeroSeedThreshold, codecSupplier, branchContext);
-                    if (seedThreshold == 0.0) {
-                        yield new TriggerSpec.ExactChance(0.0);
-                    }
-                }
+            case WorldFactTrigger(Double literalUpper, CodecPath codecUpperPath, boolean completesTrigger) -> {
                 Double resolvedUpper = literalUpper == null && codecUpperPath == null
                         ? null
                         : resolveUpperBound(literalUpper, codecUpperPath, codecSupplier, branchContext);
@@ -740,46 +555,6 @@ final class LootRuleDeclarations {
         } catch (IllegalArgumentException failure) {
             throw context.fail(failure.getMessage(), failure);
         }
-    }
-
-    private List<LootItemCondition> parsePredicates(List<JsonElement> rawPredicates, ParseContext context) {
-        if (rawPredicates.isEmpty()) {
-            return List.of();
-        }
-        List<LootItemCondition> conditions = new ArrayList<>(rawPredicates.size());
-        for (JsonElement rawPredicate : rawPredicates) {
-            conditions.add(parsePredicate(rawPredicate, context));
-        }
-        return List.copyOf(conditions);
-    }
-
-    private LootItemCondition parsePredicate(JsonElement rawPredicate, ParseContext context) {
-        try {
-            return LootRuleJson.predicate(rawPredicate, analysisContext.ops());
-        } catch (IllegalArgumentException failure) {
-            throw context.fail("Invalid loot condition predicate: " + failure.getMessage(), failure);
-        }
-    }
-
-    private static Item resolveRegisteredItem(String rawItemId, ParseContext context) {
-        ResourceLocation itemId = ResourceLocation.tryParse(rawItemId);
-        if (itemId == null || itemId.getPath().isEmpty()) {
-            throw context.fail("Invalid item id: " + rawItemId);
-        }
-        Item item = BuiltInRegistries.ITEM.getOptional(itemId)
-                .orElseThrow(() -> context.fail("Unknown item: " + itemId));
-        if (new ItemStack(item).isEmpty()) {
-            throw context.fail("Empty item: " + itemId);
-        }
-        return item;
-    }
-
-    private static ResourceLocation parseTagId(String rawTag, ParseContext context) {
-        ResourceLocation tagId = ResourceLocation.tryParse(rawTag.substring(1));
-        if (tagId == null || tagId.getPath().isEmpty()) {
-            throw context.fail("Invalid tag id: " + rawTag);
-        }
-        return tagId;
     }
 
     private static <T> List<T> concat(List<T> first, List<T> second) {

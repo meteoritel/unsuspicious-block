@@ -7,15 +7,17 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHand
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
-import org.jetbrains.annotations.Nullable;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.MergeMode;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.OpaqueMutationKind;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.Collections;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,9 +72,12 @@ public final class ScenarioBranchCatalog {
                 for (var candidate : contribution.paths()) {
                     var path = candidate.path();
                     if (path.luckImpossible() || retained(path, retainedChildren)) continue;
+                    boolean replaces = contribution.mode() == MergeMode.REPLACE_ALWAYS
+                            || contribution.mode() == MergeMode.REPLACE_IF_NONEMPTY
+                            || contribution.mode() == OpaqueMutationKind.REPLACE_OR_CLEAR;
                     addPath(grouped, candidate.signature().toStoredKey(), path,
                             names.getOrDefault(contribution.source(), contribution.source()),
-                            contribution.mode(), contribution.source(), pathId++);
+                            replaces ? "replace" : "append", contribution.source(), pathId++);
                 }
             }
         }

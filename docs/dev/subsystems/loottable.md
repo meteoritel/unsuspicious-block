@@ -176,22 +176,20 @@ classDiagram
 
 真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。NeoForge `AddTableLootModifier` 通过公开 `table()` 入口建模，目标表进入同一生效表快照，因此其中的原版条件、谓词引用与函数沿原版解析路径处理。其他 `IGlobalLootModifier` 的公开契约仅保证 `apply` 与 `codec()`，其 Codec 字段不足以表达通用列表操作；类型模板或实例声明需显式将已知目标表映射为调用，未建模操作保留为不透明效果。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录进度按表 ID 共享，场景页使用当前签发调用的宿主、路径与作用域。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
-NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部 GLM，并按追踪闭包懒激活执行五层解析管线：
+NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 调度顺序维护资源代、按表激活与发布快照。[单槽解析器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootResolver.java) 负责以下裁决。
 
-1. **Phase 0（外层条件与表域收窄）**：由 `NeoForgeLootOuterConditions` 与独立条件语义管线 `NeoForgeLootConditionSemantics`（含官方 `ModConfigs`/`ModConfigSpec` 只读配置查询 `NeoForgeLootConfig`）解析 `LootModifier` 基类外层条件，先求 `TableScope` 并裁剪不命中当前追踪闭包的修改器；`IGlobalLootModifier` 自定义实现未继承该基类时没有可统一读取的外层条件数组；`NeoForgeLootCodec` 仅在后续层级实际读取字段时惰性编码一次并在当前代次内复用。
-2. **Tier 0（内置直读）**：`NeoForgeLootBuiltins` 通过 `table()` 建模 NeoForge 原生 `AddTableLootModifier`。本模组修改器通过 `NeoForgeLootRuleSource` 提供同一 `RuleBranch` 模型。
-3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方。由提供方签发条件语义与动态状态依赖；条件试探要求显式契约和服务端信任名单。
-4. **Tier 2（Codec 类型模板）**：`NeoForgeLootTypeTemplates` 加载 `loot_modifier_types` Schema v1 模板，按字段契约与条件分派产出复用领域模型。
-5. **Tier 3（实例声明与叠加层）**：`LootRuleDeclarations`（协同 `LootRuleV5Parser`、`LootRuleDocument`、`LootConditionCombiner` 与 `LootDeclaredEffects`）单次扫描 `loot_modifier_rules` Schema v5，`standalone` 独立定义完整领域语义，`overlay` 叠加补充外层条件绑定、场景假设或开放候选。
-6. **Tier 4（最小爆炸半径回退）**：其余活跃修改器落为保留外层表域的 `OpaqueEffect`，将不确定性收束至命中表域内。
+- **Phase 0** 读取 `LootModifier` 的外层合取条件，用活跃表域裁剪槽位，保留潜在表域用于状态监听。直接实现 `IGlobalLootModifier` 的实例没有统一的外层数组。
+- **基础规则** 依次尝试 Tier 0 内置直读、Tier 1 修改器 SPI、Tier 2 类型模板、Tier 3 实例独立声明与 Tier 4 不透明回退。SPI 在外部显式注册、ServiceLoader 发现、内置兜底各层先筛后裁，保留逐候选诊断。
+- **叠加与个人态** 选定基础规则后应用实例 overlay。个人态 SPI 独立绑定，最多回落到修改器 SPI 命中的来源层。
+- **按需编码** 仅在提供方、模板或声明读取 Codec 字段、不透明回退需要黑箱摘要或执行 inspect、export-draft 时编码。一次解析或诊断共享一次编码。常驻快照仅保留元数据与已产生的摘要。
 
-不透明效果保留参考基线概率与实机观测。主动试抽要求隔离执行能力，当前平台仅被动采集。[证据边界](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
+NeoForge 对不透明修改器保留参考基线与实机观测，并在隔离条件满足时执行按需黑箱试抽。[证据边界](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
 
-配置刷新采用事件驱动：NeoForge 入口在全部已加载模组的 Mod Event Bus 订阅 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并结合 `DynamicStateToken` 在影响已发布目录的输入实际变化时触发新代次。 [五层管线](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootPipeline.java) · [条件语义](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootConditionSemantics.java) · [实例声明](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootRuleDeclarations.java) · [公开 SPI](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java)
+配置刷新采用事件驱动：NeoForge 入口在全部已加载模组的 Mod Event Bus 订阅 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并结合 `DynamicStateToken` 在影响已发布目录的输入实际变化时触发新代次。 [资源代捕获](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootPipeline.java) · [条件语义](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootConditionSemantics.java) · [实例声明](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootRuleDeclarations.java) · [公开 SPI](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java)
 
 平台捕获模块向 `LootRuleSet` 提供携带纯领域模型 `Domain` 的有序规则。`LootHost` 绑定代表宿主的参数与角色；目录候选、调用位点和概率求值共用同一份 `RuleBranch` / `RuleEffect` 语义，求值按活跃顺序读取每条修改器收到的列表。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
-目录为生效规则直接给出的固定物品栈保留已量化的触发率与条件。只有物品身份、候选信息或触发仍待运行时确定的路径保留相应的未知状态。 [目录展开](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/injection/DeclaredInjectionExpansion.java)
+[`ModifierProjection`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/ModifierProjection.java) 从同一生效分支生成直接物品、加权票位、开放候选与子表入口，分别保留触发、列表合并方式和可读性。精确随机触发直接生成路径说明，子调用沿途继承条件与完成度资格。 [目录展开](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/injection/DeclaredInjectionExpansion.java)
 
 精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
@@ -216,7 +214,7 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部
 - **新增战利品条件 / 场景控制类型**：在 `ModLootConditions` 注册类型，并在 `LootConditionHandlers` 统一登记描述器、能力标识与所需上下文参数；需受代表场景控制的叶子条件须登记 `SCENARIO` 能力并在生效规则的编译中读取场景赋值。
 - **新增函数描述或预览**：在 `LootFunctionHandlers` 注册 `LootFunctionDescription` 与可选 `LootFunctionPreview`，通过 `withSemantics` 提供类型化策略，并在 `en_us.json` / `zh_cn.json` 同步 `function.*` 键（详见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)）。
 - **新增模拟参数旋钮（四处同步扩展）**：`ScenarioParams` 加字段 → `SimulationInputKey.of` 按固定顺序编码 → `SimulationConstraintCatalog.resolve` 加校验 → `SimulationProfile` 加 `withXxx` 并在 `ScenarioParams.applyTo` 套用。
-- **新增第三方 GLM 或自定义条件联动**：优先通过 `loot_modifier_types`（Schema v1）、`loot_modifier_rules`（Schema v5）或 `loot_condition_descriptions`（Schema v2）数据包声明；需读取外部模组公开配置或非 Codec 状态时实现 `LootModifierSemanticsProvider` / `LootConditionSemanticsProvider` 并经 `LootSemanticsRegistry` 注册；管理员可使用 `/usb journal catalog glm profile | inspect | export-draft` 采样真实运行期行为并向 `config/unsuspiciousblock/glm_drafts/` 导出待审校草案。 [规则数据包与 SPI](../../api/loot-rule-declarations.md)
+- **新增第三方 GLM 或自定义条件联动**：优先通过 `loot_modifier_types`（Schema v1）、`loot_modifier_rules`（Schema v6）或 `loot_condition_descriptions`（Schema v1–v3）数据包声明；需读取外部模组公开配置或非 Codec 状态时实现 `LootModifierSemanticsProvider` / `LootConditionSemanticsProvider` 并经 `LootSemanticsRegistry` 注册；管理员可使用 `/usb journal catalog glm profile | inspect | export-draft` 采样真实运行期行为并向 `config/unsuspiciousblock/glm_drafts/` 导出待审校草案。 [规则数据包与 SPI](../../api/loot-rule-declarations.md)
 - **调整平台注入器或开发调试表**：Fabric 端实现 `ArchaeologyLootInjector` 并在初始化注册；开发核对表放入 `archaeology/debug/` 并通过 `LootDebugMode` 开关验证。
 
 ## 9. 约束与陷阱

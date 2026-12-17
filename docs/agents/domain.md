@@ -30,4 +30,5 @@ Issue 标题、重构建议、问题假设及其他输出中的领域概念，�
 - [0004 服务端概率缓存收束为单层精简结果缓存](../adr/0004-single-layer-probability-result-cache.md)
 - [0006 开发期性能剖析与生产日志采用启动期硬布尔开关隔离](../adr/0006-hard-flag-isolation-for-profiling-logs.md)
 - [0007 第三方战利品注入采用三层递进求值与统计自适应黑箱试抽](../adr/0007-tiered-evaluation-and-adaptive-blackbox-probing.md)
-- [0008 核心求值引擎保持通用中立，平台层允许少数头部模组可选只读软联动 SPI](../adr/0008-isolated-readonly-spi-for-major-mods.md)
+- [0008 核心求值引擎保持通用中立，平台层保留公开只读 SPI 与三层来源裁决](../adr/0008-isolated-readonly-spi-for-major-mods.md)
+- [0009 第三方战利品注入解析采用深模块边界、按需惰性编码与单现役规范声明](../adr/0009-third-party-loot-parsing-architecture-boundaries.md)
