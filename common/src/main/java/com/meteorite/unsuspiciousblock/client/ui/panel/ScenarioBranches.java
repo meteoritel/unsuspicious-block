@@ -14,6 +14,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
@@ -152,7 +153,11 @@ final class ScenarioBranches {
     }
 
     private static List<ConditionIdentity> identities(List<LootConditionInfo> conditions) {
-        return conditions.stream().map(LootConditionInfo::identity).toList();
+        // 逐物品的恒真配置开关不区分卡片，其他不可读条件仍需按原始身份区分。
+        return conditions.stream()
+                .filter(condition -> !ProbabilityFormat.isTrivialConfigCondition(condition))
+                .map(LootConditionInfo::identity)
+                .toList();
     }
 
     static boolean isSingleCollapsibleBranch(Group group, int constraints) {
