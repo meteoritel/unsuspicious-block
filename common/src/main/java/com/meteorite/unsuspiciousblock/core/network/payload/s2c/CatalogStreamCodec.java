@@ -382,6 +382,7 @@ public final class CatalogStreamCodec {
         buf.writeEnum(delta.evaluationStatus());
         buf.writeBoolean(delta.possibleUnlisted());
         buf.writeBoolean(delta.excludedEntries());
+        buf.writeBoolean(delta.missingProbeSite());
         section(profile, Section.HEADER, start);
         start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(delta.items().size());
@@ -448,6 +449,7 @@ public final class CatalogStreamCodec {
         var status = buf.readEnum(EvaluationStatus.class);
         boolean possibleUnlisted = buf.readBoolean();
         boolean excludedEntries = buf.readBoolean();
+        boolean missingProbeSite = buf.readBoolean();
         var items = new LinkedHashMap<LootResultSignature, ItemReading>();
         int count = readCount(buf);
         for (int i = 0; i < count; i++) {
@@ -478,7 +480,7 @@ public final class CatalogStreamCodec {
         var identities = new LinkedHashMap<ResourceLocation, Probability>();
         count = readCount(buf);
         for (int i = 0; i < count; i++) identities.put(buf.readResourceLocation(), readProbability(buf));
-        return new ScenarioMeasurementDelta(status, possibleUnlisted, excludedEntries, items, children, groups, identities,
+        return new ScenarioMeasurementDelta(status, possibleUnlisted, excludedEntries, missingProbeSite, items, children, groups, identities,
                 readObservationCauses(buf), RemovalCodec.read(buf, items.keySet().stream().map(LootResultSignature::toStoredKey).toList()));
     }
 

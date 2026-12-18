@@ -1,17 +1,14 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import java.util.function.Supplier;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.storage.loot.LootContext;
-import java.util.Set;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingSettings;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance.Tier;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.mixin.loottable.LoadedLootChunkAccess;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
@@ -20,18 +17,24 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.RandomSource;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** 平台单步试抽使用的场景快照、合成工具与输入栈。 */
 public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, ResourceLocation table, Site site, int draw,
@@ -49,9 +52,24 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     public static final class Session {
         private final ChildCallTrace calls = new ChildCallTrace();
         private final Predicate<ResourceLocation> allowed;
+        private final LootTableSourceSnapshot sources;
+        private final SimulationProfile profile;
+        private final Set<ItemStack> pendingMaps;
 
-        Session(Predicate<ResourceLocation> allowed) {
+        Session(Predicate<ResourceLocation> allowed, LootTableSourceSnapshot sources, SimulationProfile profile,
+                Set<ItemStack> pendingMaps) {
             this.allowed = allowed;
+            this.sources = sources;
+            this.profile = profile;
+            this.pendingMaps = pendingMaps;
+        }
+
+        ItemStack explorationMap(ExplorationMapFunction map, ItemStack stack, LootContext context) {
+            if (!stack.is(Items.MAP)) return stack;
+            boolean origin = context.hasParam(LootContextParams.ORIGIN);
+            Boolean located = LootNativeFunctions.mapLocation(map, origin, context.getLevel(), sources, profile);
+            if (located == null) pendingMaps.add(stack);
+            return Boolean.TRUE.equals(located) ? new ItemStack(Items.FILLED_MAP) : stack;
         }
 
         /** FULL 嵌套调度同样服从试抽黑名单与熔断。 */
@@ -98,24 +116,11 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     /** 请求位置只携带维度与坐标。同步状态在服务端捕获时签发。 */
     public record Position(ResourceKey<Level> dimension, Vec3 coordinates) {}
 
-    /** 同代后续请求只预登记候选，独立分配分母和随机流。 */
-    public record Batch(int index, Set<LootResultSignature> candidates) {
-        public Batch {
-            candidates = Set.copyOf(candidates);
-        }
-    }
-
     /** 当前场景允许执行的有序修改器、试抽原点与回放群系。 */
-    public record Target(Site site, List<LootModifierRule> modifiers, SiteKey key, List<Holder<Biome>> replayBiomes, Batch batch) {
+    public record Target(Site site, List<LootModifierRule> modifiers, SiteKey key, List<Holder<Biome>> replayBiomes) {
         public Target {
             modifiers = List.copyOf(modifiers);
             replayBiomes = List.copyOf(replayBiomes);
-        }
-
-        /** 使用上批发现初始化一次独立确认。 */
-        public Target nextBatch(BlackboxLootEvidence previous) {
-            var next = new Batch(previous.batch().index() + 1, previous.discoveries());
-            return new Target(site, modifiers, key, replayBiomes, next);
         }
 
         /** 玩家主动绑定了实时位置时，本次试抽只使用当代内存。 */
@@ -150,12 +155,17 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         }
     }
 
+    /** 仅符合试抽准入条件的请求会因目标区块未加载而缺少站点。 */
+    public record Binding(@Nullable Target target, boolean missingSite) {
+        public static final Binding NONE = new Binding(null, false);
+    }
+
     /** 签发受不透明修改器影响的按需场景。 */
-    public static @Nullable Target target(MinecraftServer server, SimulationConstraintCatalog catalog,
+    public static Binding bind(MinecraftServer server, SimulationConstraintCatalog catalog,
                                           LootInvocationPlan plan, LootTrackingSettings settings,
                                           Position request, @Nullable Position synced, Predicate<ResourceLocation> fused) {
         if (!settings.blackboxProbingEnabled() || Services.PLATFORM.isolatedLootReplay().isEmpty()) {
-            return null;
+            return Binding.NONE;
         }
         var modifiers = plan.modifiers().stream()
                 .filter(rule -> rule.domain().provenance().tier() == Tier.OPAQUE_FALLBACK)
@@ -163,18 +173,18 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
                 .toList();
         if (modifiers.isEmpty() || modifiers.stream().anyMatch(rule ->
                 !settings.allowsBlackboxProbe(rule.id()) || fused.test(rule.id()))) {
-            return null;
+            return Binding.NONE;
         }
         var site = resolveSite(server, plan.address().tableId(), catalog, plan.input(), request, synced);
         if (site == null) {
-            return null;
+            return new Binding(null, true);
         }
         var replayBiomes = site.biomes().isEmpty()
                 ? List.of(site.level.getBiome(BlockPos.containing(site.origin()))) : site.biomes();
         var biomeIds = replayBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
         var ids = modifiers.stream().map(LootModifierRule::id).toList();
         var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids);
-        return new Target(site, modifiers, key, replayBiomes, new Batch(0, Set.of()));
+        return new Binding(new Target(site, modifiers, key, replayBiomes), false);
     }
 
     private static @Nullable Site resolveSite(MinecraftServer server, ResourceLocation table,

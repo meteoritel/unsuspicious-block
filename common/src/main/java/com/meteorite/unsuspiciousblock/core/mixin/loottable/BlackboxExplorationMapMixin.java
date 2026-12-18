@@ -16,7 +16,7 @@ public abstract class BlackboxExplorationMapMixin {
     private void unsuspiciousblock$skipStructureLookup(ItemStack stack, LootContext context,
                                                       CallbackInfoReturnable<ItemStack> cir) {
         if (BlackboxLootScope.active()) {
-            cir.setReturnValue(stack);
+            cir.setReturnValue(BlackboxLootScope.explorationMap((ExplorationMapFunction) (Object) this, stack, context));
         }
     }
 }

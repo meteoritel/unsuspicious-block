@@ -115,7 +115,9 @@ public final class LootRuntimeObservationStore {
             String owner = Objects.requireNonNull(signature.similarInjectionSource());
             String key = signature.toStoredKey();
             signatures.putIfAbsent(key, signature);
-            inline.putIfAbsent(key, List.of(owner));
+            if (!base.discoveredChildSources().containsKey(key)) {
+                inline.putIfAbsent(key, List.of(owner));
+            }
             items.merge(key, Probability.Witness.INSTANCE, LootRuntimeObservationStore::fillUnknown);
             groups.merge(owner, Probability.Witness.INSTANCE, LootRuntimeObservationStore::fillUnknown);
         }
@@ -125,7 +127,7 @@ public final class LootRuntimeObservationStore {
     }
 
     private static Probability.Evidence fillUnknown(Probability.Evidence current, Probability.Evidence witness) {
-        return current instanceof Probability.Unknown ? witness : current;
+        return current.primaryReading() instanceof Probability.Unknown || current.isZeroHit() ? witness : current;
     }
 
     /** 目录发布时按真实入口核对结构，避免跨代次复用旧见证。 */

@@ -152,6 +152,10 @@ public final class ScenarioPanel implements UiInputContainer {
         boolean showMods = !modifiers.isEmpty() || !controlMods.isEmpty() || !sources.summaries().isEmpty();
         var projectionCoverage = presentation.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
+        boolean missingSite = result != null && result.missingProbeSite();
+        if (missingSite) {
+            projectionHints.add(text("modifiers.no_loaded_chunk").copy().withStyle(TooltipBuilder.HINT));
+        }
         if (presentation.possibleUnlisted()) {
             projectionHints.add(text("projection.runtime_outputs").copy().withStyle(TooltipBuilder.HINT));
         }
@@ -238,8 +242,10 @@ public final class ScenarioPanel implements UiInputContainer {
         }
 
         if (showMods) {
-            var description = List.<Component>of(text("mods_count", owners.size()).copy().withStyle(TooltipBuilder.TITLE),
-                    text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
+            var description = new ArrayList<Component>();
+            description.add(text("mods_count", owners.size()).copy().withStyle(TooltipBuilder.TITLE));
+            description.add(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
+            if (missingSite) description.add(text("modifiers.no_loaded_chunk").copy().withStyle(TooltipBuilder.HINT));
             var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, rowY, modsWidth);
             button.configure(font, mods, null, description, openModifiers);
             button.setAccessibleName(text("mods_count", owners.size()).copy().append(" · ").append(text("modifiers.open_hint")));

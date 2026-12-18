@@ -306,7 +306,7 @@ public final class ArchaeologyJournalServerCatalog {
                     Constants.LOG_TAG, traceId, path, generation.generation(), hits);
         }
         for (var watcher : generation.watchers(bound).entrySet()) {
-            var input = watcher.getValue();
+            var input = watcher.getValue().input();
             var playerId = watcher.getKey();
             var player = server.getPlayerList().getPlayer(playerId);
             if (player == null) {
@@ -322,7 +322,8 @@ public final class ArchaeologyJournalServerCatalog {
                 }
                 var watched = generation.watchedMeasurement(playerId, bound, input, reading);
                 CatalogSimulationDelivery.deliverObservation(player,
-                        scenarioResult(generation, bound, input, watched, EvaluationStatus.COMPLETE), traceId);
+                        scenarioResult(generation, bound, input, watched, EvaluationStatus.COMPLETE,
+                                watcher.getValue().missingSite()), traceId);
             }
         }
     }
@@ -1180,7 +1181,8 @@ public final class ArchaeologyJournalServerCatalog {
             if (evidence == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
             reading = evidence.apply(reading);
         }
-        var selected = fetchSelected ? scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE) : null;
+        var selected = fetchSelected ? scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE,
+                request.binding().missingSite()) : null;
         return new CachedStatus(CacheOutcome.HIT, input.key(), selected);
     }
 
@@ -1217,7 +1219,8 @@ public final class ArchaeologyJournalServerCatalog {
         var blackbox = generation.blackboxEvidence(player.server, request);
         if (reading != null && (request.probe() == null || blackbox != null)) {
             var display = blackbox == null ? reading : blackbox.apply(reading);
-            return cacheHit(generation, bound, input, display);
+            return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input, scenarioResult(generation, bound, input,
+                    display, EvaluationStatus.COMPLETE, request.binding().missingSite()));
         }
         var worker = LootProbabilitySimulationWorker.get();
         if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
@@ -1230,12 +1233,6 @@ public final class ArchaeologyJournalServerCatalog {
             case REJECTED_QUEUE_FULL -> new OnDemandResult(OnDemandOutcome.REJECTED_QUEUE_FULL, input);
             case PLAYER_LIMIT -> new OnDemandResult(OnDemandOutcome.PLAYER_LIMIT, input);
         };
-    }
-
-    private static OnDemandResult cacheHit(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
-                                          SimulationInput input, SimulationMeasurement reading) {
-        return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
-                scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
     }
 
     private static SimulationRequest simulationRequest(
@@ -1264,6 +1261,13 @@ public final class ArchaeologyJournalServerCatalog {
         };
     }
 
+    /** 排队期间其他请求可能已完成同一场景的试抽，只复查本代内存。 */
+    public static @Nullable BlackboxLootEvidence rememberedProbe(SimulationRequest request) {
+        var generation = currentGeneration();
+        if (generation == null || generation.generation() != request.generation()) return null;
+        return generation.rememberedProbe(request);
+    }
+
     /** 子表沿已签发路径求值，复用本抽宿主的场景、世界选择与输入。 */
     public static SimulationRequest childRequest(SimulationRequest parent, LootInvocationAddress address) {
         var generation = Objects.requireNonNull(currentGeneration());
@@ -1287,13 +1291,11 @@ public final class ArchaeologyJournalServerCatalog {
         }
         var ruleInputs = generation.ruleInputs();
         var worker = LootProbabilitySimulationWorker.get();
-        var probe = requester == null || worker == null ? null : BlackboxLootTrial.target(requester.server, bound.constraints(), plan,
+        var probe = requester == null || worker == null ? BlackboxLootTrial.Binding.NONE
+                : BlackboxLootTrial.bind(requester.server, bound.constraints(), plan,
                 ServerLootTableConfigManager.effectiveSettings(), requestPosition(requester),
                 generation.syncedPosition(requester.getUUID(), ref, input), worker::isFused);
         var enchantments = LootEnchantmentInputs.capture(plan, ruleInputs);
-        if (probe != null) {
-            probe = generation.prepareBatch(probe, ref.address(), input, enchantments);
-        }
         return new SimulationRequest(ref, bound.planningTable(), generation.topology().view(ref.address().tableId()),
                 plan, groups, ruleInputs, generation.conditionTrials(), player, ticket,
                 personalRevision == 0 && generation.isDefaultBaseline(bound, input), enchantments, null, probe, personalRevision);
@@ -1498,7 +1500,7 @@ public final class ArchaeologyJournalServerCatalog {
     /** 只在通过代次及输入验证后接收当前场景的隔离试抽证据。 */
     public static SubmissionResult commitSimulated(SimResult result, CatalogSimulationSubmission submission,
                                                     MinecraftServer server, @Nullable BlackboxLootEvidence blackbox,
-                                                    boolean converged) {
+                                                    boolean captured) {
         var request = submission.request();
         if (!submission.claim()) return submissionResult(SubmissionOutcome.DUPLICATE, submission, null);
         CatalogGeneration generation = currentGeneration();
@@ -1548,17 +1550,18 @@ public final class ArchaeologyJournalServerCatalog {
         }
         if (!result.complete()) {
             return submissionResult(SubmissionOutcome.COMMITTED, submission,
-                    scenarioResult(generation, bound, input, result.measurement(), EvaluationStatus.PENDING));
+                    scenarioResult(generation, bound, input, result.measurement(), EvaluationStatus.PENDING,
+                            request.binding().missingSite()));
         }
         var reading = generation.recordMeasurement(request, result.measurement(), bound.constraints().baselineInput());
         if (submission.publishesBaseline()) generation.publishSimulated(bound, request, reading);
         if (blackbox != null) {
-            generation.recordBlackboxEvidence(server, request, blackbox, converged);
+            generation.recordBlackboxEvidence(server, request, blackbox, captured);
             reading = blackbox.apply(reading);
         }
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
         return submissionResult(SubmissionOutcome.COMMITTED, submission,
-                scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
+                scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE, request.binding().missingSite()));
     }
 
     /** 同步清除已熔断修改器的试抽证据，并刷新仍在查阅受影响场景的玩家。 */
@@ -1576,7 +1579,7 @@ public final class ArchaeologyJournalServerCatalog {
             if (bound == null) return;
             var reading = generation.watchedReading(playerId);
             if (reading != null) CatalogSimulationDelivery.deliverObservation(player,
-                    scenarioResult(generation, bound, watch.input(), reading, EvaluationStatus.COMPLETE));
+                    scenarioResult(generation, bound, watch.input(), reading, EvaluationStatus.COMPLETE, false));
         });
     }
 
@@ -1597,8 +1600,10 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     private static ScenarioResult scenarioResult(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
-                                                 SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
-        return new ScenarioResult(bound.ref(), input.key(), generation.delta(bound, input, reading, status), 0L);
+                                                 SimulationInput input, SimulationMeasurement reading, EvaluationStatus status,
+                                                 boolean missingSite) {
+        var delta = generation.delta(bound, input, reading, status);
+        return new ScenarioResult(bound.ref(), input.key(), missingSite ? delta.withoutProbeSite() : delta, 0L);
     }
 
     /**

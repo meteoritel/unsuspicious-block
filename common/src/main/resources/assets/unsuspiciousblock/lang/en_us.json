@@ -1092,6 +1092,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.heading": "Mod Integrations",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.heading_hint": "Mod rules that may alter drops for this table",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.open_hint": "View how mods affect drops",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.no_loaded_chunk": "No loaded chunk is available in the target dimension. Only baseline chances are shown for mod effects.",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_chance": "Declared chance %s in %s · %s · branch %s · rule %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_weight": "%s · entry weight %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.source_unknown": "External rule",

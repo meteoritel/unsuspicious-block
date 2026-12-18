@@ -72,12 +72,16 @@ public final class CatalogDisplayDerivation {
             var hints = item.signature().similarInjectionSource() != null || inactive
                     || !shouldSuggest(pathsComplete, applicable, evidence)
                     ? List.<PathHint>of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
-            var probability = inactive ? new Probability.Excluded() : display(evidence, hints);
+            String owner = item.signature().similarInjectionSource();
+            boolean disabled = owner != null && input.disabledMods().contains(owner);
+            var probability = inactive || disabled ? new Probability.Excluded() : display(evidence, hints);
             items.put(item.signature(), itemReading(reading, key, probability, hints, null));
         }
         var published = catalog.items().stream().map(ItemDefinition::signature).collect(Collectors.toSet());
         remaining.forEach((key, signature) -> {
-            var probability = display(reading.itemProbabilities().get(key), List.of());
+            String owner = signature.similarInjectionSource();
+            var probability = owner != null && input.disabledMods().contains(owner)
+                    ? new Probability.Excluded() : display(reading.itemProbabilities().get(key), List.of());
             Discovery discovery = null;
             if (!published.contains(signature)) {
                 var item = LootTableCatalog.buildDiscoveredDefinition(signature, probability,
@@ -109,9 +113,10 @@ public final class CatalogDisplayDerivation {
             }
         }
         CatalogProjection.sourceGroups(List.copyOf(groupedCandidates.values())).keySet().forEach(source ->
-                groups.put(source, display(reading.groupProbabilities().get(source), List.of())));
+                groups.put(source, input.disabledMods().contains(source) ? new Probability.Excluded()
+                        : display(reading.groupProbabilities().get(source), List.of())));
         return new ScenarioMeasurementDelta(status, reading.possibleUnlisted() || status == EvaluationStatus.PENDING && scope.possibleUnlisted(),
-                reading.excludedEntries(), items, children, groups, new LinkedHashMap<>(reading.identityProbabilities()), reading.causes(), reading.removals());
+                reading.excludedEntries(), false, items, children, groups, new LinkedHashMap<>(reading.identityProbabilities()), reading.causes(), reading.removals());
     }
 
     private static boolean shouldSuggest(boolean pathsComplete, boolean applicable, @Nullable Probability.Evidence evidence) {

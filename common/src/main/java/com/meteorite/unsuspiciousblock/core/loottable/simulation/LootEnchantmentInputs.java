@@ -17,9 +17,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /** 单次场景测量中实际可读取的工具附魔等级。 */
-public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @Nullable UUID requestId) {
-    private static final int MAX_TABLE_CALLS = 256;
-    private static final LootEnchantmentInputs NONE = new LootEnchantmentInputs(Map.of(), null);
+public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @Nullable UUID requestId, boolean complete) {
+    private static final LootEnchantmentInputs NONE = new LootEnchantmentInputs(Map.of(), null, true);
 
     public LootEnchantmentInputs {
         levels = Map.copyOf(levels);
@@ -31,7 +30,7 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
         var dependencies = dependencies(plan, rules);
         var tool = plan.scenario().profile().tool();
         var levels = new LinkedHashMap<Holder<Enchantment>, Integer>();
-        boolean complete = dependencies.complete();
+        boolean complete = true;
         for (var enchantment : dependencies.enchantments()) {
             if (System.nanoTime() >= deadline) {
                 complete = false;
@@ -46,15 +45,15 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
             }
         }
         if (complete && !dependencies.stackDependent()) {
-            return levels.isEmpty() ? NONE : new LootEnchantmentInputs(levels, null);
+            return levels.isEmpty() ? NONE : new LootEnchantmentInputs(levels, null, true);
         }
-        return new LootEnchantmentInputs(levels, UUID.randomUUID());
+        return new LootEnchantmentInputs(levels, UUID.randomUUID(), complete);
     }
 
     /** 描述调用时判断场景是否需要重新读取平台事实。 */
     public static boolean needsRefresh(LootInvocationPlan plan, LootProbabilitySimulationWorker.RuleInputs rules) {
         var dependencies = dependencies(plan, rules);
-        return !dependencies.complete() || dependencies.stackDependent() || !dependencies.enchantments().isEmpty();
+        return dependencies.stackDependent() || !dependencies.enchantments().isEmpty();
     }
 
     private static Dependencies dependencies(LootInvocationPlan plan, LootProbabilitySimulationWorker.RuleInputs rules) {
@@ -64,17 +63,12 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
         var address = plan.address();
         pending.add(new Call(address.tableId(), address.mode().runsModifiers() ? plan.modifierTable() : null,
                 plan.host().toolFact() == Fact.PRESENT));
-        boolean complete = true;
         boolean stackDependent = false;
         var disabledMods = Set.copyOf(plan.input().disabledMods());
         while (!pending.isEmpty()) {
             var call = pending.removeFirst();
             if (!visited.add(call)) {
                 continue;
-            }
-            if (visited.size() > MAX_TABLE_CALLS) {
-                complete = false;
-                break;
             }
             var tableInputs = rules.tables().enchantmentDependencies(call.table());
             stackDependent |= tableInputs.stackDependent();
@@ -88,7 +82,7 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
             }
         }
 
-        return new Dependencies(enchantments, complete, stackDependent);
+        return new Dependencies(enchantments, stackDependent);
     }
 
     private static void addModifierCalls(LootRuleSet rules, Call parent, Set<String> disabledMods,
@@ -120,7 +114,7 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
         return requestId != null;
     }
 
-    private record Dependencies(Set<Holder<Enchantment>> enchantments, boolean complete, boolean stackDependent) {}
+    private record Dependencies(Set<Holder<Enchantment>> enchantments, boolean stackDependent) {}
 
     private record Call(ResourceLocation table, @Nullable ResourceLocation modifierQuery, boolean readsTool) {}
 }

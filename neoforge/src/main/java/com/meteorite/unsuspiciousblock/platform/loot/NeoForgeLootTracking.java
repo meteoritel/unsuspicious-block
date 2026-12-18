@@ -147,7 +147,7 @@ public final class NeoForgeLootTracking {
 
         List<ResourceLocation> path = new ArrayList<>(parent.path);
         path.add(table);
-        String owner = blackBoxSource(parent, caller.step, context, table);
+        String owner = blackBoxSource(parent, caller.step, caller.context, table);
         if (child != null) {
             child = child.withBlackBoxSource(owner);
         }
@@ -393,7 +393,7 @@ public final class NeoForgeLootTracking {
             return;
         }
         Dispatch caller = roll.dispatch;
-        String owner = blackBoxSource(roll, caller.step, context, table);
+        String owner = blackBoxSource(roll, caller.step, caller.context, table);
         var injection = owner == null ? nativeInjection(roll, caller.step, context, table, false) : null;
         var modifier = caller.step == null ? null : caller.step.modifierId();
         Consumer<ItemStack> classifiedOutput = modifier == null ? output : stack -> {

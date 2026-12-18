@@ -44,7 +44,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePol
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Position;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.SiteKey;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Target;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootConditionTrials;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnchantmentInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
@@ -605,13 +604,11 @@ public final class CatalogGeneration {
         return List.copyOf(captured);
     }
 
-    Target prepareBatch(Target target, LootInvocationAddress address, SimulationInput input,
-                        LootEnchantmentInputs enchantments) {
-        var previous = blackboxEvidence.get(new ProbeScenario(address, input, target.key(), enchantments));
-        if (previous == null || previous.batch().reusable()) {
-            return target;
-        }
-        return target.nextBatch(previous);
+    @Nullable BlackboxLootEvidence rememberedProbe(SimulationRequest request) {
+        var evidence = blackboxEvidence.get(ProbeScenario.from(request));
+        if (evidence == null || !evidence.batch().reusable()) return null;
+        evidence.logResult(request, "memory");
+        return evidence;
     }
 
     @Nullable BlackboxLootEvidence blackboxEvidence(MinecraftServer server, SimulationRequest request) {
@@ -619,11 +616,8 @@ public final class CatalogGeneration {
         if (target == null) {
             return null;
         }
-        var scenario = ProbeScenario.from(request);
-        var remembered = blackboxEvidence.get(scenario);
-        if (remembered != null) {
-            return remembered.batch().reusable() ? remembered : null;
-        }
+        var remembered = rememberedProbe(request);
+        if (remembered != null) return remembered;
         var fingerprint = MeasurementInputs.probeInputs(simulationLevel(), request);
         if (fingerprint == null) {
             return null;
@@ -632,7 +626,8 @@ public final class CatalogGeneration {
         if (evidence == null || hasDifferentModifiers(evidence, target.key())) {
             return null;
         }
-        rememberBlackboxEvidence(scenario, evidence);
+        rememberBlackboxEvidence(ProbeScenario.from(request), evidence);
+        evidence.logResult(request, "disk");
         var worker = LootProbabilitySimulationWorker.get();
         if (worker != null) {
             worker.recordBlackboxHit(generation());
@@ -640,14 +635,14 @@ public final class CatalogGeneration {
         return evidence;
     }
 
-    void recordBlackboxEvidence(MinecraftServer server, SimulationRequest request, BlackboxLootEvidence evidence, boolean converged) {
+    void recordBlackboxEvidence(MinecraftServer server, SimulationRequest request, BlackboxLootEvidence evidence, boolean captured) {
         var target = Objects.requireNonNull(request.probe());
         if (hasDifferentModifiers(evidence, target.key())) {
             // 当前任务中的熔断已清除旧证据，随后签发的目标会排除该修改器。
             return;
         }
         rememberBlackboxEvidence(ProbeScenario.from(request), evidence);
-        if (converged) {
+        if (captured && evidence.batch().reusable() && evidence.batch().fullCoverage()) {
             var fingerprint = MeasurementInputs.probeInputs(simulationLevel(), request);
             if (fingerprint != null) {
                 BlackboxLootData.get(server).put(fingerprint.fingerprint(evidence.dependencies()), evidence);
@@ -701,6 +696,13 @@ public final class CatalogGeneration {
 
     private record ProbeScenario(LootInvocationAddress address, SimulationInput input, SiteKey site,
                                  LootEnchantmentInputs enchantments) {
+        private ProbeScenario {
+            // 中间栈在普通回放中逐请求读取，同代试抽只依赖完整捕获的有效等级。
+            if (enchantments.complete() && enchantments.requestScoped()) {
+                enchantments = new LootEnchantmentInputs(enchantments.levels(), null, true);
+            }
+        }
+
         private static ProbeScenario from(SimulationRequest request) {
             return new ProbeScenario(request.ref().address(), request.input(), Objects.requireNonNull(request.probe()).key(),
                     request.enchantments());
@@ -710,13 +712,14 @@ public final class CatalogGeneration {
     void watch(UUID player, SimulationRequest request) {
         var probe = request.probe();
         var site = probe == null ? null : probe.key();
-        observationWatches.put(player, new ObservationWatch(request.ref(), request.input(), site, request.enchantments()));
+        observationWatches.put(player, new ObservationWatch(request.ref(), request.input(), site,
+                request.enchantments(), request.binding().missingSite()));
     }
 
-    Map<UUID, SimulationInput> watchers(BoundInvocation bound) {
-        var watchers = new LinkedHashMap<UUID, SimulationInput>();
+    Map<UUID, ObservationWatch> watchers(BoundInvocation bound) {
+        var watchers = new LinkedHashMap<UUID, ObservationWatch>();
         observationWatches.forEach((player, watch) -> {
-            if (watch.ref().equals(bound.ref())) watchers.put(player, watch.input());
+            if (watch.ref().equals(bound.ref())) watchers.put(player, watch);
         });
         return watchers;
     }
@@ -740,7 +743,7 @@ public final class CatalogGeneration {
     }
 
     record ObservationWatch(LootInvocationRef ref, SimulationInput input, @Nullable SiteKey site,
-                            LootEnchantmentInputs enchantments) {}
+                            LootEnchantmentInputs enchantments, boolean missingSite) {}
 
     @Nullable SimulationMeasurement restoreMeasurement(MeasurementFingerprint fingerprint, BoundInvocation bound,
                                                       SimulationRequest request) {

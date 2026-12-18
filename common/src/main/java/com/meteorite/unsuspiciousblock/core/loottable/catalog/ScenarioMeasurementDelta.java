@@ -17,6 +17,7 @@ import java.util.ArrayList;
 
 /** 一个已签发输入的动态读数，按稳定静态键与目录详情叠加。 */
 public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolean possibleUnlisted, boolean excludedEntries,
+                                       boolean missingProbeSite,
                                        Map<LootResultSignature, ItemReading> items,
                                        Map<ResourceLocation, ChildReading> children, Map<String, Probability> sourceGroups,
                                        Map<ResourceLocation, Probability> identities, Map<String, List<ObservationCause>> causes,
@@ -85,19 +86,26 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
         });
         var permittedCauses = new LinkedHashMap<>(causes);
         children.keySet().stream().filter(id -> !visible.containsKey(id)).forEach(id -> permittedCauses.remove(id.toString()));
-        return new ScenarioMeasurementDelta(evaluationStatus, possibleUnlisted, excludedEntries, permittedItems,
+        return new ScenarioMeasurementDelta(evaluationStatus, possibleUnlisted, excludedEntries, missingProbeSite, permittedItems,
                 permittedChildren, sourceGroups, identities, permittedCauses, removals);
     }
 
     /** 返回仅更新计算状态后的副本，供客户端将已接收预览升格为终态。 */
     public ScenarioMeasurementDelta withEvaluationStatus(EvaluationStatus status) {
         return status == this.evaluationStatus ? this : new ScenarioMeasurementDelta(
-                status, possibleUnlisted, excludedEntries, items, children, sourceGroups, identities, causes, removals);
+                status, possibleUnlisted, excludedEntries, missingProbeSite, items, children, sourceGroups, identities, causes, removals);
+    }
+
+    /** 站点缺失只影响本次请求的联动提示，共享测量继续保留原始结果。 */
+    public ScenarioMeasurementDelta withoutProbeSite() {
+        return new ScenarioMeasurementDelta(evaluationStatus, possibleUnlisted, excludedEntries, true,
+                items, children, sourceGroups, identities, causes, removals);
     }
 
     /** 比较两份测量的实际内容是否完全一致（忽略计算状态字段）。 */
     public boolean hasSameContent(ScenarioMeasurementDelta other) {
         return possibleUnlisted == other.possibleUnlisted
+                && missingProbeSite == other.missingProbeSite
                 && excludedEntries == other.excludedEntries
                 && items.equals(other.items)
                 && children.equals(other.children)

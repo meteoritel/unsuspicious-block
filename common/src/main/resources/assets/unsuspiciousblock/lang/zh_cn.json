@@ -1092,6 +1092,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.heading": "模组联动",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.heading_hint": "可能改动本表掉落的模组规则",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.open_hint": "查看模组对掉落的影响",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.no_loaded_chunk": "目标维度没有可用的已加载区块，本次联动仅显示参考基线。",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_chance": "声明概率 %s · 数据包 %s · 文件 %s · 分支 %s · 规则 %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_weight": "%s · 条目权重 %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.source_unknown": "外部规则",

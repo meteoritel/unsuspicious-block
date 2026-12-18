@@ -173,7 +173,7 @@ public final class LootProbabilitySimulationWorker {
                                     RuleInputs rules, LootConditionTrials conditionTrials,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
                                     LootEnchantmentInputs enchantments, @Nullable MeasurementFingerprint fingerprint,
-                                    @Nullable BlackboxLootTrial.Target probe, long personalRevision) {
+                                    BlackboxLootTrial.Binding binding, long personalRevision) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
             if (!ref.address().equals(plan.address())) {
@@ -184,7 +184,12 @@ public final class LootProbabilitySimulationWorker {
         /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
         public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
             return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, conditionTrials,
-                    requester, ticket, baseline, enchantments, value, probe, personalRevision);
+                    requester, ticket, baseline, enchantments, value, binding, personalRevision);
+        }
+
+        /** 当前输入具备合法执行站点时返回试抽目标。 */
+        public BlackboxLootTrial.@Nullable Target probe() {
+            return binding.target();
         }
 
         /** 从签发地址取得分片和求值共用的表身份。 */
@@ -197,7 +202,8 @@ public final class LootProbabilitySimulationWorker {
         public SimulationInput input() { return plan.input(); }
 
         private WorkKey dedupKey() {
-            return new WorkKey(ref.generation(), ref.address(), input(), enchantments, probe == null ? null : probe.key(), personalRevision);
+            var site = probe() == null ? null : probe().key();
+            return new WorkKey(ref.generation(), ref.address(), input(), enchantments, site, binding.missingSite(), personalRevision);
         }
     }
 
@@ -206,7 +212,7 @@ public final class LootProbabilitySimulationWorker {
 
     private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input,
                            LootEnchantmentInputs enchantments,
-                           @Nullable SiteKey probe, long personalRevision) {}
+                            @Nullable SiteKey probe, boolean missingSite, long personalRevision) {}
 
     /** 客户端请求与已签发调用引用的配对。 */
     public record SimulationTicket(long requestId, LootInvocationRef ref) {}
@@ -482,6 +488,9 @@ public final class LootProbabilitySimulationWorker {
         LootProbabilitySimulator.SimResult completedResult;
         try {
             if (item.job == null) {
+                if (item.request.probe() != null && item.cachedBlackbox == null) {
+                    item.cachedBlackbox = ArchaeologyJournalServerCatalog.rememberedProbe(item.request);
+                }
                 var output = item.request.probe() != null && item.cachedBlackbox == null ? Output.REPLAY : Output.MEASUREMENT;
                 item.job = new LootProbabilitySimulationJob(level, item.request, item.cachedMeasurement, output);
             }
@@ -504,18 +513,20 @@ public final class LootProbabilitySimulationWorker {
                     if (item.children == null) item.children = new ChildSolutions(item.request);
                     if (!item.children.advance(level, deadlineNanos)) return false;
                     item.probe = new BlackboxLootProbe(item.request, target, item.job.probePrograms(),
-                            completedResult.measurement(), item.job.completeCapture(), item.children.solved,
+                            completedResult.measurement(), item.children.solved,
                             fusedModifiers, id -> {
                         fusedModifiers.add(id);
                         ArchaeologyJournalServerCatalog.invalidateBlackboxEvidence(server, item.request.generation(), id);
                     });
                 }
-                long probeDeadline = Math.min(deadlineNanos, System.nanoTime() + BlackboxLootProbe.TICK_BUDGET_NANOS);
-                if (!item.probe.advance(probeDeadline)) {
-                    boolean discoveries = item.probe.takePreview();
-                    if (discoveries || !item.previewDelivered) {
+                long now = System.nanoTime();
+                if (now >= deadlineNanos) return false;
+                long probeDeadline = Math.min(deadlineNanos, now + BlackboxLootProbe.TICK_BUDGET_NANOS);
+                if (!item.probe.advance(probeDeadline, ++item.probeTicks == WorkItem.PROBE_TICKS)) {
+                    boolean checkpoint = item.probe.takePreview();
+                    if (checkpoint || !item.previewDelivered) {
                         var reading = completedResult.measurement();
-                        if (discoveries) {
+                        if (checkpoint) {
                             reading = item.probe.evidence().apply(reading);
                         }
                         publishPreview(server, item, new LootProbabilitySimulator.SimResult(
@@ -561,11 +572,12 @@ public final class LootProbabilitySimulationWorker {
         CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
         long publishStart = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         var blackbox = item.probe == null ? item.cachedBlackbox : item.probe.evidence();
+        if (item.probe != null) blackbox.logResult(item.request, "simulation");
         if (blackbox != null && blackbox.modifiers().stream().anyMatch(fusedModifiers::contains)) {
             blackbox = null;
         }
-        boolean converged = item.probe != null && blackbox != null && blackbox.batch().reusable() && item.job.completeCapture();
-        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox, converged);
+        boolean captured = item.probe != null && item.job.completeCapture();
+        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox, captured);
         CatalogSimulationDelivery.deliver(server, published, item.deliveredPreviews);
         long finishedNanos = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         SubmissionOutcome outcome = published.outcome();
@@ -580,10 +592,10 @@ public final class LootProbabilitySimulationWorker {
                 item.job.commitMeasurement(submission.publishesBaseline(), result.measurement());
                 this.completedJobs++;
                 if (Constants.LOOT_PROFILE_ENABLED) {
-                    Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
+                    Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={} requests={} probe_ticks={}"
                                     + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={} plan_us={} compile_us={}",
                             item.request.tableId(), item.publication, item.request.input().environment(), item.request.generation(),
-                            item.request.input().key(),
+                            item.request.input().key(), item.requesters.values().stream().map(SimulationTicket::requestId).toList(), item.probeTicks,
                             item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
                             item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
                             item.job.captureMicros(), (finishedNanos - publishStart) / 1_000,
@@ -615,9 +627,11 @@ public final class LootProbabilitySimulationWorker {
      * 可排队并保留续跑任务状态的工作项。
      */
     private static final class WorkItem {
+        private static final int PROBE_TICKS = 40;
+        private int probeTicks;
         private final SimulationRequest request;
         private final @Nullable SimulationMeasurement cachedMeasurement;
-        private final @Nullable BlackboxLootEvidence cachedBlackbox;
+        private @Nullable BlackboxLootEvidence cachedBlackbox;
         private final Map<UUID, SimulationTicket> requesters = new LinkedHashMap<>();
         private final Map<UUID, DeliveredPreview> deliveredPreviews = new HashMap<>();
         private Priority priority;

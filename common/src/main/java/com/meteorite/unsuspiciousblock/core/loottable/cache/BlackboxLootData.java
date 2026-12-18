@@ -1,7 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence.Dependencies;
-import java.util.Set;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.Area;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.ShardFormat;
@@ -174,8 +173,14 @@ public final class BlackboxLootData {
         try {
             var reads = evidence.dependencies();
             buffer.writeBoolean(reads.tool()).writeBoolean(reads.luck()).writeBoolean(reads.biome())
-                    .writeBoolean(reads.origin()).writeBoolean(evidence.mixedBiomes());
-            buffer.writeCollection(evidence.pruned(), FriendlyByteBuf::writeResourceLocation);
+                    .writeBoolean(reads.origin());
+            buffer.writeEnum(evidence.batch().status());
+            buffer.writeVarInt(evidence.batch().draws());
+            buffer.writeVarInt(evidence.childSources().size());
+            evidence.childSources().forEach((key, ids) -> {
+                buffer.writeUtf(key, MAX_TEXT_LENGTH);
+                buffer.writeCollection(ids, FriendlyByteBuf::writeResourceLocation);
+            });
             buffer.writeVarInt(evidence.modifiers().size());
             for (var modifier : evidence.modifiers().stream().sorted().toList()) {
                 buffer.writeUtf(modifier.toString(), MAX_TEXT_LENGTH);
@@ -203,10 +208,19 @@ public final class BlackboxLootData {
         var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
         try {
             var reads = new Dependencies(buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
-            boolean mixed = buffer.readBoolean();
-            var pruned = new LinkedHashSet<ResourceLocation>();
+            var status = buffer.readEnum(BlackboxLootEvidence.Status.class);
+            var batch = new BlackboxLootEvidence.Batch(status, buffer.readVarInt(), true);
+            if (!batch.reusable() || status == BlackboxLootEvidence.Status.NEW_EDGE) {
+                throw new DecoderException("Invalid blackbox completion");
+            }
+            var paths = new LinkedHashMap<String, List<ResourceLocation>>();
             for (int index = 0, count = readCount(buffer); index < count; index++) {
-                pruned.add(buffer.readResourceLocation());
+                String key = buffer.readUtf(MAX_TEXT_LENGTH);
+                var ids = new ArrayList<ResourceLocation>();
+                for (int remaining = readCount(buffer); remaining > 0; remaining--) ids.add(buffer.readResourceLocation());
+                if (ids.isEmpty() || paths.put(key, List.copyOf(ids)) != null) {
+                    throw new DecoderException("Invalid blackbox child sources");
+                }
             }
             var modifiers = new LinkedHashSet<ResourceLocation>();
             for (int index = 0, count = readCount(buffer); index < count; index++) {
@@ -232,7 +246,8 @@ public final class BlackboxLootData {
                 int size = readCount(buffer);
                 var layers = new ArrayList<Probability.Layer>(size);
                 for (int layer = 0; layer < size; layer++) layers.add(LootMeasurementCodec.readLayer(buffer));
-                if (size == 0 || experiments.putIfAbsent(key, layers) != null) {
+                long draws = layers.stream().mapToLong(Probability.Layer::draws).sum();
+                if (draws != batch.draws() || experiments.putIfAbsent(key, layers) != null) {
                     throw new DecoderException("Invalid experiment layers");
                 }
             }
@@ -240,8 +255,7 @@ public final class BlackboxLootData {
             if (buffer.isReadable() || modifiers.isEmpty()) {
                 throw new DecoderException("Invalid blackbox evidence");
             }
-            return new BlackboxLootEvidence(discoveries, modifiers, experiments,
-                    new BlackboxLootEvidence.Batch(0, "COMPLETE", Set.of()), reads, mixed, pruned, children);
+            return new BlackboxLootEvidence(discoveries, modifiers, experiments, batch, reads, paths, children);
         } finally {
             buffer.release();
         }

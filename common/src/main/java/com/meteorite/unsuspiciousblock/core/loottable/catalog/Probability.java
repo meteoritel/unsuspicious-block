@@ -90,7 +90,7 @@ public sealed interface Probability {
         }
     }
 
-    /** 一个代表环境中的独立确认批。prefix 为同一批内前缀已有目标的抽数。 */
+    /** 一个环境层的完整抽次。prefix 为同一层内前缀已有目标的抽数。 */
     record Layer(ResourceLocation biome, int region, int confirmed, int possible, int draws, long quantity,
                  int prefix, int retained, double prefixMass, @Nullable Confidence confidence) {
         public Layer {
@@ -121,7 +121,7 @@ public sealed interface Probability {
         }
     }
 
-    /** 保留解析结论和独立确认批，详情按环境层展示。 */
+    /** 保留解析结论和终表频率，详情按环境层展示。 */
     record Joint(Evidence model, List<Layer> layers, boolean mixedBiomes) implements Evidence {
         public Joint {
             Objects.requireNonNull(model);
@@ -131,10 +131,11 @@ public sealed interface Probability {
             }
         }
 
-        /** 数学结论优先；参考基线与未知项按独立确认层展示估算包络。 */
+        /** 数学结论优先，未命中时保留可用基线。 */
         public Evidence primary() {
             if (!(model instanceof Unknown || model instanceof Baseline)) return model;
             if (layers.stream().allMatch(layer -> layer.possible() == 0)) {
+                if (model instanceof Baseline) return model;
                 return new Sampled(0, layers.stream().mapToInt(Layer::draws).sum(), null);
             }
             double lower = 1;

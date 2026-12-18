@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Call;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Composition;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Reading;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Trigger;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
@@ -149,7 +148,7 @@ public final class LootMeasurementCodec {
         if (layer.confidence() != null) out.writeDouble(layer.confidence().lower()).writeDouble(layer.confidence().upper());
     }
 
-    /** 恢复独立确认批的计数，交由领域类型校验。 */
+    /** 恢复环境层的计数，交由领域类型校验。 */
     public static Probability.Layer readLayer(FriendlyByteBuf in) {
         return new Probability.Layer(in.readResourceLocation(), in.readVarInt(), in.readVarInt(), in.readVarInt(),
                 in.readVarInt(), in.readVarLong(), in.readVarInt(), in.readVarInt(), in.readDouble(),
@@ -163,8 +162,6 @@ public final class LootMeasurementCodec {
             buffer.writeVarInt(trigger.region());
             buffer.writeVarInt(trigger.hits());
             buffer.writeVarInt(trigger.draws());
-            buffer.writeBoolean(trigger.predeclared());
-            buffer.writeDouble(trigger.confidence().lower()).writeDouble(trigger.confidence().upper());
             buffer.writeVarInt(trigger.counts().size());
             trigger.counts().forEach((call, count) -> {
                 buffer.writeResourceLocation(call.modifier());
@@ -177,8 +174,7 @@ public final class LootMeasurementCodec {
         out.writeVarInt(composition.readings().size());
         composition.readings().forEach((key, reading) -> {
             out.writeUtf(key);
-            writeProbability(out, reading.estimate());
-            out.writeDouble(reading.confidence().lower()).writeDouble(reading.confidence().upper());
+            writeProbability(out, reading);
         });
     }
 
@@ -190,8 +186,6 @@ public final class LootMeasurementCodec {
             int region = in.readVarInt();
             int hits = in.readVarInt();
             int draws = in.readVarInt();
-            boolean predeclared = in.readBoolean();
-            var confidence = new Probability.Confidence(in.readDouble(), in.readDouble());
             var vector = new LinkedHashMap<Call, Integer>();
             for (int keys = compositionSize(in); keys > 0; keys--) {
                 var modifier = in.readResourceLocation();
@@ -202,12 +196,12 @@ public final class LootMeasurementCodec {
                     throw new DecoderException("Invalid child call vector");
                 }
             }
-            triggers.add(new Trigger(biome, region, vector, hits, draws, predeclared, confidence));
+            triggers.add(new Trigger(biome, region, vector, hits, draws));
         }
-        var readings = new LinkedHashMap<String, Reading>();
+        var readings = new LinkedHashMap<String, Probability.Evidence>();
         for (int remaining = compositionSize(in); remaining > 0; remaining--) {
             String key = in.readUtf();
-            var reading = new Reading(readEvidence(in), new Probability.Confidence(in.readDouble(), in.readDouble()));
+            var reading = readEvidence(in);
             if (readings.put(key, reading) != null) throw new DecoderException("Duplicate child probability");
         }
         return new Composition(triggers, readings);

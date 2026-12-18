@@ -42,8 +42,6 @@ public final class NeoForgeBlackboxLootProbe {
     }
 
     static Optional<List<ItemStack>> apply(IGlobalLootModifier modifier, BlackboxLootTrial trial) {
-        var site = trial.site();
-        if (!site.loaded()) return Optional.empty();
         var host = trial.host();
         for (var parameter : host.parameters().getRequired()) {
             if (!SUPPORTED.contains(parameter) || host.fact(parameter) != LootHost.Fact.PRESENT) return Optional.empty();

@@ -1,14 +1,17 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Access;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Site;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Set;
@@ -49,6 +52,12 @@ public final class BlackboxLootScope {
     public static @Nullable ChildCallTrace calls() {
         var session = active() ? ACTIVE.get().session() : null;
         return session == null ? null : session.calls();
+    }
+
+    /** 隔离期间按场景决定地图身份，避免调用世界结构搜索和地图存档。 */
+    public static ItemStack explorationMap(ExplorationMapFunction map, ItemStack stack, LootContext context) {
+        var session = ACTIVE.get().session();
+        return session == null ? stack : session.explorationMap(map, stack, context);
     }
 
     /** 平台即将进入 FULL 的真实修改器调度时校验所有槽位。 */

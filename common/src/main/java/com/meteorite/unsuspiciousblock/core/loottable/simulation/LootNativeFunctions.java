@@ -299,14 +299,7 @@ final class LootNativeFunctions {
         if (type == SetItemDamageFunction.class) return damage(gate, (SetItemDamageFunction) function);
         if (type == ExplorationMapFunction.class) {
             var map = (ExplorationMapFunction) function;
-            boolean canLocate = this.host.origin() && this.level.registryAccess().registryOrThrow(Registries.STRUCTURE)
-                    .getTag(map.destination).stream().anyMatch(tag -> tag.size() > 0);
-            if (!canLocate) return new LootProgram.Function(gate, UNCHANGED);
-            var meta = this.sources.computeFunctionMeta(map, ExplorationMapMeta.class, ops -> {
-                var encoded = ExplorationMapFunction.CODEC.codec().encodeStart(ops, map).getOrThrow().getAsJsonObject();
-                return new ExplorationMapMeta(ExplorationMapAssumption.identity(map, encoded));
-            });
-            Boolean located = profile.conditionOutcome(meta.identity());
+            Boolean located = mapLocation(map, host.origin(), level, sources, profile);
             if (Boolean.FALSE.equals(located)) return new LootProgram.Function(gate, UNCHANGED);
             var outcomes = List.of(new LootProgram.Outcome(1, stack -> stack.is(Items.MAP)
                     ? new ItemStack(Items.FILLED_MAP) : stack));
@@ -685,6 +678,17 @@ final class LootNativeFunctions {
 
     <T> @Nullable Tag encode(Codec<T> codec, T value) {
         return codec.encodeStart(observationOps, value).result().orElse(null);
+    }
+
+    static @Nullable Boolean mapLocation(ExplorationMapFunction map, boolean origin, ServerLevel level,
+                                         LootTableSourceSnapshot sources, SimulationProfile profile) {
+        if (!origin || level.registryAccess().registryOrThrow(Registries.STRUCTURE)
+                .getTag(map.destination).stream().noneMatch(tag -> tag.size() > 0)) return false;
+        var meta = sources.computeFunctionMeta(map, ExplorationMapMeta.class, ops -> {
+            var encoded = ExplorationMapFunction.CODEC.codec().encodeStart(ops, map).getOrThrow().getAsJsonObject();
+            return new ExplorationMapMeta(ExplorationMapAssumption.identity(map, encoded));
+        });
+        return profile.conditionOutcome(meta.identity());
     }
 
     private record ExplorationMapMeta(ConditionIdentity identity) {}

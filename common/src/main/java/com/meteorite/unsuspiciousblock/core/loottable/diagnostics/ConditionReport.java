@@ -186,7 +186,9 @@ public final class ConditionReport {
         report.add("measurements", readings);
         var confirmations = new JsonArray();
         for (var confirmation : snapshot.confirmations()) {
-            if (!tables.contains(confirmation.address().tableId().toString())) {
+            var table = confirmation.address().tableId();
+            if (filter.table() != null && !filter.table().equals(table)
+                    || filter.type() != null && !tables.contains(table.toString())) {
                 continue;
             }
             var row = confirmation(confirmation);
@@ -226,9 +228,9 @@ public final class ConditionReport {
         var evidence = confirmation.evidence();
         var row = new JsonObject();
         row.addProperty("address", confirmation.address().toString());
-        row.addProperty("batch", evidence.batch().index());
-        row.addProperty("coverage", evidence.batch().status());
-        row.addProperty("late_candidates", evidence.batch().late().size());
+        row.addProperty("draws", evidence.batch().draws());
+        row.addProperty("stop_reason", evidence.batch().status().name());
+        row.addProperty("full_coverage", evidence.batch().fullCoverage());
         var targets = new JsonObject();
         evidence.experiments().forEach((target, layers) -> {
             String id = target;

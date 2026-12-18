@@ -10,12 +10,12 @@ import org.jetbrains.annotations.Nullable;
 
 /** 常规黑箱试抽的持久身份，复用已捕获的调用、场景和测量规则输入。 */
 public record BlackboxProbeFingerprint(ResourceLocation table, LootCacheDigest digest) {
-    static final int FORMAT_VERSION = 7;
+    static final int FORMAT_VERSION = 8;
 
     /** 规则链、宿主、静态依赖与黑箱可选依赖分开编码，读取时只枚举有限轴组合。 */
     public record Inputs(ResourceLocation table, LootCacheDigest fixed, LootCacheDigest tool, float luck,
                          Target target, boolean readsTool, boolean readsLuck, boolean readsWorld) {
-        /** 定位依赖集合与当前输入相容的已收敛批次。 */
+        /** 定位依赖集合与当前输入相容的完整试抽。 */
         public @Nullable BlackboxLootEvidence lookup(BlackboxLootData store) {
             var seen = new HashSet<BlackboxProbeFingerprint>();
             for (boolean withTool : FLAGS) {

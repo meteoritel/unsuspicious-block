@@ -8,6 +8,7 @@ import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootTable;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,6 +20,8 @@ public final class ChildCallTrace {
     private final Set<LootTable> active = new HashSet<>();
     private final Map<ChildCallKey, Integer> counts = new HashMap<>();
     private final Map<Stack, Integer> emitted = new HashMap<>();
+    private final Set<ChildCallKey> nonEmpty = new HashSet<>();
+    private final Map<Stack, ArrayDeque<ChildCallKey>> origins = new HashMap<>();
     private Slot slot;
     private LootContext parent;
     private @Nullable LootTable fullBody;
@@ -31,6 +34,8 @@ public final class ChildCallTrace {
         this.parent = parent;
         counts.clear();
         emitted.clear();
+        nonEmpty.clear();
+        origins.clear();
         unsupported = false;
         current = null;
         recursive = false;
@@ -79,7 +84,22 @@ public final class ChildCallTrace {
     }
 
     public void emit(ItemStack stack) {
-        if (!stack.isEmpty()) emitted.merge(new Stack(stack.copy()), 1, Integer::sum);
+        if (stack.isEmpty()) return;
+        var snapshot = new Stack(stack.copy());
+        emitted.merge(snapshot, 1, Integer::sum);
+        if (current != null && BlackboxLootScope.active()) {
+            nonEmpty.add(current);
+            origins.computeIfAbsent(snapshot, ignored -> new ArrayDeque<>()).add(current);
+        }
+    }
+
+    Set<ChildCallKey> nonEmpty() {
+        return nonEmpty;
+    }
+
+    /** 多重集已确认透传，按出现次数匹配复制后的子栈。 */
+    ChildCallKey takeOrigin(Stack stack) {
+        return origins.get(stack).removeFirst();
     }
 
     /** 以每栈数量、物品和组件为多重集键，区分拆分、数量改写和重复产物。 */
