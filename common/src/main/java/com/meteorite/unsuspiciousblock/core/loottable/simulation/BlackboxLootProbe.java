@@ -32,6 +32,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -117,7 +118,9 @@ final class BlackboxLootProbe {
             var program = region.program();
             var sampler = LootProgramSampler.forProbe(program, stack -> stack.isItemEnabled(features),
                     request.catalogView(), batchSeed);
-            compiled.put(region, new Replay(region.environment(), program.modifiers(), sampler));
+            var baseline = LootProgramSampler.forProbe(program, stack -> stack.isItemEnabled(features),
+                    request.catalogView(), batchSeed);
+            compiled.put(region, new Replay(region.environment(), program.modifiers(), sampler, baseline));
         }
         var dimension = target.key().dimension().location();
         var inDimension = compiled.entrySet().stream().filter(entry -> entry.getKey().matches(Axis.DIMENSION, dimension))
@@ -230,7 +233,7 @@ final class BlackboxLootProbe {
 
         var modifier = replay.modifiers().get(nextModifier++);
         if (modifier.provenance().tier() != Tier.OPAQUE_FALLBACK) {
-            replay.sampler().applyProbeModifier(modifier, output);
+            replay.sampler().applyProbeModifier(modifier, output, draw.reference, replay.baseline());
         } else {
             var step = steps.get(modifier.id());
             if (step == null || fused.contains(modifier.id())) {
@@ -289,11 +292,11 @@ final class BlackboxLootProbe {
         boolean unchanged = sameOrder(input, result);
         var trace = session.calls();
         boolean called = !trace.counts().isEmpty();
-        boolean retained = unchanged;
+        if (unchanged && !called && sameStacks(previous, result)) return;
+        var matching = new Matching(previous, input, result);
         if (called || !unchanged) {
             screening = false;
             var effect = trace.classify(input, result);
-            retained = effect == Effect.APPEND_VERBATIM || retainsInput(input, result);
             boolean newKey = step.seen.addAll(trace.counts().keySet());
             boolean revoked = effect != Effect.APPEND_VERBATIM && !step.invalid;
             if (revoked) {
@@ -301,7 +304,7 @@ final class BlackboxLootProbe {
                 for (var histogram : histograms.values()) histogram.revoke(modifier);
             }
             // 独立追加只能否定本槽的透传。后续抽次仍需识别首次删除或改写输入的反例。
-            if (!step.rewritesInput && !retained) {
+            if (!step.rewritesInput && matching.lostInput()) {
                 step.rewritesInput = true;
                 for (var prior : scenario.replay().modifiers()) {
                     if (prior.id().equals(modifier)) break;
@@ -321,89 +324,106 @@ final class BlackboxLootProbe {
         if (passthrough) {
             trace.counts().forEach((key, count) -> draw.vector.put(new Call(modifier, key), count));
         }
-        if (unchanged && sameStacks(previous, result)) return;
-        draw.matchMapCopies(previous, result);
-        if (retained) {
-            append(previous, input, result, step, passthrough);
-            return;
-        }
-        rewrite(previous, input, result, step);
-    }
-
-    private void rewrite(List<Drop> previous, List<ItemStack> input, List<ItemStack> result, Step step) {
-        for (var item : additions(input, result)) {
-            draw.candidates.add(LootResultSignature.similarInjection(item, step.owner));
-        }
-        // 同名旧栈全部原样留存时，额外的独立栈有确定来源；旧份额消失时保留复制歧义。
-        var prior = new IdentityHashMap<ItemStack, Drop>();
-        var remaining = new IdentityHashMap<ItemStack, Integer>();
-        for (int i = 0; i < previous.size(); i++) {
-            var drop = previous.get(i);
-            remaining.merge(drop.stack(), 1, Integer::sum);
-            prior.put(drop.stack(), new Drop(input.get(i), drop.route(), drop.approximateEnchant()));
-        }
-        for (var stack : result) {
-            var before = prior.get(stack);
-            if (before != null && stack.getItem() == before.item() && stack.getCount() >= before.stack().getCount()) {
-                remaining.computeIfPresent(stack, (key, count) -> count == 1 ? null : count - 1);
+        if (!unchanged && draw.reference == null) {
+            draw.reference = new ArrayList<>(input.size());
+            for (int i = 0; i < input.size(); i++) {
+                var drop = previous.get(i);
+                var snapshot = input.get(i);
+                if (draw.pendingMaps.contains(drop.stack())) draw.pendingMaps.add(snapshot);
+                draw.reference.add(new Drop(snapshot, drop.route(), drop.approximateEnchant()));
             }
         }
-        var displaced = new HashSet<ResourceLocation>();
-        for (var stack : remaining.keySet()) displaced.add(BuiltInRegistries.ITEM.getKey(prior.get(stack).item()));
-        previous.clear();
-        for (var stack : result) {
-            if (stack.isEmpty()) continue;
-            var before = prior.get(stack);
-            var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            if (before == null) {
-                if (displaced.contains(item)) draw.uncertain.add(stack);
-                previous.add(new Drop(stack, CatalogTopology.Route.ROOT.enterInjection(step.owner, true), false));
-            } else {
-                if (stack.getCount() > before.stack().getCount() || stack.getItem() != before.item()) {
-                    draw.uncertain.add(stack);
-                }
-                previous.add(new Drop(stack, before.route(), before.approximateEnchant()));
-            }
-        }
+        reconcile(previous, input, result, matching, step, passthrough);
     }
 
-    /** 原列表可被复制或重排，按完整栈内容分派已有路径和新栈，保留后续修改器看到的真实顺序。 */
-    private void append(List<Drop> previous, List<ItemStack> input, List<ItemStack> result, Step step,
-                        boolean passthrough) {
+    private void reconcile(List<Drop> previous, List<ItemStack> input, List<ItemStack> result, Matching matching,
+                           Step step, boolean passthrough) {
         var injection = CatalogTopology.Route.ROOT.enterInjection(step.owner, true);
         var trace = session.calls();
-        // 常见的尾部追加保留原引用，无需为已有栈分配路径队列。
-        int prefix = 0;
-        while (prefix < input.size() && prefix < result.size() && previous.get(prefix).stack() == result.get(prefix)
-                && ItemStack.matches(input.get(prefix), result.get(prefix))) prefix++;
-        var routes = new HashMap<ChildCallTrace.Stack, ArrayDeque<Drop>>();
-        for (int index = prefix; index < input.size(); index++) {
-            var key = new ChildCallTrace.Stack(input.get(index));
-            routes.computeIfAbsent(key, ignored -> new ArrayDeque<>()).add(previous.get(index));
-        }
-        previous.subList(prefix, previous.size()).clear();
-        for (int index = prefix; index < result.size(); index++) {
-            var stack = result.get(index);
-            if (stack.isEmpty()) continue;
-            var key = new ChildCallTrace.Stack(stack);
-            var donors = routes.get(key);
-            if (donors == null || donors.isEmpty()) {
-                if (passthrough) {
-                    var child = trace.takeOrigin(key);
-                    if (step.keys.contains(child)) draw.decomposed.put(stack, new Call(trace.slot().modifier(), child));
-                } else {
-                    var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
-                    draw.candidates.add(LootResultSignature.similarInjection(item, step.owner));
+        var displaced = new HashMap<StackType, Set<String>>();
+        var lostCopies = new HashMap<ChildCallTrace.Stack, Set<String>>();
+        var shrunk = new IdentityHashMap<ItemStack, Drop>();
+        if (matching.lostInput()) {
+            for (int index = 0; index < input.size(); index++) {
+                if (matching.kept[index]) continue;
+                var old = previous.get(index);
+                var snapshot = new Drop(input.get(index), old.route(), old.approximateEnchant());
+                if (old.stack().getCount() < snapshot.stack().getCount()
+                        && ItemStack.isSameItemSameComponents(old.stack(), snapshot.stack())) {
+                    shrunk.put(old.stack(), old);
                 }
-                previous.add(new Drop(stack, injection, false));
-            } else {
-                var donor = donors.removeFirst();
-                if (draw.uncertain.contains(donor.stack())) draw.uncertain.add(stack);
-                var origin = draw.decomposed.get(donor.stack());
-                if (origin != null) draw.decomposed.put(stack, origin);
-                previous.add(new Drop(stack, donor.route(), donor.approximateEnchant()));
+                var keys = lostCopies.computeIfAbsent(new ChildCallTrace.Stack(snapshot.stack()), ignored -> new HashSet<>());
+                confirmation.collectOrigins(keys, snapshot, draw, old.stack());
+                displaced.computeIfAbsent(new StackType(snapshot.stack()), ignored -> new HashSet<>()).addAll(keys);
+            }
+            resolveCopies(previous, input, result, matching, lostCopies);
+            for (var item : additions(input, result)) {
+                draw.candidates.add(LootResultSignature.similarInjection(item, step.owner));
             }
         }
+        var next = new ArrayList<Drop>(result.size());
+        for (int index = 0; index < result.size(); index++) {
+            var stack = result.get(index);
+            if (stack.isEmpty()) continue;
+            int donor = matching.donors[index];
+            if (donor >= 0) {
+                var old = previous.get(donor);
+                draw.inherit(old.stack(), stack);
+                if (old.stack() != stack && !lostCopies.isEmpty()) {
+                    var possible = lostCopies.get(new ChildCallTrace.Stack(stack));
+                    if (possible != null) draw.uncertain.put(stack, possible);
+                }
+                next.add(new Drop(stack, old.route(), old.approximateEnchant()));
+                continue;
+            }
+            var remainder = shrunk.remove(stack);
+            if (remainder != null) {
+                next.add(remainder);
+                continue;
+            }
+            var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            var signature = LootResultSignature.similarInjection(item, step.owner);
+            if (passthrough) {
+                var child = trace.takeOrigin(new ChildCallTrace.Stack(stack));
+                if (step.keys.contains(child)) draw.decomposed.put(stack, new Call(trace.slot().modifier(), child));
+            } else {
+                var origins = displaced.get(new StackType(stack));
+                if (origins == null) {
+                    draw.candidates.add(signature);
+                } else {
+                    var possible = new HashSet<>(origins);
+                    possible.add(BlackboxLootEvidence.GROUP + step.owner);
+                    possible.add(BlackboxLootEvidence.ITEM + signature.toStoredKey());
+                    draw.uncertain.put(stack, possible);
+                }
+            }
+            next.add(new Drop(stack, injection, false));
+        }
+        previous.clear();
+        previous.addAll(next);
+    }
+
+    /** 部分同值副本消失时，只有无法按原引用区分的不同来源参与歧义。 */
+    private void resolveCopies(List<Drop> previous, List<ItemStack> input, List<ItemStack> result, Matching matching,
+                               Map<ChildCallTrace.Stack, Set<String>> lostCopies) {
+        var ambiguous = new HashSet<ChildCallTrace.Stack>();
+        for (int i = 0; i < result.size(); i++) {
+            int donor = matching.donors[i];
+            if (donor < 0 || previous.get(donor).stack() == result.get(i)) continue;
+            var key = new ChildCallTrace.Stack(input.get(donor));
+            var lost = lostCopies.get(key);
+            if (lost == null) continue;
+
+            var old = previous.get(donor);
+            var retained = new HashSet<String>();
+            var snapshot = new Drop(input.get(donor), old.route(), old.approximateEnchant());
+            confirmation.collectOrigins(retained, snapshot, draw, old.stack());
+            if (!lost.equals(retained)) {
+                ambiguous.add(key);
+                lost.addAll(retained);
+            }
+        }
+        lostCopies.keySet().retainAll(ambiguous);
     }
 
     private static boolean sameStacks(List<Drop> before, List<ItemStack> after) {
@@ -413,15 +433,46 @@ final class BlackboxLootProbe {
         return true;
     }
 
-    private static boolean retainsInput(List<ItemStack> input, List<ItemStack> result) {
-        if (input.size() > result.size()) return false;
-        if (sameOrder(input, result.subList(0, input.size()))) return true;
-        var remaining = new HashMap<ChildCallTrace.Stack, Integer>();
-        for (var stack : input) remaining.merge(new ChildCallTrace.Stack(stack), 1, Integer::sum);
-        for (var stack : result) {
-            remaining.computeIfPresent(new ChildCallTrace.Stack(stack), (key, count) -> count == 1 ? null : count - 1);
+    /** 先为所有原引用保留槽位，避免前置的同值副本抢占后面的原栈。 */
+    private static final class Matching {
+        private final int[] donors;
+        private final boolean[] kept;
+        private int retained;
+
+        private Matching(List<Drop> previous, List<ItemStack> input, List<ItemStack> result) {
+            donors = new int[result.size()];
+            Arrays.fill(donors, -1);
+            kept = new boolean[input.size()];
+            var references = new IdentityHashMap<ItemStack, ArrayDeque<Integer>>();
+            for (int i = 0; i < input.size(); i++) {
+                var original = previous.get(i).stack();
+                if (ItemStack.matches(original, input.get(i))) {
+                    references.computeIfAbsent(original, ignored -> new ArrayDeque<>()).add(i);
+                }
+            }
+            for (int i = 0; i < result.size(); i++) match(i, references.get(result.get(i)));
+            if (!lostInput()) return;
+
+            var copies = new HashMap<ChildCallTrace.Stack, ArrayDeque<Integer>>();
+            for (int i = 0; i < input.size(); i++) {
+                if (!kept[i]) copies.computeIfAbsent(new ChildCallTrace.Stack(input.get(i)), ignored -> new ArrayDeque<>()).add(i);
+            }
+            for (int i = 0; i < result.size(); i++) {
+                if (donors[i] < 0) match(i, copies.get(new ChildCallTrace.Stack(result.get(i))));
+            }
         }
-        return remaining.isEmpty();
+
+        private void match(int index, @Nullable ArrayDeque<Integer> candidates) {
+            if (candidates == null || candidates.isEmpty()) return;
+            int donor = candidates.removeFirst();
+            donors[index] = donor;
+            kept[donor] = true;
+            retained++;
+        }
+
+        private boolean lostInput() {
+            return retained < kept.length;
+        }
     }
 
     private static boolean sameOrder(List<ItemStack> before, List<ItemStack> after) {
@@ -484,43 +535,31 @@ final class BlackboxLootProbe {
         }
     }
 
-    private record Replay(LootEnvironment environment, List<LootProgram.Modifier> modifiers, LootProgramSampler sampler) {}
+    private record Replay(LootEnvironment environment, List<LootProgram.Modifier> modifiers, LootProgramSampler sampler,
+                          LootProgramSampler baseline) {}
     private record Scenario(BlackboxConfirmation.Stratum stratum, int biomeIndex, Replay replay) {}
 
     /** 单抽暂存。半抽中断时，所有候选与事件一起丢弃。 */
     static final class Draw {
-        final Set<ItemStack> uncertain = Collections.newSetFromMap(new IdentityHashMap<>());
+        @Nullable List<Drop> reference;
+        final Map<ItemStack, Set<String>> uncertain = new IdentityHashMap<>();
         final Set<ItemStack> pendingMaps = Collections.newSetFromMap(new IdentityHashMap<>());
         final Map<ItemStack, Call> decomposed = new IdentityHashMap<>();
         final Map<Call, Integer> vector = new HashMap<>();
         final Set<String> nonEmpty = new HashSet<>();
         final Set<LootResultSignature> candidates = new HashSet<>();
 
-        /** 优先保留原引用，仅将消失的占位栈按完整内容和份数匹配给新副本。 */
-        private void matchMapCopies(List<Drop> previous, List<ItemStack> result) {
-            if (pendingMaps.isEmpty()) return;
-            var removed = new IdentityHashMap<ItemStack, Boolean>();
-            for (var stack : pendingMaps) removed.put(stack, true);
-            for (var stack : result) removed.remove(stack);
-            if (removed.isEmpty()) return;
-
-            var copies = new HashMap<ChildCallTrace.Stack, Integer>();
-            for (var stack : removed.keySet()) {
-                pendingMaps.remove(stack);
-                copies.merge(new ChildCallTrace.Stack(stack), 1, Integer::sum);
-            }
-            var original = Collections.newSetFromMap(new IdentityHashMap<ItemStack, Boolean>());
-            for (var drop : previous) original.add(drop.stack());
-            for (var stack : result) {
-                if (original.contains(stack) || pendingMaps.contains(stack)) continue;
-                copies.computeIfPresent(new ChildCallTrace.Stack(stack), (key, count) -> {
-                    pendingMaps.add(stack);
-                    return count == 1 ? null : count - 1;
-                });
-            }
+        private void inherit(ItemStack donor, ItemStack copy) {
+            if (donor == copy) return;
+            if (pendingMaps.contains(donor)) pendingMaps.add(copy);
+            var origins = uncertain.get(donor);
+            if (origins != null) uncertain.put(copy, origins);
+            var call = decomposed.get(donor);
+            if (call != null) decomposed.put(copy, call);
         }
 
         private void clear() {
+            reference = null;
             uncertain.clear();
             pendingMaps.clear();
             decomposed.clear();

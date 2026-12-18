@@ -191,6 +191,7 @@ public final class BlackboxLootData {
             buffer.writeVarInt(evidence.experiments().size());
             for (var entry : new TreeMap<>(evidence.experiments()).entrySet()) {
                 buffer.writeUtf(entry.getKey(), MAX_TEXT_LENGTH);
+                buffer.writeBoolean(evidence.affected().contains(entry.getKey()));
                 buffer.writeCollection(entry.getValue(), LootMeasurementCodec::writeLayer);
             }
             LootMeasurementCodec.writeComposition(buffer, evidence.children());
@@ -241,8 +242,10 @@ public final class BlackboxLootData {
                 }
             }
             var experiments = new LinkedHashMap<String, List<Probability.Layer>>();
+            var affected = new LinkedHashSet<String>();
             for (int index = 0, count = readCount(buffer); index < count; index++) {
                 String key = buffer.readUtf(MAX_TEXT_LENGTH);
+                if (buffer.readBoolean()) affected.add(key);
                 int size = readCount(buffer);
                 var layers = new ArrayList<Probability.Layer>(size);
                 for (int layer = 0; layer < size; layer++) layers.add(LootMeasurementCodec.readLayer(buffer));
@@ -255,7 +258,7 @@ public final class BlackboxLootData {
             if (buffer.isReadable() || modifiers.isEmpty()) {
                 throw new DecoderException("Invalid blackbox evidence");
             }
-            return new BlackboxLootEvidence(discoveries, modifiers, experiments, batch, reads, paths, children);
+            return new BlackboxLootEvidence(discoveries, modifiers, experiments, affected, batch, reads, paths, children);
         } finally {
             buffer.release();
         }

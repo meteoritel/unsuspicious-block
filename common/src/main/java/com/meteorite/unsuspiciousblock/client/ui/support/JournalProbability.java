@@ -3,13 +3,11 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
@@ -164,7 +162,7 @@ public final class JournalProbability {
         spec.line(new ChanceReading(scope, probability, false).summary());
     }
 
-    /** 按证据类型生成玩家说明，额外运算证据仅在高级提示中展示。 */
+    /** 概率附注在普通提示和高级提示中共用。 */
     public static void appendDetails(UiRichTooltipSpec.Builder spec, Probability probability) {
         for (Detail detail : details(probability)) {
             spec.line(detail.text().copy().withStyle(detail.color()));
@@ -184,45 +182,18 @@ public final class JournalProbability {
     }
 
     private static List<Detail> details(Probability probability) {
-        boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         List<Detail> out = new ArrayList<>();
         switch (probability) {
             case Probability.Joint joint -> {
+                if (joint.model() instanceof Probability.Baseline baseline) {
+                    out.add(new Detail(tooltipValue(baseline), TooltipBuilder.ACCENT));
+                }
                 if (joint.mixedBiomes()) {
                     out.add(new Detail(text("joint_mixed_hint"), TooltipBuilder.HINT));
                 }
-                if (!advanced) {
-                    if (joint.primary() == joint.model()) {
-                        out.addAll(details(joint.model()));
-                    } else if (joint.primary().isZeroHit()) {
-                        out.add(new Detail(text("probability_miss_hint"), TooltipBuilder.HINT));
-                    }
-                    return out;
+                if (joint.isZeroHit()) {
+                    out.add(new Detail(text("probability_miss_hint"), TooltipBuilder.HINT));
                 }
-                if (!(joint.model() instanceof Probability.Unknown)) {
-                    out.addAll(details(joint.model()));
-                }
-                for (var layer : joint.layers()) {
-                    String value = layer.lower() == layer.upper()
-                            ? percent(layer.lower(), RoundingMode.HALF_UP) : range(layer.lower(), layer.upper());
-                    Component estimate = layer.possible() == 0 ? text("probability_miss") : text("probability_approximate", value);
-                    out.add(new Detail(text("joint_layer", joint.mixedBiomes() ? text("joint_mixed") : layer.biome().toString(), layer.region() + 1, estimate,
-                            layer.confirmed(), layer.possible(), layer.draws(), layer.quantity()), TooltipBuilder.HINT));
-                    if (layer.stratified()) {
-                        out.add(new Detail(text("joint_weights", percent(layer.prefixMass(), RoundingMode.HALF_UP),
-                                layer.retained(), layer.prefix(), layer.confirmed() - layer.retained(),
-                                layer.draws() - layer.prefix()), TooltipBuilder.HINT));
-                    }
-                    var bounds = layer.confidence();
-                    if (bounds == null) {
-                        out.add(new Detail(text("sample_descriptive"), TooltipBuilder.HINT));
-                    } else {
-                        boolean precise = layer.confirmed() == layer.possible() && bounds.precise(layer.lower());
-                        out.add(new Detail(text(precise ? "joint_precise" : "joint_interval",
-                                range(bounds.lower(), bounds.upper())), TooltipBuilder.HINT));
-                    }
-                }
-                out.add(new Detail(text("joint_budget"), TooltipBuilder.HINT));
             }
             case Probability.Exact ignored -> {
             }
@@ -242,19 +213,8 @@ public final class JournalProbability {
                             TooltipBuilder.CONDITION_PROBABILISTIC));
                 }
             }
-            case Probability.Sampled sampled -> {
-                out.add(new Detail(text(sampled.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
-                if (!advanced) return out;
-                out.add(new Detail(text("probability_samples_detail", sampled.hits(), sampled.draws()),
-                        TooltipBuilder.HINT));
-                var confidence = sampled.confidence();
-                if (confidence == null) {
-                    out.add(new Detail(text("sample_descriptive"), TooltipBuilder.HINT));
-                } else {
-                    String reason = confidence.precise(sampled.fraction()) ? "sample_precise" : "sample_budget";
-                    out.add(new Detail(text(reason, range(confidence.lower(), confidence.upper())), TooltipBuilder.HINT));
-                }
-            }
+            case Probability.Sampled sampled -> out.add(new Detail(
+                    text(sampled.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
             case Probability.Estimated estimated -> out.add(new Detail(
                     text(estimated.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
             case Probability.Witness ignored -> out.add(new Detail(text("witness_hint"), TooltipBuilder.HINT));
@@ -262,10 +222,6 @@ public final class JournalProbability {
                 if (reason != UnknownReason.NOT_SIMULATED && reason != UnknownReason.SIMULATION_FAILED) {
                     out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));
                 }
-                if (advanced && switch (reason) {
-                    case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED -> true;
-                    default -> false;
-                }) out.add(new Detail(advancedReason(reason), TooltipBuilder.HINT));
             }
             case Probability.Excluded ignored ->
                     out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
@@ -279,12 +235,11 @@ public final class JournalProbability {
     private record Detail(Component text, ChatFormatting color) {
     }
 
-    /** 对同一目标保留口径、变体身份和运算证据，供 Tooltip 与详情头卡共用。 */
-    public record ItemReading(Component label, Probability evidence, String target) {
-        /** 在主读数之外只附加影响理解的说明和主动开启的高级证据。 */
+    /** 供物品提示与详情头卡共用的读数。 */
+    public record ItemReading(Component label, Probability evidence) {
+        /** 在主读数下方追加对应的概率附注。 */
         public void appendNotes(UiRichTooltipSpec.Builder spec) {
             appendDetails(spec, evidence);
-            appendCauses(spec, evidence, target);
         }
     }
 
@@ -294,42 +249,17 @@ public final class JournalProbability {
         if (signature == null || probability == null) return List.of();
         var primary = ChanceReading.item(probability, identity);
         if (identity == null || Objects.equals(probability, identity)) {
-            return List.of(new ItemReading(primary.summary(), probability, signature.toStoredKey()));
+            return List.of(new ItemReading(primary.summary(), probability));
         }
-        var variant = new ItemReading(text("probability_signature", tooltipValue(probability)), probability,
-                signature.toStoredKey());
-        var any = new ItemReading(text("probability_identity", tooltipValue(identity)), identity,
-                "identity:" + signature.itemId());
+        var variant = new ItemReading(text("probability_signature", tooltipValue(probability)), probability);
+        var any = new ItemReading(text("probability_identity", tooltipValue(identity)), identity);
         var first = primary.allVariants() ? any : variant;
         var second = primary.allVariants() ? variant : any;
         if (primary.scope() != Scope.ITEM) {
             var scope = text("probability_output." + primary.scope().name().toLowerCase(Locale.ROOT));
-            first = new ItemReading(text("probability_scoped", scope, first.label()), first.evidence(), first.target());
+            first = new ItemReading(text("probability_scoped", scope, first.label()), first.evidence());
         }
         return List.of(first, second);
-    }
-
-    private static List<ObservationCause> causes(String target) {
-        var session = JournalClientConnection.scenario();
-        var ref = session.visibleInvocation();
-        var snapshot = ref == null ? null : session.snapshot(ref.address().tableId());
-        return snapshot == null || snapshot.measurement() == null
-                ? List.of() : snapshot.measurement().causes().getOrDefault(target, List.of());
-    }
-
-    /** 在高级提示中显示有可读依据的概率运算位置。 */
-    public static void appendCauses(UiRichTooltipSpec.Builder spec, Probability probability, String target) {
-        if (!Minecraft.getInstance().options.advancedItemTooltips
-                || probability instanceof Probability.Unknown || probability instanceof Probability.Estimated) return;
-        for (ObservationCause cause : causes(target)) {
-            if (!readableReason(cause.reason())) continue;
-            var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
-            var operation = Component.literal(cause.operation());
-            for (var site : cause.path()) {
-                operation.append(" / ").append(site.target().toString()).append(" ").append(site.position());
-            }
-            spec.line(text("probability_operation", stage, advancedReason(cause.reason()), operation).copy().withStyle(TooltipBuilder.HINT));
-        }
     }
 
     private static boolean readableReason(UnknownReason reason) {
@@ -376,28 +306,10 @@ public final class JournalProbability {
             case UNCOVERED -> "unknown_reason.uncovered";
             case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
             case UNMODELED_MODIFIER -> "unknown_reason.mod_change";
-            case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED ->
-                    "unknown_reason.unavailable";
-        });
-    }
-
-    private static Component advancedReason(UnknownReason reason) {
-        return text(switch (reason) {
-            case UNCOVERED -> "unknown_reason.uncovered";
-            case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
             case UNPARSED -> "unknown_reason.unparsed";
-            case STEP_ONLY -> "unknown_reason.step_only";
-            case MISSING_INPUT -> "unknown_reason.missing_input";
-            case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case SIMULATION_FAILED -> "unknown_reason.simulation_failed";
-            case UNSUPPORTED_EXECUTION, UNMODELED_MODIFIER -> "unknown_reason.unsupported_execution";
+            case UNSUPPORTED_EXECUTION -> "unknown_reason.unsupported_execution";
             case BUDGET_EXHAUSTED -> "unknown_reason.budget_exhausted";
-            case WORLD_FACT -> "unknown_reason.world_fact";
-            case ENVIRONMENT_RANGE -> "probability_environment_range";
-            case PLAYER_STATE -> "unknown_reason.player_state";
-            case EXPLORATION_MAP -> "unknown_reason.exploration_map";
-            case ENCHANTMENT_LEVELS -> "unknown_reason.enchantment_levels";
-            case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
         });
     }
 

@@ -102,9 +102,6 @@ public final class JournalTooltipBuilder {
                 spec.line(Component.literal(data.signature().itemId() + " · " + data.signature().similarInjectionSource())
                         .withStyle(TooltipBuilder.HINT));
             }
-            if (data.removal() != null) {
-                spec.line(Component.literal(data.removal().modifierId().toString()).withStyle(TooltipBuilder.HINT));
-            }
         }
 
         List<Component> details = new ArrayList<>();
@@ -224,7 +221,6 @@ public final class JournalTooltipBuilder {
         }
         JournalProbability.appendSummary(spec, CHILD, probability);
         if (!stats.isEmpty()) spec.statStrip(stats, 0);
-        JournalProbability.appendCauses(spec, probability, tableId.toString());
 
         List<DisplayCondition> visibleConditions = AcquisitionPathSimplifier.describeConditions(conditions);
         List<PathHint> additional = visibleConditions.isEmpty() ? adjustmentHints
@@ -280,7 +276,6 @@ public final class JournalTooltipBuilder {
             }
             if (probability != null) {
                 JournalProbability.appendSummary(spec, JournalProbability.outputScope(), probability);
-                if (advancedId != null) JournalProbability.appendCauses(spec, probability, advancedId);
             }
             spec.divider();
         }

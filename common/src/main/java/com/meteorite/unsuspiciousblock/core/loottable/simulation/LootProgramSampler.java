@@ -107,8 +107,33 @@ final class LootProgramSampler {
         return random;
     }
 
-    void applyProbeModifier(LootProgram.Modifier modifier, List<Drop> items) {
+    void applyProbeModifier(LootProgram.Modifier modifier, List<Drop> items, @Nullable List<Drop> reference,
+                            LootProgramSampler baseline) {
+        if (reference == null) {
+            applyModifier(modifier, items, Route.ROOT, List.of());
+            return;
+        }
+        // 对照链只执行已建模规则。顺序分支各自取种，避免一次输入条件分歧错开后续随机选择。
+        if (modifier.sequential()) {
+            if (fails(modifier.outer())) return;
+            for (var path : modifier.paths()) {
+                long seed = random.nextLong();
+                if (selected(path, items)) {
+                    random.setSeed(seed);
+                    applyModifier(modifier.id(), path, items, Route.ROOT, List.of());
+                }
+                if (baseline.selected(path, reference)) {
+                    baseline.random.setSeed(seed);
+                    baseline.applyModifier(modifier.id(), path, reference, Route.ROOT, List.of());
+                }
+            }
+            return;
+        }
+        long seed = random.nextLong();
+        random.setSeed(seed);
+        baseline.random.setSeed(seed);
         applyModifier(modifier, items, Route.ROOT, List.of());
+        baseline.applyModifier(modifier, reference, Route.ROOT, List.of());
     }
 
     private void applyModifier(LootProgram.Modifier modifier, List<Drop> items,

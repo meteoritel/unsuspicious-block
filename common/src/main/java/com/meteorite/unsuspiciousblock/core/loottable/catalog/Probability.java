@@ -70,11 +70,6 @@ public sealed interface Probability {
             requireFraction(upper);
             if (lower > upper) throw new IllegalArgumentException("Inverted confidence interval");
         }
-
-        /** 以较大一侧误差判定是否达到半个百分点。 */
-        public boolean precise(double estimate) {
-            return Math.max(estimate - lower, upper - estimate) <= 0.005;
-        }
     }
 
     /** 探索样本和未完成首个检查点的读数只报告频率。 */
@@ -121,21 +116,19 @@ public sealed interface Probability {
         }
     }
 
-    /** 保留解析结论和终表频率，详情按环境层展示。 */
+    /** 受影响目标的解析对照值和各环境层的终表频率。 */
     record Joint(Evidence model, List<Layer> layers, boolean mixedBiomes) implements Evidence {
         public Joint {
             Objects.requireNonNull(model);
             layers = List.copyOf(layers);
-            if (model instanceof Joint || model instanceof Witness || layers.isEmpty()) {
+            if (!(model instanceof Unknown || model instanceof Baseline || model instanceof Interval) || layers.isEmpty()) {
                 throw new IllegalArgumentException("Invalid joint evidence");
             }
         }
 
-        /** 数学结论优先，未命中时保留可用基线。 */
+        /** 各环境层取包络，全层未命中保留抽样零值。 */
         public Evidence primary() {
-            if (!(model instanceof Unknown || model instanceof Baseline)) return model;
             if (layers.stream().allMatch(layer -> layer.possible() == 0)) {
-                if (model instanceof Baseline) return model;
                 return new Sampled(0, layers.stream().mapToInt(Layer::draws).sum(), null);
             }
             double lower = 1;

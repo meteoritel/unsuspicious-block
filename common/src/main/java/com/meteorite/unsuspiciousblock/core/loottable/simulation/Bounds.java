@@ -64,14 +64,13 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         if (lower == upper) {
             return estimated ? new Probability.Estimated(minimum, minimum) : new Probability.Exact(minimum);
         }
-        if (reason == UnknownReason.UNMODELED_MODIFIER) return Probability.unknown(reason);
-
         double maximum = LootProbabilityMath.clamp(upper);
         if (minimum < maximum && (minimum > 0 || maximum < 1)) {
+            if (reason == UnknownReason.UNMODELED_MODIFIER) return new Probability.Interval(minimum, maximum, reason);
             if (estimated && proof != IntervalProof.NONE) return new Probability.Estimated(minimum, maximum);
             return new Probability.Interval(minimum, maximum, evidenceReason());
         }
-        return Probability.unknown(evidenceReason());
+        return Probability.unknown(reason == UnknownReason.UNMODELED_MODIFIER ? reason : evidenceReason());
     }
 
     UnknownReason evidenceReason() {

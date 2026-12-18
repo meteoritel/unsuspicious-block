@@ -18,7 +18,7 @@ import java.util.Set;
 
 /** 完整抽次的终表频率、透传子表解和实际访问的场景轴。 */
 public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<ResourceLocation> modifiers,
-                                   Map<String, List<Probability.Layer>> experiments, Batch batch,
+                                   Map<String, List<Probability.Layer>> experiments, Set<String> affected, Batch batch,
                                    Dependencies dependencies, Map<String, List<ResourceLocation>> childSources,
                                    Composition children) {
     static final String ITEM = "item:";
@@ -64,6 +64,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
     public BlackboxLootEvidence {
         discoveries = Set.copyOf(discoveries);
         modifiers = Set.copyOf(modifiers);
+        affected = Set.copyOf(affected);
         childSources = Map.copyOf(childSources);
         var layers = new LinkedHashMap<String, List<Probability.Layer>>();
         experiments.forEach((key, readings) -> layers.put(key, List.copyOf(readings)));
@@ -116,10 +117,19 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
     }
 
     private Evidence combine(String key, Evidence model) {
-        if (!(model instanceof Probability.Unknown || model instanceof Probability.Baseline)) return model;
-        var composite = children.readings().get(key);
-        if (composite != null) return composite;
+        if (model instanceof Probability.Unknown(var reason)) {
+            var composite = children.readings().get(key);
+            if (composite != null) return composite;
+            if (reason != UnknownReason.STEP_ONLY && !affected.contains(key)
+                    && !key.startsWith(CALL) && !key.startsWith(CHILD)) return model;
+        } else {
+            if (!affected.contains(key)) return model;
+            if (!(model instanceof Probability.Baseline) && !LootReferenceBaseline.needsReference(model)) return model;
+        }
         var layers = experiments.get(key);
-        return layers == null ? model : new Probability.Joint(model, layers, false);
+        if (layers == null) return model;
+        var biome = layers.getFirst().biome();
+        boolean mixed = layers.stream().anyMatch(layer -> !layer.biome().equals(biome));
+        return new Probability.Joint(model, layers, mixed);
     }
 }

@@ -74,6 +74,7 @@ final class LootProgramEvaluator {
     private boolean collectSignatureItems;
     private final Map<LootProgram.Table, TableFacts> tableFacts = new IdentityHashMap<>();
     private int work = MAX_WORK;
+    private int reservedWork;
     private int stackWork = MAX_STACK_WORK;
     private boolean evaluatingStack;
     private Map<ConditionIdentity, Boolean> facts = Map.of();
@@ -930,9 +931,10 @@ final class LootProgramEvaluator {
                 var scope = scopes.pools().get(index);
                 var local = new LinkedHashSet<>(scope.local());
                 local.addAll(functionFacts);
+                int remaining = table.pools().size() - index;
                 var evaluated = fitsFactBudget(local)
-                        ? withFacts(local, scope.sharedChildren(), () -> evaluatePool(pool, current))
-                        : withFacts(scope.controls(), () -> evaluatePool(pool, current));
+                        ? withFacts(local, scope.sharedChildren(), () -> evaluatePool(pool, current, remaining))
+                        : withFacts(scope.controls(), () -> evaluatePool(pool, current, remaining));
                 result = result == Vector.ZERO || evaluated == Vector.ZERO
                         || scopes.sharedReads().stream().allMatch(facts::containsKey)
                         ? result.union(evaluated) : result.unionConservative(evaluated);
@@ -947,26 +949,36 @@ final class LootProgramEvaluator {
     private record PoolFacts(Set<ConditionIdentity> local, Set<ConditionIdentity> controls,
                              Set<ConditionIdentity> sharedChildren) {}
 
-    private Vector evaluatePool(LootProgram.Pool pool, TableUse use) {
+    private Vector evaluatePool(LootProgram.Pool pool, TableUse use, int remainingPools) {
         var gate = gate(pool.gate());
         if (gate.impossible()) return Vector.ZERO;
         var poolUse = use.withUnreadableCondition(pool.gate().unreadableCondition());
         Vector perRoll;
         try {
-            charge(1);
-            perRoll = pool(pool, poolUse);
-        } catch (WeightWorkLimit exceeded) {
-            weightLimits++;
+            perRoll = evaluateRoll(pool, poolUse, remainingPools);
+        } catch (WeightWorkLimit | BudgetExceeded exceeded) {
+            if (exceeded instanceof WeightWorkLimit) weightLimits++;
             var reason = UnknownReason.BUDGET_EXHAUSTED;
-            Vector affected = Vector.ZERO;
+            Vector affected = opaqueOutput(poolUse, reason);
             for (var entry : pool.entries()) affected = affected.union(potentialOutputs(entry, poolUse, reason));
             return affected.isolate(reason);
-        } catch (BudgetExceeded exceeded) {
-            return Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
         }
         if (pool.opaque()) return perRoll.isolate(UnknownReason.UNSUPPORTED_EXECUTION);
         if (!gate.known() && !gate.conditionRange()) return perRoll.isolate(gate.reason());
         return perRoll.map(value -> value.repeat(pool.rolls())).gate(gate);
+    }
+
+    private Vector evaluateRoll(LootProgram.Pool pool, TableUse use, int remainingPools) {
+        // 兄弟池和缺口定位共用预留量，嵌套调用沿用外层预留，避免逐层扣减。
+        int outer = reservedWork;
+        int reserve = Math.min(MAX_POOL_WEIGHT_WORK, work - work / (remainingPools + 1));
+        reservedWork = Math.max(outer, reserve);
+        try {
+            charge(1);
+            return pool(pool, use);
+        } finally {
+            reservedWork = outer;
+        }
     }
 
     private Vector pool(LootProgram.Pool pool, TableUse use) {
@@ -1644,7 +1656,6 @@ final class LootProgramEvaluator {
         if (gate(entry.gate()).impossible()) return Vector.ZERO;
         use = use.withUnreadableCondition(entry.gate().unreadableCondition());
         Vector result = opaqueOutput(use, reason);
-        if (work <= 0) return result;
         charge(1);
         for (var ticket : entry.tickets()) {
             for (var item : ticket.items()) {
@@ -1782,11 +1793,11 @@ final class LootProgramEvaluator {
     private void charge(int amount) {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
         if (evaluatingStack && (stackWork -= amount) < 0) throw new StackWorkLimit();
-        work -= amount;
-        if (work < 0) {
+        if (amount > work - reservedWork) {
             workLimitReached = true;
             throw new BudgetExceeded();
         }
+        work -= amount;
     }
 
     private static <T> List<T> join(List<T> first, List<T> second) {

@@ -245,9 +245,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         var badge = cell.badge();
         if (badge != null && sourceBounds(cell).contains(x, y)) {
             var tip = UiRichTooltipSpec.builder().line(badge.label().copy().withStyle(TooltipBuilder.TITLE));
-            if (badge.removal() != null && Minecraft.getInstance().options.advancedItemTooltips) {
-                tip.line(Component.literal(badge.removal().modifierId().toString()).withStyle(TooltipBuilder.HINT));
-            }
             return JournalRichTooltip.attach(hit, tip.build(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
         }
         return switch (cell.content()) {
