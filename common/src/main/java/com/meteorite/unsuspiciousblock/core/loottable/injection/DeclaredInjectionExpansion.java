@@ -192,7 +192,7 @@ public final class DeclaredInjectionExpansion {
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         // 注入沿用原生投影的表 ID 顺序，共享额度按同一顺序分配。
         for (ResourceLocation id : tables.keySet().stream().sorted(Comparator.comparing(ResourceLocation::toString)).toList()) {
-            if (!topology.retains(id)) continue;
+            if (!topology.needsProjection(id)) continue;
             TableDefinition raw = tables.get(id);
             var budget = budgets.get(id);
             List<PendingContribution> contributions = new ArrayList<>();

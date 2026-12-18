@@ -372,6 +372,15 @@ public final class CatalogGeneration {
         return invocationBindings.computeIfAbsent(ref.address(), address -> bindInvocation(ref));
     }
 
+    // 仅供服务端求解已确认的透传位点。折叠表没有玩家可打开的目录引用。
+    BoundInvocation bindDiscoveredCall(LootInvocationRef ref) {
+        var site = ref.address().path().getLast();
+        if (ref.generation() != generation() || !topology.view(site.source()).discoveries().contains(site)) {
+            throw new IllegalArgumentException("Unknown discovered loot call");
+        }
+        return invocationBindings.computeIfAbsent(ref.address(), address -> bindInvocation(ref));
+    }
+
     /**
      * 交给模拟作业的完整子调用组，玩家发布时再按可见性筛选。
      */

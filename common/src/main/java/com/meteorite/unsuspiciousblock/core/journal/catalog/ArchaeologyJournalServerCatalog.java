@@ -1272,7 +1272,7 @@ public final class ArchaeologyJournalServerCatalog {
     public static SimulationRequest childRequest(SimulationRequest parent, LootInvocationAddress address) {
         var generation = Objects.requireNonNull(currentGeneration());
         var ref = new LootInvocationRef(parent.generation(), address, parent.ref().token());
-        var bound = Objects.requireNonNull(generation.resolve(ref, ignored -> true));
+        var bound = generation.bindDiscoveredCall(ref);
         var context = bound.context();
         var inherited = parent.plan();
         var plan = new LootInvocationPlan(address, parent.input(), inherited.scenario(), inherited.host(),

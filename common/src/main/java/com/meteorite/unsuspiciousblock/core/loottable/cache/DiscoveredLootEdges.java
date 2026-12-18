@@ -1,8 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
 import java.util.Objects;
-import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.ChildContextKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Effect;
@@ -15,7 +13,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance.
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
@@ -28,7 +25,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Locale;
 import java.util.Set;
 
 /** 资源代次持有的派生调用图。实机热路径只合并观测，资源校验和分片替换在目录边界执行。 */
@@ -53,11 +49,7 @@ public final class DiscoveredLootEdges {
         }
 
         public InjectionEdge injection() {
-            var type = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "discovered_child");
-            String label = "unsuspiciousblock.journal.discovered_child." + origin.name().toLowerCase(Locale.ROOT);
-            var note = new LootConditionInfo(type, Component.translatable(label, slot.modifier().toString()), null);
-            return new InjectionEdge(site(), slot.modifier(), owner, MergeMode.APPEND, List.of(), false,
-                    List.of(note), owner);
+            return new InjectionEdge(site(), slot.modifier(), owner, MergeMode.APPEND, List.of(), false, List.of(), owner);
         }
 
         private Edge merge(Effect observed, Origin seen, boolean recursive) {

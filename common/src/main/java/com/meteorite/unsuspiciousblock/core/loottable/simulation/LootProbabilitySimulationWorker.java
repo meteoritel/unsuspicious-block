@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationJob.Output;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.ChildContextKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
@@ -194,6 +195,14 @@ public final class LootProbabilitySimulationWorker {
 
         /** 从签发地址取得分片和求值共用的表身份。 */
         public ResourceLocation tableId() { return ref.address().tableId(); }
+
+        /** 物理透传位点独立于可导航子表，原生预览不执行修改器。 */
+        List<LootCallSite> discoveries() {
+            var address = ref.address();
+            if (!address.mode().runsModifiers() || address.path().size() >= LootInvocationAddress.MAX_PATH) return List.of();
+            return catalogView.discoveries().stream()
+                    .filter(site -> site.position().length() <= LootInvocationAddress.MAX_POSITION).toList();
+        }
 
         /** 从调用令牌取得代次，提交时据此拒绝重载前的任务。 */
         public long generation() { return ref.generation(); }
@@ -666,14 +675,10 @@ public final class LootProbabilitySimulationWorker {
 
         private ChildSolutions(SimulationRequest parent) {
             this.parent = parent;
-            for (var group : parent.callGroups().values()) {
-                for (var address : group) {
-                    var site = address.path().getLast();
-                    if (!site.discovered() || !site.source().equals(parent.tableId())) continue;
-                    var context = site.queriesChild() ? ChildContextKey.CHILD_QUERY : ChildContextKey.INHERITED;
-                    var key = new ChildCallKey(site.target(), site.kind(), context);
-                    pending.putIfAbsent(key, address);
-                }
+            for (var site : parent.discoveries()) {
+                var context = site.queriesChild() ? ChildContextKey.CHILD_QUERY : ChildContextKey.INHERITED;
+                var key = new ChildCallKey(site.target(), site.kind(), context);
+                pending.putIfAbsent(key, parent.ref().address().descend(List.of(site)));
             }
         }
 

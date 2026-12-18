@@ -13,6 +13,7 @@ import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -23,24 +24,34 @@ import java.util.Set;
 
 /** 将生效引用投影为当代目录。物理调用仍由原引用图与求值程序持有。 */
 public final class CatalogTopology {
-    public static final CatalogTopology EMPTY = new CatalogTopology(Map.of(), Map.of());
+    public static final CatalogTopology EMPTY = new CatalogTopology(Map.of(), Map.of(), Set.of(), Set.of());
     private static final String VANILLA = ResourceLocation.DEFAULT_NAMESPACE;
 
     private final Map<ResourceLocation, View> tables;
     private final Map<ResourceLocation, List<ResourceLocation>> hosts;
+    private final Set<ResourceLocation> modifierHosts;
+    private final Set<ResourceLocation> retained;
 
-    private CatalogTopology(Map<ResourceLocation, View> tables, Map<ResourceLocation, List<ResourceLocation>> hosts) {
+    private CatalogTopology(Map<ResourceLocation, View> tables, Map<ResourceLocation, List<ResourceLocation>> hosts,
+                            Set<ResourceLocation> modifierHosts, Set<ResourceLocation> retained) {
         this.tables = Map.copyOf(tables);
         this.hosts = Map.copyOf(hosts);
+        this.modifierHosts = Set.copyOf(modifierHosts);
+        this.retained = Set.copyOf(retained);
     }
 
     /** 各宿主首个保留子表及抵达它们或物品所穿过的表。 */
-    public record View(List<ResourceLocation> children, Set<ResourceLocation> folded) {
-        public static final View EMPTY = new View(List.of(), Set.of());
+    public record View(List<ResourceLocation> children, Set<ResourceLocation> folded,
+                       Set<ResourceLocation> nativeChildren, Set<ResourceLocation> fullChildren,
+                       List<LootCallSite> discoveries) {
+        public static final View EMPTY = new View(List.of(), Set.of(), Set.of(), Set.of(), List.of());
 
         public View {
             children = List.copyOf(children);
             folded = Set.copyOf(folded);
+            nativeChildren = Set.copyOf(nativeChildren);
+            fullChildren = Set.copyOf(fullChildren);
+            discoveries = List.copyOf(discoveries);
         }
 
         /** 原样越过内联调用，命中首个保留子表后锁定目录来源。 */
@@ -116,11 +127,12 @@ public final class CatalogTopology {
         }
         Map<ResourceLocation, Shape> shapes = new HashMap<>();
         Set<ResourceLocation> retained = new LinkedHashSet<>();
+        Set<ResourceLocation> modifierHosts = new HashSet<>();
         Set<Visit> seen = new HashSet<>();
         ArrayDeque<Visit> queue = new ArrayDeque<>();
         for (ResourceLocation root : roots) {
             if (valid.contains(root) && retained.add(root)) {
-                queue.add(new Visit(root, true, false));
+                queue.add(new Visit(root, true, Scope.LOCAL));
             }
         }
         while (!queue.isEmpty()) {
@@ -128,41 +140,62 @@ public final class CatalogTopology {
             if (!seen.add(visit)) {
                 continue;
             }
+            if (visit.fullCall()) modifierHosts.add(visit.id());
             for (LootCallSite edge : graph.directEdges(visit.id())) {
                 if (!admitted(edge, valid, visit.fullCall())) {
                     continue;
                 }
                 ResourceLocation target = edge.target();
-                Shape shape = shapes.computeIfAbsent(target, id -> classify(sources, id));
-                boolean external = visit.external() || external(edge, owners);
-                if (edge.discovered() || retained.contains(target) || firstParty(target.getNamespace()) || shape == Shape.OPAQUE
-                        || !external && shape == Shape.BRANCH) {
-                    if (retained.add(target)) {
-                        queue.add(new Visit(target, true, false));
-                    }
+                boolean external = visit.scope() == Scope.EXTERNAL || external(edge, owners);
+                Scope scope = external ? Scope.EXTERNAL : Scope.LOCAL;
+                if (edge.discovered() && external && !firstParty(target.getNamespace())) {
+                    scope = Scope.INJECTION_BODY;
                 } else {
-                    queue.add(new Visit(target, edge.kind().runsModifiers(), external));
+                    Shape shape = shapes.computeIfAbsent(target, id -> classify(sources, id));
+                    if (visit.scope() == Scope.INJECTION_BODY || firstParty(target.getNamespace())
+                            || shape == Shape.OPAQUE || !external && shape == Shape.BRANCH) {
+                        retained.add(target);
+                        scope = Scope.LOCAL;
+                    }
                 }
+                queue.add(new Visit(target, edge.kind().runsModifiers(), scope));
             }
         }
 
         Map<ResourceLocation, View> tables = new LinkedHashMap<>();
         Map<ResourceLocation, Set<ResourceLocation>> hosts = new HashMap<>();
-        for (ResourceLocation host : retained) {
-            View view = project(host, retained, valid, graph);
+        Set<ResourceLocation> projected = new LinkedHashSet<>(retained);
+        for (var edge : injections) {
+            if (edge.call().discovered() && modifierHosts.contains(edge.source()) && valid.contains(edge.target())) {
+                projected.add(edge.target());
+            }
+        }
+        for (ResourceLocation host : projected) {
+            View view = project(host, modifierHosts.contains(host), retained, valid, graph);
             tables.put(host, view);
+            if (!retained.contains(host)) continue;
             for (ResourceLocation folded : view.folded()) {
                 hosts.computeIfAbsent(folded, ignored -> new LinkedHashSet<>()).add(host);
             }
         }
         Map<ResourceLocation, List<ResourceLocation>> orderedHosts = new HashMap<>();
         hosts.forEach((id, parents) -> orderedHosts.put(id, parents.stream().sorted().toList()));
-        return new CatalogTopology(tables, orderedHosts);
+        return new CatalogTopology(tables, orderedHosts, modifierHosts, retained);
+    }
+
+    /** 收录根或至少一次完整调用可执行该表自身的修改器。 */
+    public boolean runsModifiers(ResourceLocation id) {
+        return modifierHosts.contains(id);
     }
 
     /** 目录成员具有独立进度和概率。 */
     public boolean retains(ResourceLocation id) {
-        return this.tables.containsKey(id);
+        return retained.contains(id);
+    }
+
+    /** 隐藏的透传载体也需要单独求解表体分布。 */
+    public boolean needsProjection(ResourceLocation id) {
+        return tables.containsKey(id);
     }
 
     /** 读取宿主的导航及观测范围。 */
@@ -175,29 +208,36 @@ public final class CatalogTopology {
         return this.hosts.getOrDefault(table, List.of());
     }
 
-    private static View project(ResourceLocation host, Set<ResourceLocation> retained,
+    private static View project(ResourceLocation host, boolean runsModifiers, Set<ResourceLocation> retained,
             Set<ResourceLocation> valid, LootTableReferenceGraph graph) {
         Set<ResourceLocation> children = new LinkedHashSet<>();
         Set<ResourceLocation> folded = new LinkedHashSet<>();
-        Set<Visit> expanded = new HashSet<>();
-        ArrayDeque<LootCallSite> edges = new ArrayDeque<>(graph.directEdges(host));
-        while (!edges.isEmpty()) {
-            LootCallSite edge = edges.removeFirst();
-            if (!admitted(edge, valid, true) || host.equals(edge.target())) {
-                continue;
-            }
-            if (retained.contains(edge.target())) {
-                children.add(edge.target());
-            } else {
-                folded.add(edge.target());
-                boolean full = edge.kind().runsModifiers();
-                if (!expanded.add(new Visit(edge.target(), full, false))) continue;
-                for (LootCallSite nested : graph.directEdges(edge.target())) {
-                    if (admitted(nested, valid, full)) edges.add(nested);
+        Set<ResourceLocation> nativeChildren = new HashSet<>();
+        Set<ResourceLocation> fullChildren = new HashSet<>();
+        var discoveries = new ArrayList<LootCallSite>();
+        record Step(ResourceLocation id, boolean full, boolean nativePath) {}
+        Set<Step> expanded = new HashSet<>();
+        var pending = new ArrayDeque<Step>();
+        pending.add(new Step(host, runsModifiers, true));
+        while (!pending.isEmpty()) {
+            var step = pending.removeFirst();
+            if (!expanded.add(step)) continue;
+            for (var edge : graph.directEdges(step.id())) {
+                var target = edge.target();
+                if (!admitted(edge, valid, step.full()) || host.equals(target)) continue;
+                if (step.id().equals(host) && edge.discovered()) discoveries.add(edge);
+                boolean nativePath = step.nativePath() && edge.kind() == LootCallSite.Kind.NATIVE_RAW;
+                if (retained.contains(target)) {
+                    children.add(target);
+                    if (nativePath) nativeChildren.add(target);
+                    if (edge.kind().runsModifiers()) fullChildren.add(target);
+                } else {
+                    folded.add(target);
+                    pending.add(new Step(target, edge.kind().runsModifiers(), nativePath));
                 }
             }
         }
-        return new View(List.copyOf(children), folded);
+        return new View(List.copyOf(children), folded, nativeChildren, fullChildren, discoveries);
     }
 
     private static boolean admitted(LootCallSite edge, Set<ResourceLocation> valid, boolean fullCall) {
@@ -259,7 +299,10 @@ public final class CatalogTopology {
         return singleRoll && entry.kind() == EntryKind.ITEM ? Shape.WRAPPER : Shape.BRANCH;
     }
 
-    private record Visit(ResourceLocation id, boolean fullCall, boolean external) {}
+    // 透传入口承载注入物品，其表体内的具名引用才是宿主的子表。
+    private enum Scope { LOCAL, EXTERNAL, INJECTION_BODY }
+
+    private record Visit(ResourceLocation id, boolean fullCall, Scope scope) {}
 
     private enum Shape { WRAPPER, BRANCH, OPAQUE }
 }

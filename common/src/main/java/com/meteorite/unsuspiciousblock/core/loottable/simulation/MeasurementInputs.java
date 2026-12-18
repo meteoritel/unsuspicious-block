@@ -242,17 +242,14 @@ public final class MeasurementInputs {
             list(writer, addresses, MeasurementInputs::address);
         });
         if (probe) {
-            for (var entry : children) {
-                for (var child : entry.getValue()) {
-                    var call = child.path().getLast();
-                    if (!call.discovered()) continue;
-                    table(out, child.tableId());
-                    if (call.kind().runsModifiers()) {
-                        var query = call.queriesChild() ? child.tableId() : plan.modifierTable();
-                        modifiers(out, query, rules.forTable(query));
-                    }
+            list(out, request.discoveries().stream().sorted(CALL_SITE_ORDER).toList(), (writer, call) -> {
+                site(writer, call);
+                table(writer, call.target());
+                if (call.kind().runsModifiers()) {
+                    var query = call.queriesChild() ? call.target() : plan.modifierTable();
+                    modifiers(writer, query, rules.forTable(query));
                 }
-            }
+            });
         }
         table(out, address.rootTable());
         table(out, address.tableId());
