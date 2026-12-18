@@ -29,6 +29,8 @@ public final class JournalTextColors {
     public static final int PROB_UNKNOWN = 0xFF4A4038;
     /** 书页内完成态正文本色（深森绿，满足 WCAG AA 对比度）。 */
     public static final int COMPLETED = 0xFF2F6E2D;
+    /** 羊皮纸浅底上的禁用/锁定选项文字色（低饱和灰褐，与正文拉开层级同时保持可读）。 */
+    public static final int DISABLED = 0xFF827970;
 
     private JournalTextColors() {
     }

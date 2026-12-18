@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
@@ -24,6 +25,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -61,15 +63,16 @@ public final class ScenarioControlsView {
 
     /** 同一场景输入下的单选状态，供行样式、提示和交互共用。 */
     public record GroupChoiceState(boolean selected, boolean disabled) {
-        /** 返回当前选中状态对应的单选图标。 */
+        /** 返回当前状态对应的图标；未选中且硬约束不可选时使用锁定图标。 */
         public UiIcon icon() {
-            return selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
+            if (selected) return UiAtlas.RADIO_SELECTED;
+            return disabled ? UiAtlas.icon(UiAtlas.Icon.DISABLED) : UiAtlas.RADIO_UNSELECTED;
         }
 
-        /** 选中项使用界面的选中色，硬约束禁用项使用提示色。 */
+        /** 选中项使用界面的选中色，硬约束不可选项使用淡化禁用色。 */
         public int nameColor(int selectedColor) {
             if (selected) return selectedColor;
-            return disabled ? TEXT_COLORS.hint() : TEXT_COLORS.body();
+            return disabled ? JournalTextColors.DISABLED : TEXT_COLORS.body();
         }
     }
 
@@ -267,7 +270,37 @@ public final class ScenarioControlsView {
         return new GroupChoiceState(selected(group, option, input), disabled);
     }
 
-    /** 选项的暗底提示依次展示标题、分区成员与当前场景的自然生成提示。 */
+    /** 选项的暗底富提示：依次展示标题、带语义图标的分区成员，并以分隔线隔离锁定原因。 */
+    public static UiRichTooltipSpec groupTooltipSpec(SimulationOptions options, ExclusiveScenarioGroup group,
+                                                     Option option, GroupChoiceState state) {
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
+        var title = ScenarioLabel.groupOptionLabel(options, group, option).copy().withStyle(TooltipBuilder.TITLE);
+        spec.line(title);
+
+        Component members = groupMemberDetails(options, group, option);
+        if (members != null) {
+            UiIcon axisIcon = group.axis() == Axis.BIOME ? UiAtlas.TT_BIOME
+                    : group.axis() == Axis.DIMENSION ? UiAtlas.TT_DIMENSION : null;
+            int textIndent = axisIcon != null ? UiAtlas.ICON_SIZE + 3 : 0;
+            Component header = ScenarioSession.text("groups.members_header").copy().withStyle(TooltipBuilder.LABEL);
+            if (axisIcon != null) {
+                spec.iconLine(axisIcon, header, 0, false);
+            } else {
+                spec.line(header);
+            }
+            spec.line(members.copy().withStyle(TooltipBuilder.BODY), textIndent, false);
+        }
+
+        if (state.disabled()) {
+            spec.divider();
+            var reason = ScenarioSession.text("groups.unusual_dimension_biome_hint").copy()
+                    .withStyle(TooltipBuilder.NEGATIVE);
+            spec.iconLine(UiAtlas.STATUS_BLOCKED, reason, 0, false);
+        }
+        return spec.build();
+    }
+
+    /** 选项的暗底纯文本提示：供只接受文本列表的文档行使用，与富提示共享同一层级和语义色。 */
     public static List<Component> groupTooltip(SimulationOptions options, ExclusiveScenarioGroup group, Option option,
                                                GroupChoiceState state) {
         List<Component> lines = new ArrayList<>();
@@ -275,30 +308,37 @@ public final class ScenarioControlsView {
         lines.addAll(ClientTooltipBridge.splitLines(title, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         lines.addAll(groupTooltipDetails(options, group, option));
         if (state.disabled()) {
-            var hint = ScenarioSession.text("groups.unusual_dimension_biome_hint").copy().withStyle(TooltipBuilder.HINT);
-            lines.addAll(ClientTooltipBridge.splitLines(hint, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+            lines.add(CommonComponents.EMPTY);
+            var reason = Component.literal("⚠ ").withStyle(TooltipBuilder.NEGATIVE)
+                    .append(ScenarioSession.text("groups.unusual_dimension_biome_hint").copy()
+                            .withStyle(TooltipBuilder.NEGATIVE));
+            lines.addAll(ClientTooltipBridge.splitLines(reason, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         }
         return List.copyOf(lines);
     }
 
     static List<Component> groupTooltipDetails(SimulationOptions options, ExclusiveScenarioGroup group, Option option) {
-        if (group.axis() != Axis.DIMENSION && group.axis() != Axis.BIOME) return List.of();
-        List<Component> members = ScenarioLabel.partitionMemberLabels(options, group, option);
-        if (members.size() <= 1) return List.of();
+        Component details = groupMemberDetails(options, group, option);
+        if (details == null) return List.of();
+        List<Component> lines = new ArrayList<>();
+        lines.add(ScenarioSession.text("groups.members_header").copy().withStyle(TooltipBuilder.LABEL));
+        lines.addAll(ClientTooltipBridge.splitLines(details.copy().withStyle(TooltipBuilder.BODY),
+                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        return List.copyOf(lines);
+    }
 
-        Component details;
+    private static @Nullable Component groupMemberDetails(SimulationOptions options, ExclusiveScenarioGroup group,
+                                                          Option option) {
+        if (group.axis() != Axis.DIMENSION && group.axis() != Axis.BIOME) return null;
+        List<Component> members = ScenarioLabel.partitionMemberLabels(options, group, option);
+        if (members.size() <= 1) return null;
+
         if (members.size() > MAX_TOOLTIP_PARTITION_MEMBERS) {
             Component representatives = ScenarioLabel.joinPartitionMemberLabels(
                     members.subList(0, PARTITION_TOOLTIP_PREVIEW_LIMIT));
-            details = ScenarioSession.text("groups.members_summary", members.size(), representatives);
-        } else {
-            details = ScenarioLabel.joinPartitionMemberLabels(members);
+            return ScenarioSession.text("groups.members_summary", members.size(), representatives);
         }
-        List<Component> lines = new ArrayList<>();
-        lines.add(ScenarioSession.text("groups.members_header").copy().withStyle(TooltipBuilder.HINT));
-        lines.addAll(ClientTooltipBridge.splitLines(details.copy().withStyle(TooltipBuilder.LABEL),
-                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
-        return List.copyOf(lines);
+        return ScenarioLabel.joinPartitionMemberLabels(members);
     }
 
     /**

@@ -350,7 +350,10 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                 var group = choice.group();
                 var option = choice.option();
                 var input = draft().input();
-                if (choice.state().selected() || choice.state().disabled()) return;
+                if (choice.state().selected() || choice.state().disabled()) {
+                    if (!list.focusState().isVisible()) list.setSelectedIndex(-1);
+                    return;
+                }
                 options.selectGroup(input, group.id(), option.id()).ifPresentOrElse(this::applyEnvironmentEdit,
                         () -> error = ScenarioSession.text("scope.location_conflict_state"));
             }
@@ -540,13 +543,18 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         }
         int index = hit.rowIndex(list);
         if (index >= 0 && index < rows.size()) {
-            List<Component> lines = switch (rows.get(index)) {
-                case Heading ignored -> List.of();
-                case GroupChoice choice ->
-                        ScenarioControlsView.groupTooltip(options, choice.group(), choice.option(), choice.state());
-                case Independent(var row) -> row.tooltip(row.state(options, rowInput, rowWorld), true);
-            };
-            if (!lines.isEmpty()) hit = hit.withTextTooltip(lines, list.bounds());
+            switch (rows.get(index)) {
+                case Heading ignored -> { }
+                case GroupChoice choice -> {
+                    var spec = ScenarioControlsView.groupTooltipSpec(options, choice.group(), choice.option(), choice.state());
+                    hit = JournalRichTooltip.attach(hit.withTextTooltip(spec.lines(), list.bounds()),
+                            spec, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+                }
+                case Independent(var row) -> {
+                    List<Component> lines = row.tooltip(row.state(options, rowInput, rowWorld), true);
+                    if (!lines.isEmpty()) hit = hit.withTextTooltip(lines, list.bounds());
+                }
+            }
         } else if (hit.owns(probe)) {
             hit = hit.withTextTooltip(List.of(
                     ScenarioSession.text("probe.button").copy().withStyle(TooltipBuilder.TITLE),
