@@ -183,7 +183,7 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 调度顺序维护资源代、
 - **叠加与个人态** 选定基础规则后应用实例 overlay。个人态 SPI 独立绑定，最多回落到修改器 SPI 命中的来源层。
 - **按需编码** 仅在提供方、模板或声明读取 Codec 字段、不透明回退需要黑箱摘要或执行 inspect、export-draft 时编码。一次解析或诊断共享一次编码。常驻快照仅保留元数据与已产生的摘要。
 
-NeoForge 对不透明修改器保留参考基线与实机观测，并在隔离条件满足时执行按需黑箱试抽。[证据边界](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
+NeoForge 对不透明修改器保留参考基线与实机观测，隔离试抽和实机追踪共用具名子表发现边。原样追加的子表独立求值，父表按联合调用次数合成入口和终表概率。[证据边界](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
 
 配置刷新采用事件驱动：NeoForge 入口在全部已加载模组的 Mod Event Bus 订阅 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并结合 `DynamicStateToken` 在影响已发布目录的输入实际变化时触发新代次。 [资源代捕获](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootPipeline.java) · [条件语义](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootConditionSemantics.java) · [实例声明](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootRuleDeclarations.java) · [公开 SPI](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java)
 

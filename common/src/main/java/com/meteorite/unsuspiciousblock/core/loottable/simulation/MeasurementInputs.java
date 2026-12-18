@@ -241,6 +241,19 @@ public final class MeasurementInputs {
             var addresses = entry.getValue().stream().sorted(ADDRESS_ORDER).toList();
             list(writer, addresses, MeasurementInputs::address);
         });
+        if (probe) {
+            for (var entry : children) {
+                for (var child : entry.getValue()) {
+                    var call = child.path().getLast();
+                    if (!call.discovered()) continue;
+                    table(out, child.tableId());
+                    if (call.kind().runsModifiers()) {
+                        var query = call.queriesChild() ? child.tableId() : plan.modifierTable();
+                        modifiers(out, query, rules.forTable(query));
+                    }
+                }
+            }
+        }
         table(out, address.rootTable());
         table(out, address.tableId());
         var initial = Services.PLATFORM.initialLootQueryId();

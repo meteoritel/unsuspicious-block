@@ -33,7 +33,7 @@ import java.util.List;
 import java.util.function.Predicate;
 
 /** 平台单步试抽使用的场景快照、合成工具与输入栈。 */
-public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, Site site, int draw,
+public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, ResourceLocation table, Site site, int draw,
                                LootHost host, SimulationProfile profile, RandomSource random,
                                Session session, Access access) {
     /** 同一槽位在全批次内读取过的输入。 */
@@ -46,6 +46,22 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
 
     /** 每个任务独占假人，每抽独占上下文。 */
     public static final class Session {
+        private final ChildCallTrace calls = new ChildCallTrace();
+        private final Predicate<ResourceLocation> allowed;
+
+        Session(Predicate<ResourceLocation> allowed) {
+            this.allowed = allowed;
+        }
+
+        /** FULL 嵌套调度同样服从试抽黑名单与熔断。 */
+        public boolean allows(ResourceLocation modifier) {
+            return allowed.test(modifier);
+        }
+
+        public ChildCallTrace calls() {
+            return calls;
+        }
+
         private final ObjectArrayList<ItemStack> items = new ObjectArrayList<>();
 
         private @Nullable ServerPlayer actor;

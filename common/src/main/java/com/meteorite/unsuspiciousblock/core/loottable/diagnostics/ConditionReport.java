@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Edge;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
@@ -45,7 +46,7 @@ public final class ConditionReport {
     /** 已脱离游戏对象的目录代次。 */
     public record Snapshot(long generation, String resourceDigest, ConditionInventory inventory,
                            List<LootInvocationAddress> boundAddresses, List<LootConditionTrials.Outcome> trials,
-                           List<Measurement> measurements, List<Confirmation> confirmations) {}
+                           List<Measurement> measurements, List<Confirmation> confirmations, List<Edge> discoveries) {}
 
     /** 已完成的场景测量，导出时只取宿主事实和证据类别。 */
     public record Measurement(LootInvocationAddress address, LootHost host, SimulationMeasurement reading) {}
@@ -105,6 +106,8 @@ public final class ConditionReport {
         report.addProperty("generation", snapshot.generation());
         report.addProperty("resource_digest", snapshot.resourceDigest());
         report.add("filter", JSON.toJsonTree(filter));
+        report.add("discovered_edges", LootModifierDiagnostics.discoveries(snapshot.discoveries().stream()
+                .filter(edge -> filter.table() == null || filter.table().equals(edge.slot().host())).toList()));
         var entries = new JsonArray();
         int bytes = 0;
         boolean truncated = snapshot.inventory().truncated();
@@ -235,6 +238,8 @@ public final class ConditionReport {
             targets.add(id, JSON.toJsonTree(layers));
         });
         row.add("layers", targets);
+        row.add("child_triggers", JSON.toJsonTree(evidence.children().triggers()));
+        row.add("composed_probabilities", JSON.toJsonTree(evidence.children().readings()));
         return row;
     }
 

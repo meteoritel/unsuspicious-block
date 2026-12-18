@@ -420,6 +420,10 @@ public final class LootRuleSet {
             return opaque && origin == Origin.NORMAL ? Origin.AMBIGUOUS : origin;
         }
 
+        public boolean opaque() {
+            return opaque;
+        }
+
         public String owner() {
             return owner;
         }

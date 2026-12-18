@@ -1,5 +1,16 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
+import java.util.ArrayDeque;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Origin;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Slot;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Effect;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Call;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Range;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Solution;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import java.util.SplittableRandom;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.Constants;
@@ -62,7 +73,7 @@ final class BlackboxLootProbe {
 
     private final SimulationRequest request;
     private final Target target;
-    private final BlackboxLootTrial.Session session = new BlackboxLootTrial.Session();
+    private final BlackboxLootTrial.Session session;
     private final Set<ItemStack> uncertain = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<LootResultSignature> discoveries = new HashSet<>();
     private BlackboxConfirmation confirmation;
@@ -73,6 +84,10 @@ final class BlackboxLootProbe {
     private final Consumer<ResourceLocation> trip;
     private final Map<ResourceLocation, Step> steps = new LinkedHashMap<>();
     private final ResourceLocation query;
+    private final Map<Call, Integer> vector = new HashMap<>();
+    private final Set<ItemStack> decomposed = Collections.newSetFromMap(new IdentityHashMap<>());
+    private boolean restart;
+    private final Map<ChildCallKey, Solution> solutions;
     private int nextModifier;
     private @Nullable Scenario activeScenario;
     private @Nullable List<Drop> output;
@@ -80,12 +95,15 @@ final class BlackboxLootProbe {
     @SuppressWarnings("resource") // 试抽站点借用服务端管理的世界。
     BlackboxLootProbe(SimulationRequest request, Target target, List<Region> programs,
                       SimulationMeasurement base, boolean completeCapture,
-                      Set<ResourceLocation> fused, Consumer<ResourceLocation> trip) {
+                      Map<ChildCallKey, Solution> solutions, Set<ResourceLocation> fused, Consumer<ResourceLocation> trip) {
         this.request = request;
+        this.solutions = solutions;
         this.base = base;
         this.completeCapture = completeCapture;
         confirmation = BlackboxConfirmation.forRequest(request, target.site().level().registryAccess());
         this.target = target;
+        var settings = ServerLootTableConfigManager.effectiveSettings();
+        session = new BlackboxLootTrial.Session(id -> !fused.contains(id) && settings.allowsBlackboxProbe(id));
         this.fused = fused;
         this.trip = trip;
         query = request.plan().modifierTable();
@@ -104,14 +122,22 @@ final class BlackboxLootProbe {
 
         var features = target.site().level().enabledFeatures();
         for (var rule : target.modifiers()) {
-            steps.put(rule.id(), new Step(rule));
+            var step = new Step(rule);
+            var slot = new Slot(request.tableId(), query, rule.id());
+            solutions.forEach((key, solution) -> {
+                var site = key.site(slot);
+                if (request.callGroups().get(key.tableId()).stream().anyMatch(address -> address.path().getLast().equals(site))) {
+                    step.keys.add(key);
+                }
+            });
+            steps.put(rule.id(), step);
         }
         var compiled = new LinkedHashMap<Region, Replay>();
         for (var region : programs.stream().sorted(Comparator.comparing(Region::stableKey)).toList()) {
             var program = region.program();
             var sampler = new LootProgramSampler(program, stack -> stack.isItemEnabled(features),
                     request.catalogView(), batchSeed, null);
-            compiled.put(region, new Replay(program.modifiers(), sampler));
+            compiled.put(region, new Replay(region.environment(), program.modifiers(), sampler));
         }
         var dimension = target.key().dimension().location();
         var inDimension = compiled.entrySet().stream().filter(entry -> entry.getKey().matches(Axis.DIMENSION, dimension))
@@ -129,15 +155,49 @@ final class BlackboxLootProbe {
         unavailable |= scenarios.isEmpty() || steps.isEmpty();
     }
 
+    /** 仅在分层时按实际后缀确定能否合成终表。撤销透传后从完整后缀重新推导。 */
+    private Map<Call, Map<String, Range>> factors(Scenario scenario) {
+        if (solutions.isEmpty()) return Map.of();
+        var factors = new LinkedHashMap<Call, Map<String, Range>>();
+        var replay = scenario.replay();
+        boolean survives = true;
+        for (var modifier : replay.modifiers().reversed()) {
+            var step = steps.get(modifier.id());
+            if (step != null && !step.fallback && !step.keys.isEmpty()) {
+                var slot = new Slot(request.tableId(), query, modifier.id());
+                for (var key : step.keys) {
+                    var events = solutions.get(key).factors(replay.environment(), target.key().dimension().location(),
+                            scenario.stratum().biome(), key.site(slot), step.owner, survives);
+                    if (events.isEmpty()) {
+                        step.fallback = true;
+                        return Map.of();
+                    }
+                    factors.put(new Call(modifier.id(), key), events);
+                }
+                continue;
+            }
+            survives &= modifier.paths().stream().allMatch(path -> path.operation() == Operation.APPEND
+                    || path.operation() == Operation.UNKNOWN_APPEND);
+        }
+        return factors;
+    }
+
     private void startExploration() {
         if (steps.values().stream().allMatch(step -> step.skipped)) {
             phase = Phase.COMPLETE;
             return;
         }
+        var byScenario = new IdentityHashMap<Scenario, Map<Call, Map<String, Range>>>();
+        int eligible;
+        do {
+            eligible = activeSlots();
+            for (var scenario : scenarios) byScenario.put(scenario, factors(scenario));
+        } while (eligible != activeSlots());
+        boolean distinctEnvironments = byScenario.values().stream().distinct().limit(2).count() > 1;
         int biomes = target.replayBiomes().size();
         boolean readsBiome = steps.values().stream().anyMatch(step -> step.access.biome);
-        collapsed = !readsBiome && biomes > 1 && samePrograms(biomes);
-        mixed = !collapsed && biomes > STRATIFIED_BIOMES;
+        collapsed = !distinctEnvironments && !readsBiome && biomes > 1 && samePrograms(biomes);
+        mixed = !distinctEnvironments && !collapsed && biomes > STRATIFIED_BIOMES;
         var grouped = new LinkedHashMap<BlackboxConfirmation.Stratum, List<Scenario>>();
         for (var scenario : scenarios) {
             if (collapsed && scenario.biomeIndex() != 0) {
@@ -149,8 +209,20 @@ final class BlackboxLootProbe {
             }
             grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(scenario);
         }
-        grouped.forEach((key, choices) -> layers.add(new Layer(key, choices, grouped.size())));
+        grouped.forEach((key, choices) -> {
+            var factors = byScenario.get(choices.getFirst());
+            layers.add(new Layer(key, choices, grouped.size(), new ChildProbabilityMath(factors)));
+        });
+        if (distinctEnvironments) {
+            var shared = new HashSet<String>();
+            for (var layer : layers) shared.addAll(layer.histogram.targets());
+            for (var layer : layers) layer.histogram.includeTargets(shared);
+        }
         phase = Phase.EXPLORE;
+    }
+
+    private int activeSlots() {
+        return (int) steps.values().stream().filter(step -> !step.fallback && !step.keys.isEmpty()).count();
     }
 
     private boolean samePrograms(int biomes) {
@@ -168,8 +240,9 @@ final class BlackboxLootProbe {
             if (draws >= pilotDraws) {
                 startExploration();
             }
-        } else if (collapsed && steps.values().stream().anyMatch(step -> step.access.biome)) {
+        } else if (restart || collapsed && steps.values().stream().anyMatch(step -> step.access.biome)) {
             // 延迟到随机门控之后的首次读取使合层失效。保留候选，重新使用独立的分层样本。
+            restart = false;
             layers.clear();
             completed = 0;
             cursor = 0;
@@ -177,8 +250,16 @@ final class BlackboxLootProbe {
             startExploration();
         } else {
             var layer = layers.get(cursor);
-            boolean done = phase == Phase.EXPLORE ? layer.exploration.observe(candidates)
-                    : confirmation.commit(layer.stratum, prefix, Objects.requireNonNull(output), uncertain);
+            boolean done;
+            if (phase == Phase.EXPLORE) {
+                layer.histogram.explore(vector);
+                done = layer.exploration.observe(candidates);
+            } else {
+                var residual = Objects.requireNonNull(output);
+                if (!decomposed.isEmpty()) residual.removeIf(drop -> decomposed.contains(drop.stack()));
+                done = confirmation.commit(layer.stratum, prefix, residual, uncertain, vector,
+                        scenario.replay().sampler().enteredChildren());
+            }
             if (done) {
                 layer.finished = true;
                 completed++;
@@ -186,8 +267,15 @@ final class BlackboxLootProbe {
             if (completed == layers.size()) {
                 boolean nextBatch = phase == Phase.EXPLORE
                         || discoveries.stream().anyMatch(item -> !confirmation.registered(item));
+                if (steps.values().stream().anyMatch(step -> step.newEdge && !step.invalid)) {
+                    // 新代次会签发子调用。当前图上继续确认叶子会丢失稀有候选，并为过期地址分配分母。
+                    unavailable = true;
+                    output = null;
+                    return;
+                }
                 if (completeCapture && nextBatch) {
-                    var strata = layers.stream().map(entry -> entry.stratum).toList();
+                    var strata = new LinkedHashMap<BlackboxConfirmation.Stratum, ChildProbabilityMath>();
+                    for (var entry : layers) strata.put(entry.stratum, entry.histogram);
                     boolean plain = layers.size() == 1 && !mixed && scenario.replay().modifiers().size() == 1
                             && scenario.replay().modifiers().getFirst().provenance().tier() == Tier.OPAQUE_FALLBACK;
                     confirmation.freeze(discoveries, strata, base, plain, ++round);
@@ -247,6 +335,8 @@ final class BlackboxLootProbe {
             activeScenario = selected;
             session.begin();
             uncertain.clear();
+            vector.clear();
+            decomposed.clear();
             candidates.clear();
             output = selected.replay().sampler().startProbeDraw(random.nextLong());
             if (phase == Phase.CONFIRM) {
@@ -274,6 +364,7 @@ final class BlackboxLootProbe {
         }
     }
 
+    @SuppressWarnings("resource") // 试抽站点借用服务端管理的世界。
     private void run(ResourceLocation modifier, Step step, List<Drop> previous, Scenario scenario) {
         var input = new ArrayList<ItemStack>(previous.size());
         var nativeItems = session.items();
@@ -283,7 +374,7 @@ final class BlackboxLootProbe {
             nativeItems.add(stack);
             input.add(stack.copy());
         }
-        var trial = new BlackboxLootTrial(modifier, query, target.site(), scenario.biomeIndex(),
+        var trial = new BlackboxLootTrial(modifier, query, request.tableId(), target.site(), scenario.biomeIndex(),
                 request.plan().host(), request.plan().scenario().profile(), scenario.replay().sampler().drawRandom(),
                 session, step.access);
         calls++;
@@ -298,6 +389,15 @@ final class BlackboxLootProbe {
                 return;
             }
             result = reading.get();
+        } catch (ChildCallTrace.Blocked blocked) {
+            unavailable = true;
+            return;
+        } catch (ChildCallTrace.Recursion cycle) {
+            var trace = session.calls();
+            ArchaeologyJournalServerCatalog.observeChildCalls(target.site().level().getServer(), trace.slot(),
+                    trace.cyclicCalls(), Effect.NON_PASSTHROUGH, Origin.PROBE, true);
+            unavailable = true;
+            return;
         } catch (RuntimeException | LinkageError | AssertionError failure) {
             unavailable = true;
             trip.accept(modifier);
@@ -310,11 +410,36 @@ final class BlackboxLootProbe {
         }
 
         boolean unchanged = sameOrder(input, result);
+        var trace = session.calls();
+        boolean called = !trace.counts().isEmpty();
+        if (called || !unchanged) {
+            var effect = trace.classify(input, result);
+            boolean newKey = step.seen.addAll(trace.counts().keySet());
+            boolean revoked = effect != Effect.APPEND_VERBATIM && !step.invalid;
+            step.invalid |= revoked;
+            if (newKey || revoked && (!step.seen.isEmpty() || !step.keys.isEmpty())) {
+                boolean added = ArchaeologyJournalServerCatalog.observeChildCalls(target.site().level().getServer(),
+                        trace.slot(), step.seen, step.invalid ? Effect.NON_PASSTHROUGH : effect, Origin.PROBE, false);
+                step.newEdge |= added && !step.keys.containsAll(step.seen);
+            }
+            if (!step.fallback && (step.invalid || !step.keys.containsAll(trace.counts().keySet()))) {
+                step.fallback = true;
+                restart |= phase != Phase.SCREEN && !step.keys.isEmpty();
+            }
+        }
+        boolean split = called && !step.fallback;
+        if (split) {
+            trace.counts().forEach((key, count) -> vector.put(new Call(modifier, key), count));
+        }
         if (phase == Phase.SCREEN && step.broad) {
-            step.changed |= !unchanged;
+            step.changed |= called || !unchanged || !step.keys.isEmpty();
             step.skipped = !step.changed && ++step.attempts >= pilotDraws;
         }
         if (unchanged && sameStacks(previous, result)) return;
+        if (split && (phase == Phase.SCREEN || layers.get(cursor).histogram.survives(modifier))) {
+            appendChildren(previous, input, result, step);
+            return;
+        }
         for (var item : additions(input, result)) {
             var signature = LootResultSignature.similarInjection(item, step.owner);
             discoveries.add(signature);
@@ -349,6 +474,30 @@ final class BlackboxLootProbe {
                     uncertain.add(stack);
                 }
                 previous.add(new Drop(stack, before.route()));
+            }
+        }
+    }
+
+    /** 原列表可被复制或重排，按完整栈内容分派已有路径和新栈，保留后续修改器看到的真实顺序。 */
+    private void appendChildren(List<Drop> previous, List<ItemStack> input, List<ItemStack> result, Step step) {
+        var routes = new HashMap<ChildCallTrace.Stack, ArrayDeque<Drop>>();
+        for (int index = 0; index < input.size(); index++) {
+            var key = new ChildCallTrace.Stack(input.get(index));
+            routes.computeIfAbsent(key, ignored -> new ArrayDeque<>()).add(previous.get(index));
+        }
+        previous.clear();
+        var injection = CatalogTopology.Route.ROOT.enterInjection(step.owner, true);
+        for (var stack : result) {
+            if (stack.isEmpty()) continue;
+            var donors = routes.get(new ChildCallTrace.Stack(stack));
+            if (donors == null || donors.isEmpty()) {
+                decomposed.add(stack);
+                previous.add(new Drop(stack, injection));
+            } else {
+                var donor = donors.removeFirst();
+                if (uncertain.contains(donor.stack())) uncertain.add(stack);
+                if (decomposed.contains(donor.stack())) decomposed.add(stack);
+                previous.add(new Drop(stack, donor.route()));
             }
         }
     }
@@ -396,7 +545,8 @@ final class BlackboxLootProbe {
             }
         });
         var dependencies = new BlackboxLootEvidence.Dependencies(reads.tool, reads.luck, reads.biome, reads.origin);
-        return new BlackboxLootEvidence(discoveries, covered, confirmation.results(), batch, dependencies, mixed, pruned);
+        var composition = batch.complete() ? confirmation.composition() : ChildProbabilityMath.Composition.EMPTY;
+        return new BlackboxLootEvidence(discoveries, covered, confirmation.results(), batch, dependencies, mixed, pruned, composition);
     }
 
     void logFinished() {
@@ -432,16 +582,18 @@ final class BlackboxLootProbe {
         }
     }
 
-    private record Replay(List<LootProgram.Modifier> modifiers, LootProgramSampler sampler) {}
+    private record Replay(LootEnvironment environment, List<LootProgram.Modifier> modifiers, LootProgramSampler sampler) {}
     private record Scenario(BlackboxConfirmation.Stratum stratum, int biomeIndex, Replay replay) {}
 
     private static final class Layer {
         private final BlackboxConfirmation.Stratum stratum;
         private final List<Scenario> choices;
         private final BlackboxExploration exploration;
+        private final ChildProbabilityMath histogram;
         private boolean finished;
 
-        private Layer(BlackboxConfirmation.Stratum stratum, List<Scenario> choices, int strata) {
+        private Layer(BlackboxConfirmation.Stratum stratum, List<Scenario> choices, int strata, ChildProbabilityMath histogram) {
+            this.histogram = histogram;
             this.stratum = stratum;
             this.choices = choices;
             exploration = new BlackboxExploration(strata);
@@ -469,6 +621,11 @@ final class BlackboxLootProbe {
         private final String owner;
         private final BlackboxLootTrial.Access access = new BlackboxLootTrial.Access();
         private final boolean broad;
+        private final Set<ChildCallKey> keys = new HashSet<>();
+        private final Set<ChildCallKey> seen = new HashSet<>();
+        private boolean fallback;
+        private boolean invalid;
+        private boolean newEdge;
         private int attempts;
         private boolean changed;
         private boolean skipped;

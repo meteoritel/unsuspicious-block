@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Access;
@@ -23,7 +24,7 @@ public final class BlackboxLootScope {
 
     /** 在同一线程执行隔离调用，退出或抛出异常时清除作用域。 */
     public static <T> T construct(Site site, Supplier<T> action) {
-        return run(new Scope(site, null, null), action);
+        return run(new Scope(site, null, null, null), action);
     }
 
     private static <T> T run(Scope scope, Supplier<T> action) {
@@ -41,7 +42,22 @@ public final class BlackboxLootScope {
     /** 只在第三方修改器执行期间统计访问，排除假人构造和清理。 */
     public static <T> T apply(BlackboxLootTrial trial, Supplier<T> action) {
         var site = trial.site();
-        return run(new Scope(site, trial.access(), site.biome(trial.draw())), action);
+        return run(new Scope(site, trial.access(), site.biome(trial.draw()), trial.session()), action);
+    }
+
+    /** 仅在隔离 apply 执行期间暴露调用旁路。 */
+    public static @Nullable ChildCallTrace calls() {
+        var session = active() ? ACTIVE.get().session() : null;
+        return session == null ? null : session.calls();
+    }
+
+    /** 平台即将进入 FULL 的真实修改器调度时校验所有槽位。 */
+    public static void requireAllowed(Set<ResourceLocation> modifiers) {
+        var session = ACTIVE.get().session();
+        if (session == null) return;
+        for (var id : modifiers) {
+            if (!session.allows(id)) throw new ChildCallTrace.Blocked();
+        }
     }
 
     static void read(LootContextParam<?> parameter) {
@@ -90,5 +106,5 @@ public final class BlackboxLootScope {
         return scope != null && scope.site().level() == reader ? scope : null;
     }
 
-    private record Scope(Site site, @Nullable Access access, @Nullable Holder<Biome> biome) {}
+    private record Scope(Site site, @Nullable Access access, @Nullable Holder<Biome> biome, @Nullable BlackboxLootTrial.Session session) {}
 }

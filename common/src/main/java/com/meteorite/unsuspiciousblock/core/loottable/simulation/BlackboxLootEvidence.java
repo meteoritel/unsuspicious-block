@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Composition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -14,7 +16,8 @@ import java.util.Set;
 /** 一次场景试抽中观察到的当步新增候选。后续修改器仍可能移除或替换产物。 */
 public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<ResourceLocation> modifiers,
                                    Map<String, List<Probability.Layer>> experiments, Batch batch,
-                                   Dependencies dependencies, boolean mixedBiomes, Set<ResourceLocation> pruned) {
+                                   Dependencies dependencies, boolean mixedBiomes, Set<ResourceLocation> pruned,
+                                   Composition children) {
     /** 活跃槽位的上下文读集。即使早筛剪枝也保留实际读取的轴。 */
     public record Dependencies(boolean tool, boolean luck, boolean biome, boolean origin) {}
     /** 后到目标只在下一次独立确认中登记，缺层读数只供服务端诊断。 */
@@ -45,7 +48,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
 
     /** 将候选投影到本次查阅，保留已建模的终点读数和参考基线。 */
     public SimulationMeasurement apply(SimulationMeasurement base) {
-        if (discoveries.isEmpty() && experiments.isEmpty()) {
+        if (discoveries.isEmpty() && experiments.isEmpty() && children.readings().isEmpty()) {
             return base;
         }
 
@@ -70,12 +73,26 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
         items.replaceAll((key, model) -> combine("item:" + key, model));
         groups.replaceAll((key, model) -> combine("group:" + key, model));
         identities.replaceAll((id, model) -> combine("identity:" + id, model));
-        return new SimulationMeasurement(items, base.childProbabilities(), groups, signatures,
+        var entries = new LinkedHashMap<>(base.childProbabilities());
+        entries.replaceAll((id, model) -> combine("child:" + id, model));
+        var calls = new LinkedHashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
+        base.callProbabilities().forEach((id, probabilities) -> {
+            var updated = new LinkedHashMap<>(probabilities);
+            updated.replaceAll((address, model) -> {
+                var site = address.path().getLast();
+                var reading = site.discovered() ? children.readings().get(ChildProbabilityMath.callKey(site)) : null;
+                return reading == null ? model : reading.estimate();
+            });
+            calls.put(id, Map.copyOf(updated));
+        });
+        return new SimulationMeasurement(items, entries, groups, signatures,
                 base.discoveredDirectly(), base.discoveredChildSources(), sources, base.possibleUnlisted(),
-                identities, base.callProbabilities(), base.causes(), base.removals(), base.excludedEntries());
+                identities, calls, base.causes(), base.removals(), base.excludedEntries());
     }
 
     private Probability.Evidence combine(String key, Probability.Evidence model) {
+        var composite = children.readings().get(key);
+        if (composite != null) return composite.estimate();
         var layers = experiments.get(key);
         return !batch.complete() || layers == null ? model : new Probability.Joint(model, layers, mixedBiomes);
     }

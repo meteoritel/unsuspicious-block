@@ -1,5 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Origin;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Slot;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Effect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet.OutputOrigins;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
@@ -147,7 +152,54 @@ public final class ArchaeologyJournalServerCatalog {
         var current = applied;
         if (resources != null && current != null && current.catalog().matchesResources(server)) {
             resources.warmEncounter(current.preview());
+            var discoveries = resources.discoveries;
+            boolean pending = discoveries.changed();
+            discoveries.drain();
+            discoveries.flush();
+            if (!pending && discoveries.changed()) resources.nextPublication = server.getTickCount() + DYNAMIC_STATE_CHECK_TICKS;
+            if (discoveries.changed() && server.getTickCount() >= resources.nextPublication) {
+                resources.nextPublication = server.getTickCount() + DYNAMIC_STATE_CHECK_TICKS;
+                var worker = LootProbabilitySimulationWorker.get();
+                if (worker == null || !worker.hasPlayerRequests()) {
+                    republishDiscoveries(server, current);
+                }
+            }
         }
+    }
+
+    /** 保留生效资源、编译器和配置，按新拓扑签发地址。 */
+    private static void republishDiscoveries(MinecraftServer server, Applied current) {
+        CatalogGeneration generation;
+        try {
+            generation = buildGeneration(server, current.config(), current.signatureExclusions(), current.preview(), false);
+        } catch (RuntimeException failure) {
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to publish discovered loot calls", failure);
+            return;
+        }
+        applied = new Applied(current.config(), current.signatureExclusions(), generation, current.preview());
+        retireSimulations(server);
+        JournalCatalogHandler.broadcast(server, generation.generation());
+    }
+
+    /** 只接收当前服务端资源的物理调用。返回是否新增了可挂载的发现边。 */
+    public static boolean observeChildCalls(MinecraftServer server, Slot slot, Set<ChildCallKey> keys,
+                                         Effect effect, Origin origin, boolean cycle) {
+        var resources = resourceAnalysis;
+        if (resources == null || resources.registries() != server.reloadableRegistries() || !server.isSameThread()) return false;
+        var store = resources.discoveries;
+        if (origin == Origin.RUNTIME) {
+            store.enqueue(slot, keys, effect, cycle);
+            return false;
+        }
+        boolean pending = store.changed();
+        boolean added = store.observe(slot, keys, effect, origin, cycle);
+        if (!pending && store.changed()) resources.nextPublication = server.getTickCount() + DYNAMIC_STATE_CHECK_TICKS;
+        return added;
+    }
+
+    /** 诊断与目录投影读取同一份已归一化调用。 */
+    public static List<DiscoveredLootEdges.Edge> discoveredEdges() {
+        return resourceAnalysis == null ? List.of() : resourceAnalysis.discoveries.snapshot();
     }
 
     /** 账本与目录使用同一代次的活跃槽位和产物归属。 */
@@ -343,7 +395,7 @@ public final class ArchaeologyJournalServerCatalog {
         long buildStart = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         try {
             if (captures != null) resourceAnalysis = captureResources(server, captures);
-            generation = buildGeneration(server, settings, signatureExclusions, preview);
+            generation = buildGeneration(server, settings, signatureExclusions, preview, discardMeasurements);
             CatalogReadSnapshot snapshot = generation.readSnapshot();
             if (Constants.LOOT_PROFILE_ENABLED) {
                 LootRuleCapture.Stats captureStats = resources(server).captures().stats();
@@ -363,7 +415,10 @@ public final class ArchaeologyJournalServerCatalog {
             return false;
         }
 
-        if (discardMeasurements) LootCacheStorage.clear(server);
+        if (discardMeasurements) {
+            LootCacheStorage.clear(server);
+            resources(server).discoveries.clear();
+        }
         boolean reproject = !signatureExclusions().declarations().equals(signatureExclusions.declarations());
         applied = new Applied(settings, signatureExclusions, generation, preview);
         generation.observationStore().revalidate(generation::observationStructure);
@@ -378,6 +433,8 @@ public final class ArchaeologyJournalServerCatalog {
                     + "Inspect with /usb journal catalog conditions report", Constants.LOG_TAG);
         }
         retireSimulations(server);
+        var worker = LootProbabilitySimulationWorker.get();
+        if (worker != null) worker.resetFuses();
         JournalCatalogHandler.broadcast(server, generation.generation());
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             var state = ArchaeologyJournalStateHolder.getState(player);
@@ -446,7 +503,7 @@ public final class ArchaeologyJournalServerCatalog {
         LootRuleSet rules = new LootRuleSet(captures, server.registryAccess(), conditions, sources);
         return new ResourceAnalysis(registries, manager, sources, rules, captures,
                 new LootTableCompiler(server.registryAccess(), sources, conditions, rules),
-                JournalCategoryLoader.load(manager));
+                JournalCategoryLoader.load(manager), new DiscoveredLootEdges(server, sources, rules));
     }
 
     /**
@@ -473,13 +530,17 @@ public final class ArchaeologyJournalServerCatalog {
         private final LootRuleCapture captures;
         private final LootTableCompiler compiler;
         private final JournalCategoryLoader.CategorySet categories;
+        private final DiscoveredLootEdges discoveries;
+        private int nextPublication;
         private final Set<ResourceLocation> encountered = new HashSet<>();
         private final ArrayDeque<ResourceLocation> pendingEncounters = new ArrayDeque<>();
         private @Nullable Map<ResourceLocation, LootEntryFacts.Entry> entries;
 
         private ResourceAnalysis(ReloadableServerRegistries.Holder registries, ResourceManager resourceManager,
                                  LootTableSourceSnapshot sources, LootRuleSet rules, LootRuleCapture captures,
-                                 LootTableCompiler compiler, JournalCategoryLoader.CategorySet categories) {
+                                 LootTableCompiler compiler, JournalCategoryLoader.CategorySet categories,
+                                 DiscoveredLootEdges discoveries) {
+            this.discoveries = discoveries;
             this.registries = registries;
             this.resourceManager = resourceManager;
             this.sources = sources;
@@ -601,16 +662,17 @@ public final class ArchaeologyJournalServerCatalog {
     public static ArchaeologyJournalCatalog.LoadResult preview(MinecraftServer server, Snapshot config) {
         return ArchaeologyJournalCatalog.load(0, resources(server), server.registryAccess(),
                 new LootFunctionPreviewContext(server.overworld()), config.rules(),
-                LootSignaturePolicy.load(server.getResourceManager(), config.settings().signatureExclusions()));
+                LootSignaturePolicy.load(server.getResourceManager(), config.settings().signatureExclusions()), discoveredEdges());
     }
 
     private static CatalogGeneration buildGeneration(MinecraftServer server, Snapshot config,
                                                      LootSignaturePolicy signatureExclusions,
-                                                     LootFunctionPreviewContext preview) {
+                                                     LootFunctionPreviewContext preview, boolean discardMeasurements) {
         long generation = ++generationCounter;
         ResourceAnalysis resources = resources(server);
         ArchaeologyJournalCatalog.LoadResult loadResult = ArchaeologyJournalCatalog.load(
-                generation, resources, server.registryAccess(), preview, config.rules(), signatureExclusions);
+                generation, resources, server.registryAccess(), preview, config.rules(), signatureExclusions,
+                discardMeasurements ? List.of() : resources.discoveries.snapshot());
         loadResult.staticTables().keySet().stream().sorted().forEach(LootTableNames::resolveDisplayName);
         LootTableNames.logMissingTranslationSummary();
         if (!loadResult.nativeCycleComponents().isEmpty()) {
@@ -646,6 +708,12 @@ public final class ArchaeologyJournalServerCatalog {
                 signatureExclusions,
                 new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
+        catalogGeneration.readSnapshot();
+        if (!discardMeasurements) resources.discoveries.published(loadResult.disabled());
+        if (!loadResult.disabled().isEmpty()) {
+            Constants.LOG.warn("{}Disabled cyclic modifier calls in catalog {}: {}", Constants.LOG_TAG,
+                    generation, loadResult.disabled());
+        }
         logUnknownConditions(loadResult.session());
         Constants.LOG.debug("{}Prepared loot catalog: generation={} tables={}",
                 Constants.LOG_TAG, generation, staticTables.size());
@@ -1046,9 +1114,9 @@ public final class ArchaeologyJournalServerCatalog {
     public static boolean representsRuntimeCall(ResourceLocation source, ResourceLocation target,
                                                 boolean nativeCall, boolean fullCall) {
         CatalogGeneration generation = currentGeneration();
-        if (generation == null || fullCall) return false;
+        if (generation == null) return false;
         boolean declared = generation.session().referenceGraph().directEdges(source).stream()
-                .anyMatch(call -> (call.kind() == Kind.NATIVE_RAW) == nativeCall && call.target().equals(target));
+                .anyMatch(call -> (call.kind() == Kind.NATIVE_RAW) == nativeCall && call.target().equals(target) && call.kind().runsModifiers() == fullCall);
         if (!declared) return false;
         var view = generation.topology().view(source);
         return view.children().contains(target) || view.folded().contains(target)
@@ -1194,6 +1262,18 @@ public final class ArchaeologyJournalServerCatalog {
             case REJECTED_QUEUE_FULL -> OnDemandOutcome.REJECTED_QUEUE_FULL;
             case PLAYER_LIMIT -> OnDemandOutcome.PLAYER_LIMIT;
         };
+    }
+
+    /** 子表沿已签发路径求值，复用本抽宿主的场景、世界选择与输入。 */
+    public static SimulationRequest childRequest(SimulationRequest parent, LootInvocationAddress address) {
+        var generation = Objects.requireNonNull(currentGeneration());
+        var ref = new LootInvocationRef(parent.generation(), address, parent.ref().token());
+        var bound = Objects.requireNonNull(generation.resolve(ref, ignored -> true));
+        var context = bound.context();
+        var inherited = parent.plan();
+        var plan = new LootInvocationPlan(address, parent.input(), inherited.scenario(), inherited.host(),
+                inherited.worldSelection(), context.queryId(), bound.rules().baseline(), context.scope());
+        return prepareRequest(generation, bound, plan, null, null, null, 0);
     }
 
     private static SimulationRequest prepareRequest(
@@ -1396,7 +1476,7 @@ public final class ArchaeologyJournalServerCatalog {
         var identity = current.readSnapshot().identity();
         return new ConditionReport.Snapshot(current.generation(), String.valueOf(identity.hash()),
                 current.conditionInventory, current.boundAddresses(), current.trialOutcomes(),
-                current.conditionMeasurements(), current.conditionConfirmations());
+                current.conditionMeasurements(), current.conditionConfirmations(), discoveredEdges());
     }
 
     /**

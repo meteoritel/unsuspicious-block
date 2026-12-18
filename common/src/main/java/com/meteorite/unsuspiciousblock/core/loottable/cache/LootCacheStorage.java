@@ -37,6 +37,7 @@ public final class LootCacheStorage {
     private final LootMeasurementData measurements = new LootMeasurementData(this, measurementBuckets);
     private final Area<BlackboxLootData.Bucket> blackboxBuckets = new Area<>(BlackboxLootData.FORMAT);
     private final BlackboxLootData blackbox = new BlackboxLootData(blackboxBuckets);
+    private final Area<List<DiscoveredLootEdges.Edge>> discovered = new Area<>(DiscoveredLootEdges.FORMAT);
     private long generation;
     private int ticks;
 
@@ -100,6 +101,7 @@ public final class LootCacheStorage {
         storage.dirty.clear();
         storage.measurementBuckets.clear();
         storage.blackboxBuckets.clear();
+        storage.discovered.clear();
         if (Files.notExists(storage.root)) {
             storage.dirty.clear();
             return;
@@ -121,6 +123,10 @@ public final class LootCacheStorage {
 
     LootMeasurementData measurements() {
         return measurements;
+    }
+
+    Area<List<DiscoveredLootEdges.Edge>> discovered() {
+        return discovered;
     }
 
     BlackboxLootData blackbox() {

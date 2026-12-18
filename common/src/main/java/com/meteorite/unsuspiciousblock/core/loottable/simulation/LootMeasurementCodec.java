@@ -1,5 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Call;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Composition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Reading;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Trigger;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -148,6 +154,69 @@ public final class LootMeasurementCodec {
         return new Probability.Layer(in.readResourceLocation(), in.readVarInt(), in.readVarInt(), in.readVarInt(),
                 in.readVarInt(), in.readVarLong(), in.readVarInt(), in.readVarInt(), in.readDouble(),
                 in.readBoolean() ? new Probability.Confidence(in.readDouble(), in.readDouble()) : null);
+    }
+
+    /** 黑箱分片独占原始联合计数，测量与网络只复用概率值的编码。 */
+    public static void writeComposition(FriendlyByteBuf out, Composition composition) {
+        out.writeCollection(composition.triggers(), (buffer, trigger) -> {
+            buffer.writeResourceLocation(trigger.biome());
+            buffer.writeVarInt(trigger.region());
+            buffer.writeVarInt(trigger.hits());
+            buffer.writeVarInt(trigger.draws());
+            buffer.writeBoolean(trigger.predeclared());
+            buffer.writeDouble(trigger.confidence().lower()).writeDouble(trigger.confidence().upper());
+            buffer.writeVarInt(trigger.counts().size());
+            trigger.counts().forEach((call, count) -> {
+                buffer.writeResourceLocation(call.modifier());
+                buffer.writeResourceLocation(call.child().tableId());
+                buffer.writeEnum(call.child().callMode());
+                buffer.writeEnum(call.child().context());
+                buffer.writeVarInt(count);
+            });
+        });
+        out.writeVarInt(composition.readings().size());
+        composition.readings().forEach((key, reading) -> {
+            out.writeUtf(key);
+            writeProbability(out, reading.estimate());
+            out.writeDouble(reading.confidence().lower()).writeDouble(reading.confidence().upper());
+        });
+    }
+
+    /** 集合长度以分片剩余字节校验，调用向量不裁剪。 */
+    public static Composition readComposition(FriendlyByteBuf in) {
+        var triggers = new ArrayList<Trigger>();
+        for (int remaining = compositionSize(in); remaining > 0; remaining--) {
+            var biome = in.readResourceLocation();
+            int region = in.readVarInt();
+            int hits = in.readVarInt();
+            int draws = in.readVarInt();
+            boolean predeclared = in.readBoolean();
+            var confidence = new Probability.Confidence(in.readDouble(), in.readDouble());
+            var vector = new LinkedHashMap<Call, Integer>();
+            for (int keys = compositionSize(in); keys > 0; keys--) {
+                var modifier = in.readResourceLocation();
+                var child = new ChildCallKey(in.readResourceLocation(), in.readEnum(LootCallSite.Kind.class),
+                        in.readEnum(ChildCallKey.ChildContextKey.class));
+                int count = in.readVarInt();
+                if (count <= 0 || !child.context().supported() || vector.put(new Call(modifier, child), count) != null) {
+                    throw new DecoderException("Invalid child call vector");
+                }
+            }
+            triggers.add(new Trigger(biome, region, vector, hits, draws, predeclared, confidence));
+        }
+        var readings = new LinkedHashMap<String, Reading>();
+        for (int remaining = compositionSize(in); remaining > 0; remaining--) {
+            String key = in.readUtf();
+            var reading = new Reading(readEvidence(in), new Probability.Confidence(in.readDouble(), in.readDouble()));
+            if (readings.put(key, reading) != null) throw new DecoderException("Duplicate child probability");
+        }
+        return new Composition(triggers, readings);
+    }
+
+    private static int compositionSize(FriendlyByteBuf in) {
+        int count = in.readVarInt();
+        if (count < 0 || count > in.readableBytes()) throw new DecoderException("Invalid child evidence length");
+        return count;
     }
 
     private static void writeProbability(FriendlyByteBuf out, Probability value) {

@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Call;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
@@ -54,8 +55,9 @@ final class BlackboxConfirmation {
     }
 
     private long responses;
+    private Map<Stratum, ChildProbabilityMath> histograms = Map.of();
 
-    void freeze(Set<LootResultSignature> discoveries, List<Stratum> strata,
+    void freeze(Set<LootResultSignature> discoveries, Map<Stratum, ChildProbabilityMath> strata,
                 SimulationMeasurement base, boolean exactPrefix, int round) {
         // 迟到目标另开独立分母。已收敛的目标只保留读数，不因后来发现而反复估计。
         if (!layers.isEmpty()) {
@@ -73,9 +75,13 @@ final class BlackboxConfirmation {
             targets.add("identity:" + entry.getValue());
         }
         for (var group : groups) targets.add("group:" + group);
+        boolean first = histograms.isEmpty();
+        if (first) histograms = strata;
+        for (var histogram : histograms.values()) targets.removeAll(histogram.targets());
         targets.removeAll(completed.keySet());
         // 轮间再按 1/(r(r+1)) 分配错误率，新增目标数不必预先给定。
-        responses = (long) targets.size() * strata.size() * RESPONSES_PER_CELL * round * (round + 1L);
+        long vectors = first ? histograms.values().stream().mapToLong(ChildProbabilityMath::responses).sum() : 0;
+        responses = ((long) targets.size() * strata.size() * RESPONSES_PER_CELL + vectors) * round * (round + 1L);
         if (exactPrefix) {
             base.identityProbabilities().forEach((id, evidence) -> {
                 if (targets.contains("identity:" + id) && evidence instanceof Probability.Baseline baseline
@@ -85,8 +91,9 @@ final class BlackboxConfirmation {
                 }
             });
         }
-        for (var stratum : strata) {
+        for (var stratum : strata.keySet()) {
             var layer = new Layer();
+            if (first) layer.histogram = histograms.get(stratum);
             for (var target : targets) {
                 layer.counts.put(target, new Counts());
             }
@@ -105,9 +112,13 @@ final class BlackboxConfirmation {
         return present;
     }
 
-    boolean commit(Stratum stratum, Set<String> prefix, List<Drop> output, Set<ItemStack> uncertain) {
+    boolean commit(Stratum stratum, Set<String> prefix, List<Drop> output, Set<ItemStack> uncertain,
+                   Map<Call, Integer> vector, Set<ResourceLocation> nativeChildren) {
         var layer = layers.get(stratum);
         var events = events(output, uncertain);
+        if (layer.histogram != null) {
+            layer.histogram.observe(vector, events.confirmed().keySet(), events.ambiguous(), nativeChildren);
+        }
         for (var key : prefix) {
             if (masses.containsKey(key)) {
                 layer.counts.get(key).prefix++;
@@ -134,6 +145,7 @@ final class BlackboxConfirmation {
         }
         var plan = new SequentialEstimate(layer.draws, responses);
         layer.counts.forEach((key, counts) -> counts.assess(plan, layer.draws, masses.getOrDefault(key, -1.0)));
+        if (layer.histogram != null) layer.histogram.assess(plan, responses);
         layer.next = plan.next(layer.draws);
         return layer.next == 0;
     }
@@ -166,6 +178,10 @@ final class BlackboxConfirmation {
         return signatures.containsKey(signature.toStoredKey());
     }
 
+    ChildProbabilityMath.Composition composition() {
+        return ChildProbabilityMath.combine(histograms);
+    }
+
     Map<String, List<Probability.Layer>> results() {
         var output = new LinkedHashMap<>(completed);
         publish(output);
@@ -196,6 +212,7 @@ final class BlackboxConfirmation {
         private final Map<String, Counts> counts = new LinkedHashMap<>();
         private int draws;
         private int next = SequentialEstimate.FIRST;
+        private @Nullable ChildProbabilityMath histogram;
     }
 
     private static final class Counts {

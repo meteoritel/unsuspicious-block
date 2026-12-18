@@ -188,6 +188,7 @@ public final class BlackboxLootData {
                 buffer.writeUtf(entry.getKey(), MAX_TEXT_LENGTH);
                 buffer.writeCollection(entry.getValue(), LootMeasurementCodec::writeLayer);
             }
+            LootMeasurementCodec.writeComposition(buffer, evidence.children());
             var bytes = new byte[buffer.readableBytes()];
             buffer.readBytes(bytes);
             return bytes;
@@ -235,11 +236,12 @@ public final class BlackboxLootData {
                     throw new DecoderException("Invalid experiment layers");
                 }
             }
+            var children = LootMeasurementCodec.readComposition(buffer);
             if (buffer.isReadable() || modifiers.isEmpty()) {
                 throw new DecoderException("Invalid blackbox evidence");
             }
             return new BlackboxLootEvidence(discoveries, modifiers, experiments,
-                    new BlackboxLootEvidence.Batch(0, "COMPLETE", Set.of()), reads, mixed, pruned);
+                    new BlackboxLootEvidence.Batch(0, "COMPLETE", Set.of()), reads, mixed, pruned, children);
         } finally {
             buffer.release();
         }

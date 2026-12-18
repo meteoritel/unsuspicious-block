@@ -1824,6 +1824,10 @@ final class LootProgramEvaluator {
                     mergeCauses(targetCauses, other.targetCauses), commonRemovals(removals, other.removals));
         }
 
+        Probability.Evidence nonEmpty() {
+            return evidence(NONEMPTY);
+        }
+
         Probability.Evidence item(String key) {
             return evidence(new Event(key, null, false));
         }

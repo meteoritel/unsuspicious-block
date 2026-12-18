@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import java.util.Collections;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
@@ -61,6 +62,14 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
     }
     record Test(Read read, Set<ResourceLocation> matches) {}
     private record GuardGroup(List<LootItemCondition> guards, List<Test> tests) {}
+
+    boolean overlaps(LootEnvironment other) {
+        for (var entry : domains.entrySet()) {
+            var domain = other.domains.get(entry.getKey());
+            if (domain != null && Collections.disjoint(entry.getValue(), domain)) return false;
+        }
+        return true;
+    }
 
     record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables) {}
 

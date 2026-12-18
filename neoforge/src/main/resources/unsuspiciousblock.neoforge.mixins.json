@@ -12,6 +12,8 @@
     "loot.LootProbeAttachmentAccess",
     "loot.LootContextTrialQueryMixin",
     "loot.CommonHooksLootModifierTrackingMixin",
+    "loot.LootContextAccess",
+    "loot.LootParamsAccess",
     "loot.LootTableModifierTrackingMixin"
   ],
   "injectors": {

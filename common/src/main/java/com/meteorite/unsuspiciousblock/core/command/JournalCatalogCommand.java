@@ -155,7 +155,16 @@ public final class JournalCatalogCommand {
             return 0;
         }
         source.sendSuccess(() -> Component.translatable(KEY + "glm.inspect.header", target.toString(), slots.size()), false);
-        for (LootModifierDiagnostics.Slot slot : slots) sendSlot(source, slot);
+        var discoveries = ArchaeologyJournalServerCatalog.discoveredEdges();
+        for (var slot : slots) {
+            sendSlot(source, slot);
+            for (var edge : discoveries) {
+                if (!slot.modifierId().equals(edge.slot().modifier())) continue;
+                source.sendSuccess(() -> Component.translatable(KEY + "glm.inspect.edge",
+                        edge.slot().host().toString(), edge.key().tableId().toString(), edge.key().callMode().name(),
+                        edge.origin().name(), edge.cycle() ? "dynamic_cycle" : edge.effect().name()), false);
+            }
+        }
         for (var profile : LootModifierRuntimeProfiler.profiles(target)) sendProfile(source, profile);
         return slots.size();
     }
@@ -231,7 +240,8 @@ public final class JournalCatalogCommand {
             return 0;
         }
         try {
-            var file = LootModifierDraftExporter.write(Services.PLATFORM.getGameDir(), draft);
+            var file = LootModifierDraftExporter.write(Services.PLATFORM.getGameDir(), draft,
+                    ArchaeologyJournalServerCatalog.discoveredEdges());
             source.sendSuccess(() -> Component.translatable(KEY + "glm.export.saved", file.toString()), true);
             return 1;
         } catch (IOException failure) {

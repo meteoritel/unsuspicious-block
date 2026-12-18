@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Edge;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
@@ -59,9 +60,18 @@ public final class ArchaeologyJournalCatalog {
     /** 沿收录根表投影生效表，保留收录根表的独立分类入口。 */
     static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
                            LootFunctionPreviewContext previewContext, LootTrackingRules rules,
-                           LootSignaturePolicy signatureExclusions) {
+                           LootSignaturePolicy signatureExclusions, List<Edge> discoveries) {
         LootTableSourceSnapshot sourceSnapshot = resources.sources();
         LootRuleSet lootRules = resources.rules();
+        var discovered = new LinkedHashMap<ResourceLocation, List<InjectionEdge>>();
+        var dynamicSites = new LinkedHashSet<LootCallSite>();
+        var disabled = new LinkedHashSet<LootCallSite>();
+        for (var edge : discoveries) {
+            if (edge.cycle()) disabled.add(edge.site());
+            if (!edge.admitted()) continue;
+            dynamicSites.add(edge.site());
+            discovered.computeIfAbsent(edge.slot().host(), ignored -> new ArrayList<>()).add(edge.injection());
+        }
         Set<ResourceLocation> trackedRoots = new LinkedHashSet<>();
         Set<ResourceLocation> excluded = new LinkedHashSet<>();
         for (ResourceLocation tableId : sourceSnapshot.tableIds()) {
@@ -80,6 +90,7 @@ public final class ArchaeologyJournalCatalog {
                 frontier.add(root);
             }
         }
+        Map<ResourceLocation, List<InjectionEdge>> injectionsBySource = new LinkedHashMap<>();
         while (!frontier.isEmpty()) {
             Set<ResourceLocation> batch = new LinkedHashSet<>();
             ArrayDeque<ResourceLocation> nativeQueue = new ArrayDeque<>(frontier);
@@ -101,7 +112,13 @@ public final class ArchaeologyJournalCatalog {
             if (batch.isEmpty()) break;
             lootRules.ensureScope(batch);
             for (ResourceLocation tableId : batch) {
-                for (InjectionEdge edge : lootRules.edgesFor(tableId)) {
+                var edges = lootRules.edgesFor(tableId);
+                if (discovered.containsKey(tableId)) {
+                    edges = new ArrayList<>(edges);
+                    edges.addAll(discovered.get(tableId));
+                }
+                if (!edges.isEmpty()) injectionsBySource.put(tableId, edges);
+                for (InjectionEdge edge : edges) {
                     ResourceLocation child = edge.target();
                     if (!excluded.contains(child) && !child.equals(tableId)
                             && sourceSnapshot.tableIds().contains(child) && !initialClosure.contains(child)) {
@@ -112,16 +129,15 @@ public final class ArchaeologyJournalCatalog {
         }
 
         List<InjectionEdge> closureInjectionEdges = new ArrayList<>();
-        Map<ResourceLocation, List<InjectionEdge>> injectionsBySource = new LinkedHashMap<>();
-        for (ResourceLocation tableId : initialClosure) {
-            List<InjectionEdge> edges = lootRules.edgesFor(tableId);
-            if (!edges.isEmpty()) {
-                injectionsBySource.put(tableId, edges);
-                closureInjectionEdges.addAll(edges);
-            }
-        }
-
+        injectionsBySource.values().forEach(closureInjectionEdges::addAll);
         LootTableReferenceGraph referenceGraph = LootTableReferenceGraph.build(sourceSnapshot, closureInjectionEdges);
+        disabled.addAll(referenceGraph.dynamicCycleEdges(initialClosure, dynamicSites));
+        if (!disabled.isEmpty()) {
+            closureInjectionEdges.removeIf(edge -> disabled.contains(edge.call()));
+            injectionsBySource.replaceAll((id, edges) -> discovered.containsKey(id)
+                    ? edges.stream().filter(edge -> !disabled.contains(edge.call())).toList() : edges);
+            referenceGraph = LootTableReferenceGraph.build(sourceSnapshot, closureInjectionEdges);
+        }
         List<Set<ResourceLocation>> nativeCycleComponents = referenceGraph.nativeCyclesIn(initialClosure);
         Set<ResourceLocation> cycleTables = new LinkedHashSet<>();
         nativeCycleComponents.forEach(cycleTables::addAll);
@@ -213,7 +229,7 @@ public final class ArchaeologyJournalCatalog {
                 referenceGraph, compiledTables, batch.failures());
         return new LoadResult(session, topology, structure, Collections.unmodifiableMap(collected),
                 Map.copyOf(defaultTools), expansions, rulePool.build(),
-                Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents);
+                Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents, Set.copyOf(disabled));
     }
 
     // 保留实际发出的调用位点，让入口短路与权重筛选同样约束覆盖传播。
@@ -267,6 +283,6 @@ public final class ArchaeologyJournalCatalog {
                              Map<ResourceLocation, ExpandedTable> expansions, NormalizedRulePool rulePool,
                              Map<ResourceLocation, List<Candidate>> declarations,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
-                             List<Set<ResourceLocation>> nativeCycleComponents) {
+                             List<Set<ResourceLocation>> nativeCycleComponents, Set<LootCallSite> disabled) {
     }
 }

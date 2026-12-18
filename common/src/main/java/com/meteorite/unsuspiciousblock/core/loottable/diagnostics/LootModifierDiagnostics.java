@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Edge;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import net.minecraft.resources.ResourceLocation;
@@ -10,6 +13,24 @@ import java.util.List;
 /** 为管理员命令提供平台无关的 GLM 诊断结果。 */
 public final class LootModifierDiagnostics {
     private LootModifierDiagnostics() {}
+
+    static JsonArray discoveries(List<Edge> edges) {
+        var calls = new JsonArray();
+        for (var edge : edges) {
+            var entry = new JsonObject();
+            entry.addProperty("host", edge.slot().host().toString());
+            entry.addProperty("query", edge.slot().query().toString());
+            entry.addProperty("modifier", edge.slot().modifier().toString());
+            entry.addProperty("child", edge.key().tableId().toString());
+            entry.addProperty("mode", edge.key().callMode().name());
+            entry.addProperty("context", edge.key().context().name());
+            entry.addProperty("origin", edge.origin().name());
+            entry.addProperty("effect", edge.effect().name());
+            if (edge.cycle()) entry.addProperty("disabled", "dynamic_cycle");
+            calls.add(entry);
+        }
+        return calls;
+    }
 
     /** 单个候选的实际裁决。非 SPI 来源可省略层级、语义版本与原因。 */
     public record Binding(String kind, String source, String decision, @Nullable String layer,

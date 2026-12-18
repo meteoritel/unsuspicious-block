@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Edge;
+import java.util.List;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -22,13 +24,16 @@ public final class LootModifierDraftExporter {
     private LootModifierDraftExporter() {}
 
     /** 只写入配置目录内的草案专属路径，不接触任何数据包加载位置。 */
-    public static Path write(Path gameDirectory, LootModifierDiagnostics.DraftSource source) throws IOException {
+    public static Path write(Path gameDirectory, LootModifierDiagnostics.DraftSource source, List<Edge> discoveries) throws IOException {
         Path directory = gameDirectory.resolve("config").resolve(Constants.MOD_ID).resolve("glm_drafts");
         Files.createDirectories(directory);
         String stem = source.typeTemplate() ? "type__" + fileStem(source.codecTypeId())
                 : "rule__" + fileStem(source.modifierId());
         Path output = directory.resolve(stem + ".json");
-        String content = JSON.toJson(draft(source)).replace("\r\n", "\n").replace('\r', '\n');
+        var document = draft(source);
+        var edges = discoveries.stream().filter(edge -> edge.slot().modifier().equals(source.modifierId())).toList();
+        if (!edges.isEmpty()) document.add("discovered_edges", LootModifierDiagnostics.discoveries(edges));
+        String content = JSON.toJson(document).replace("\r\n", "\n").replace('\r', '\n');
         Files.writeString(output, content + "\n", StandardCharsets.UTF_8);
         return output;
     }

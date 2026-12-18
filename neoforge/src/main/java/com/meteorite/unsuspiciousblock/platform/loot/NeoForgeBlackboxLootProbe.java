@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Slot;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.entity.EntityType;
@@ -53,6 +54,7 @@ public final class NeoForgeBlackboxLootProbe {
         }
         var session = trial.session();
         var context = session.context(() -> createContext(trial));
+        session.calls().begin(new Slot(trial.table(), trial.query(), trial.modifier()), context);
         var result = BlackboxLootScope.apply(trial,
                 () -> modifier.apply(session.items(), context));
         return Optional.of(result);

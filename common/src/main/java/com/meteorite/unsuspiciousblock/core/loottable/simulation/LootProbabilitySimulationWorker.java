@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationJob.Output;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.ChildContextKey;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
@@ -274,11 +277,17 @@ public final class LootProbabilitySimulationWorker {
         this.lowQueue.addLast(item);
     }
 
+    /** 发现边合批发布时让在途玩家请求先完成。 */
+    public boolean hasPlayerRequests() {
+        return pendingPlayerTasks != 0;
+    }
+
     /** 退役任务并返回尚未结束的玩家请求。 */
     public List<CatalogSimulationSubmission> retire() {
         logCacheSummary();
         for (WorkItem item : this.enqueued.values()) {
             if (item.job != null) item.job.cancel();
+            if (item.children != null && item.children.job != null) item.children.job.cancel();
         }
         List<CatalogSimulationSubmission> waiting = this.enqueued.values().stream()
                 .filter(item -> !item.requesters.isEmpty())
@@ -289,7 +298,6 @@ public final class LootProbabilitySimulationWorker {
         current = null;
         enqueued.clear();
         playerInFlight.clear();
-        fusedModifiers.clear();
         captureWarnings.clear();
         pendingPlayerTasks = 0;
         cacheRequest = null;
@@ -408,7 +416,12 @@ public final class LootProbabilitySimulationWorker {
         blackboxHits++;
     }
 
-    /** 熔断状态由当前目录代次的工作器维护。 */
+    /** 资源重载和显式重建重置熔断，发现边合批发布沿用本代故障记录。 */
+    public void resetFuses() {
+        fusedModifiers.clear();
+    }
+
+    /** 熔断状态由当前资源代次的工作器维护。 */
     public boolean isFused(ResourceLocation modifier) {
         return fusedModifiers.contains(modifier);
     }
@@ -469,10 +482,11 @@ public final class LootProbabilitySimulationWorker {
         LootProbabilitySimulator.SimResult completedResult;
         try {
             if (item.job == null) {
-                item.job = new LootProbabilitySimulationJob(level, item.request, item.cachedMeasurement,
-                        item.request.probe() != null && item.cachedBlackbox == null);
+                var output = item.request.probe() != null && item.cachedBlackbox == null ? Output.REPLAY : Output.MEASUREMENT;
+                item.job = new LootProbabilitySimulationJob(level, item.request, item.cachedMeasurement, output);
             }
-            if (!item.job.advance(this.computation, deadlineNanos, this)) {
+            boolean completed = item.job.advance(this.computation, deadlineNanos, this);
+            if (!completed) {
                 var preview = item.job.takePreview();
                 if (preview != null) {
                     publishPreview(server, item, preview);
@@ -487,8 +501,10 @@ public final class LootProbabilitySimulationWorker {
                     && item.requesters.keySet().stream().anyMatch(id -> server.getPlayerList().getPlayer(id) != null)) {
                 if (!allowProbe) return false;
                 if (item.probe == null) {
+                    if (item.children == null) item.children = new ChildSolutions(item.request);
+                    if (!item.children.advance(level, deadlineNanos)) return false;
                     item.probe = new BlackboxLootProbe(item.request, target, item.job.probePrograms(),
-                            completedResult.measurement(), item.job.completeCapture(),
+                            completedResult.measurement(), item.job.completeCapture(), item.children.solved,
                             fusedModifiers, id -> {
                         fusedModifiers.add(id);
                         ArchaeologyJournalServerCatalog.invalidateBlackboxEvidence(server, item.request.generation(), id);
@@ -608,6 +624,7 @@ public final class LootProbabilitySimulationWorker {
         private Publication publication;
         private LootProbabilitySimulationJob job;
         private @Nullable BlackboxLootProbe probe;
+        private @Nullable ChildSolutions children;
         private boolean previewDelivered;
         private long startedNanos;
         private long activeNanos;
@@ -623,6 +640,49 @@ public final class LootProbabilitySimulationWorker {
             this.request = request;
             this.priority = priority;
             this.publication = request.baseline() ? Publication.BASELINE : Publication.REQUEST_ONLY;
+        }
+    }
+
+    /** 目录已切断动态环。一个宿主场景中相同子调用共用作业，先完成子表再启动父表确认。 */
+    private final class ChildSolutions {
+        private final SimulationRequest parent;
+        private final Map<ChildCallKey, LootInvocationAddress> pending = new LinkedHashMap<>();
+        private final Map<ChildCallKey, ChildProbabilityMath.Solution> solved = new HashMap<>();
+        private @Nullable LootProbabilitySimulationJob job;
+
+        private ChildSolutions(SimulationRequest parent) {
+            this.parent = parent;
+            for (var group : parent.callGroups().values()) {
+                for (var address : group) {
+                    var site = address.path().getLast();
+                    if (!site.discovered() || !site.source().equals(parent.tableId())) continue;
+                    var context = site.queriesChild() ? ChildContextKey.CHILD_QUERY : ChildContextKey.INHERITED;
+                    var key = new ChildCallKey(site.target(), site.kind(), context);
+                    pending.putIfAbsent(key, address);
+                }
+            }
+        }
+
+        private boolean advance(ServerLevel level, long deadline) {
+            var iterator = pending.entrySet().iterator();
+            while (iterator.hasNext()) {
+                if (System.nanoTime() >= deadline) return false;
+                var entry = iterator.next();
+                if (job == null) {
+                    var request = ArchaeologyJournalServerCatalog.childRequest(parent, entry.getValue());
+                    job = new LootProbabilitySimulationJob(level, request, null, Output.CHILD);
+                }
+                if (!job.advance(computation, deadline, LootProbabilitySimulationWorker.this)) {
+                    return false;
+                }
+                var result = job.result();
+                if (result != null && result.successful() && job.completeCapture() && !job.distributions().isEmpty()) {
+                    solved.put(entry.getKey(), new ChildProbabilityMath.Solution(job.distributions()));
+                }
+                job = null;
+                iterator.remove();
+            }
+            return true;
         }
     }
 

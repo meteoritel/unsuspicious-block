@@ -1,5 +1,18 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.ChildContextKey;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Slot;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildCallTrace;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Origin;
+import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootContextAccess;
+import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootParamsAccess;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.storage.loot.LootTable;
+import java.util.Objects;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootScope;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
@@ -42,12 +55,31 @@ public final class NeoForgeLootTracking {
     private NeoForgeLootTracking() {}
 
     /** 在 raw 之前建立完整抽取帧，避免将它自身的 raw 误判为 GLM 子表调用。 */
-    public static ObjectArrayList<ItemStack> drawFull(@Nullable ResourceLocation table, LootContextParamSet parameters,
+    public static ObjectArrayList<ItemStack> drawFull(LootTable source,
                                                       LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
-        if (BlackboxLootScope.active()) {
-            return original.call(context);
+        var trial = BlackboxLootScope.calls();
+        if (trial != null) {
+            boolean direct = trial.direct();
+            if (direct) record(trial, source, context, LootCallSite.Kind.MODIFIER_FULL);
+            trial.enter(source, true);
+            try {
+                var result = original.call(context);
+                if (direct) result.forEach(trial::emit);
+                return result;
+            } finally {
+                trial.leave(source);
+            }
         }
-        boolean newDiscoveryScope = DISCOVER_TABLES.get() == null && supportedHost(parameters, context);
+        if (BlackboxLootScope.active()) return original.call(context);
+        var table = namedId(source);
+        var trace = liveTrace();
+        if (trace != null) {
+            record(trace, source, context, LootCallSite.Kind.MODIFIER_FULL);
+            var result = trackFull(table, context, original);
+            result.forEach(trace::emit);
+            return result;
+        }
+        boolean newDiscoveryScope = DISCOVER_TABLES.get() == null && supportedHost(source.getParamSet(), context);
         if (!newDiscoveryScope) {
             return trackFull(table, context, original);
         }
@@ -81,7 +113,7 @@ public final class NeoForgeLootTracking {
         LootTrackingContext tracking = LootTrackingContextHolder.current();
         Dispatch caller = parent != null && parent.tracking == tracking ? parent.dispatch : null;
         if (caller != null) return drawFullChild(parent, caller, table, context, original);
-        if (table == null || BuiltInLootTables.EMPTY.location().equals(table)) return original.call(context);
+        if (table == null) return original.call(context);
 
         LootSession session = LootTrackingContextHolder.currentSession();
         if (tracking != null && session != null && table.equals(tracking.currentTableId())
@@ -163,6 +195,11 @@ public final class NeoForgeLootTracking {
     /** 固定当代调度次序，并在 CommonHooks 的返回注入之后收口。 */
     public static ObjectArrayList<ItemStack> dispatch(@Nullable ResourceLocation table, ObjectArrayList<ItemStack> loot,
                                                       LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
+        if (BlackboxLootScope.active()) {
+            var active = (ActiveLootModifierAccess) LootModifierManagerAccess.unsuspiciousblock$getLootModifierManager();
+            BlackboxLootScope.requireAllowed(active.unsuspiciousblock$rules().keySet());
+            return original.call(table, loot, context);
+        }
         Roll roll = CURRENT.get();
         if (roll == null || roll.suspended || !roll.ledger.active() || !roll.table().equals(table)
                 || roll.tracking != LootTrackingContextHolder.current()) {
@@ -186,7 +223,7 @@ public final class NeoForgeLootTracking {
     public static ObjectArrayList<ItemStack> apply(IGlobalLootModifier modifier, ObjectArrayList<ItemStack> loot,
                                                    LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
         Roll roll = CURRENT.get();
-        if (roll == null) return original.call(modifier, loot, context);
+        if (roll == null || BlackboxLootScope.active()) return original.call(modifier, loot, context);
         Dispatch host = roll.dispatch;
         if (host == null || roll.suspended || host.context != context || host.step != null || !roll.ledger.beginModifier()) {
             return original.call(modifier, loot, context);
@@ -199,18 +236,28 @@ public final class NeoForgeLootTracking {
         if (before == null) return original.call(modifier, loot, context);
 
         boolean observe = LootRuntimeObservation.enabled();
-        var step = new Step(modifierId, observe ? new ArrayList<>() : null);
+        var server = context.getLevel().getServer();
+        var query = context.getQueriedLootTableId();
+        var origins = modifierId == null ? null : ArchaeologyJournalServerCatalog.outputOrigins(server, query, modifierId);
+        ChildCallTrace trace = null;
+        if (origins != null && origins.opaque()) {
+            trace = new ChildCallTrace();
+            trace.begin(new Slot(roll.table(), query, modifierId), context);
+        }
+        var step = new Step(modifierId, observe ? new ArrayList<>() : null, trace);
         host.step = step;
         boolean succeeded = false;
         try {
             ObjectArrayList<ItemStack> result = original.call(modifier, loot, context);
             Kind kind = modifierId == null ? Kind.UNRESOLVED_MODIFIER : Kind.MODIFIER;
             var inherited = new Source(kind, roll.path, modifierId, roll.blackBoxSource);
-            var origins = modifierId == null || roll.blackBoxSource != null ? null
-                    : ArchaeologyJournalServerCatalog.outputOrigins(context.getLevel().getServer(),
-                    context.getQueriedLootTableId(), modifierId);
+            if (trace != null && !trace.counts().isEmpty()) {
+                var effect = trace.classify(before.originalStacks(), result);
+                var calls = trace.recursive() ? trace.cyclicCalls() : trace.counts().keySet();
+                ArchaeologyJournalServerCatalog.observeChildCalls(server, trace.slot(), calls, effect, Origin.RUNTIME, trace.recursive());
+            }
             host.last = roll.ledger.advance(before, result, stack -> {
-                if (origins == null) {
+                if (origins == null || roll.blackBoxSource != null) {
                     return inherited;
                 }
                 return switch (origins.classify(stack)) {
@@ -243,13 +290,98 @@ public final class NeoForgeLootTracking {
     }
 
     /** 公共 NestedLootTable 已切换父表上下文时，平台 raw 直接透传。 */
-    public static void drawRaw(@Nullable ResourceLocation table, LootContext context, Consumer<ItemStack> output,
+    public static void drawRaw(LootTable source, LootContext context, Consumer<ItemStack> output,
                                Operation<Void> original) {
-        trackRaw(table, context, output, original);
-        if (table != null && !BuiltInLootTables.EMPTY.location().equals(table) && DISCOVER_TABLES.get() != null
+        var trial = BlackboxLootScope.calls();
+        if (trial != null) {
+            if (trial.consumeBody(source)) {
+                original.call(context, output);
+                return;
+            }
+            var sink = trial.direct() ? observeRaw(trial, source, context, output) : output;
+            trial.enter(source, false);
+            try {
+                original.call(context, sink);
+            } finally {
+                trial.leave(source);
+            }
+            return;
+        }
+        if (BlackboxLootScope.active()) {
+            original.call(context, output);
+            return;
+        }
+        var table = namedId(source);
+        var trace = liveTrace();
+        var sink = trace == null ? output : observeRaw(trace, source, context, output);
+        trackRaw(table, context, sink, original);
+        if (table != null && DISCOVER_TABLES.get() != null
                 && !context.hasParam(LootContextParams.DAMAGE_SOURCE)) {
             ArchaeologyJournalServerCatalog.recordRuntimeEncounter(context.getLevel().getServer(), table);
         }
+    }
+
+    private static @Nullable ChildCallTrace liveTrace() {
+        var roll = CURRENT.get();
+        if (roll == null || roll.suspended || roll.dispatch == null || roll.dispatch.step == null
+                || roll.tracking != LootTrackingContextHolder.current()) return null;
+        return roll.dispatch.step.trace();
+    }
+
+    private static Consumer<ItemStack> observeRaw(ChildCallTrace trace, LootTable table, LootContext context,
+                                                   Consumer<ItemStack> output) {
+        if (output instanceof StackSplitter splitter) {
+            record(trace, table, context, LootCallSite.Kind.MODIFIER_SPLIT_RAW);
+            return splitter.observed(trace);
+        }
+        record(trace, table, context, LootCallSite.Kind.MODIFIER_RAW);
+        return stack -> {
+            trace.emit(stack);
+            output.accept(stack);
+        };
+    }
+
+    // NeoForge 在注册时才写入 ID，匿名表的字段仍为空。
+    private static @Nullable ResourceLocation namedId(LootTable table) {
+        var id = table.getLootTableId();
+        return BuiltInLootTables.EMPTY.location().equals(id) ? null : id;
+    }
+
+    private static void record(ChildCallTrace trace, LootTable table, LootContext context, LootCallSite.Kind mode) {
+        var id = namedId(table);
+        var registries = context.getLevel().getServer().reloadableRegistries();
+        if (id == null || registries.getLootTable(ResourceKey.create(Registries.LOOT_TABLE, id)) != table) {
+            trace.record(null);
+            return;
+        }
+        var key = new ChildCallKey(id, mode, contextKey(trace.parent(), context));
+        trace.record(key);
+        if (trace.recursive() && BlackboxLootScope.active()) throw new ChildCallTrace.Recursion();
+    }
+
+    private static ChildContextKey contextKey(LootContext parent, LootContext child) {
+        if (parent == child) return ChildContextKey.INHERITED;
+        var before = ((LootContextAccess) parent).unsuspiciousblock$params();
+        var after = ((LootContextAccess) child).unsuspiciousblock$params();
+        if (before.getLevel() != after.getLevel()) return ChildContextKey.UNREPRESENTABLE;
+        if (before.getLuck() != after.getLuck()) return ChildContextKey.CHANGED_LUCK;
+        if (before != after) {
+            var left = ((LootParamsAccess) before).unsuspiciousblock$params();
+            var right = ((LootParamsAccess) after).unsuspiciousblock$params();
+            if (!left.keySet().equals(right.keySet())) return ChildContextKey.UNREPRESENTABLE;
+            for (var parameter : left.keySet()) {
+                if (parameter == LootContextParams.TOOL) {
+                    if (!ItemStack.matches(before.getParameter(LootContextParams.TOOL), after.getParameter(LootContextParams.TOOL))) {
+                        return ChildContextKey.CHANGED_TOOL;
+                    }
+                } else if (!Objects.equals(left.get(parameter), right.get(parameter))) {
+                    return parameter == LootContextParams.ORIGIN ? ChildContextKey.CHANGED_ORIGIN : ChildContextKey.UNREPRESENTABLE;
+                }
+            }
+        }
+        var query = child.getQueriedLootTableId();
+        if (query.equals(parent.getQueriedLootTableId())) return ChildContextKey.INHERITED;
+        return query.equals(Services.PLATFORM.initialLootQueryId()) ? ChildContextKey.CHILD_QUERY : ChildContextKey.UNREPRESENTABLE;
     }
 
     private static void trackRaw(@Nullable ResourceLocation table, LootContext context, Consumer<ItemStack> output,
@@ -345,7 +477,9 @@ public final class NeoForgeLootTracking {
     public static Consumer<ItemStack> stackSplitter(ServerLevel level, Consumer<ItemStack> output,
                                                       Operation<Consumer<ItemStack>> original) {
         Roll roll = CURRENT.get();
-        if (roll == null || roll.suspended || !roll.ledger.active()) return original.call(level, output);
+        if (!BlackboxLootScope.active() && (roll == null || roll.suspended || !roll.ledger.active())) {
+            return original.call(level, output);
+        }
         return new StackSplitter(level, output, original);
     }
 
@@ -397,12 +531,25 @@ public final class NeoForgeLootTracking {
         }
     }
 
-    private record Step(@Nullable ResourceLocation modifierId, @Nullable List<ChildCall> calls) {}
+    private record Step(@Nullable ResourceLocation modifierId, @Nullable List<ChildCall> calls,
+                        @Nullable ChildCallTrace trace) {}
 
     private static final class StackSplitter implements Consumer<ItemStack> {
         private static final ThreadLocal<Emission> EMITTING = new ThreadLocal<>();
         private final Consumer<ItemStack> output;
         private final Consumer<ItemStack> splitter;
+        private @Nullable ChildCallTrace trace;
+
+        private Consumer<ItemStack> observed(ChildCallTrace observer) {
+            return stack -> {
+                trace = observer;
+                try {
+                    accept(stack);
+                } finally {
+                    trace = null;
+                }
+            };
+        }
 
         private StackSplitter(ServerLevel level, Consumer<ItemStack> output,
                               Operation<Consumer<ItemStack>> original) {
@@ -425,6 +572,7 @@ public final class NeoForgeLootTracking {
         }
 
         private void emit(ItemStack part) {
+            if (trace != null) trace.emit(part);
             Emission current = EMITTING.get();
             if (current != null && current.splitter == this) {
                 current.ledger.transferSlice(current.stack, part, current.offset);

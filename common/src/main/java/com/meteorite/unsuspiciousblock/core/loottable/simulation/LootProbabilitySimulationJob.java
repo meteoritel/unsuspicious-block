@@ -76,13 +76,15 @@ final class LootProbabilitySimulationJob {
     private final @Nullable MeasurementFingerprint fingerprint;
     private final long storageGeneration;
     private final @Nullable SimulationMeasurement cachedMeasurement;
-    private final boolean captureProbePrograms;
+    enum Output { MEASUREMENT, REPLAY, CHILD }
+    private final Output output;
     private boolean capturedAll;
     private boolean unreproducibleTrial;
     private SimResult result;
     private SimResult preview;
     private @Nullable Preparation preparation;
     private final List<BlackboxLootProbe.Region> probePrograms = new ArrayList<>();
+    private final List<ChildProbabilityMath.Distribution> distributions = new ArrayList<>();
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
     private long captureNanos;
@@ -100,7 +102,7 @@ final class LootProbabilitySimulationJob {
     private boolean samplingBudgetReached;
 
     LootProbabilitySimulationJob(ServerLevel level, SimulationRequest request,
-                                 @Nullable SimulationMeasurement cachedMeasurement, boolean captureProbePrograms) {
+                                 @Nullable SimulationMeasurement cachedMeasurement, Output output) {
         var invocation = request.plan();
         this.tableId = invocation.address().tableId();
         this.rawTable = request.rawTable();
@@ -113,7 +115,7 @@ final class LootProbabilitySimulationJob {
         this.stackEnchantments = new LootStackEnchantmentQueries(level.getServer());
         this.fingerprint = request.fingerprint();
         this.cachedMeasurement = cachedMeasurement;
-        this.captureProbePrograms = captureProbePrograms;
+        this.output = output;
         this.storageGeneration = LootMeasurementData.get(level).generation();
         this.callGroups = request.callGroups();
     }
@@ -311,7 +313,7 @@ final class LootProbabilitySimulationJob {
                 var compiler = new LootProgramCompiler(level, state.profile, state.host,
                         state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables(),
                         request.enchantments(), stackEnchantments, plan);
-                boolean observeHistory = captureProbePrograms || !callGroups.isEmpty() || !rawTable.childTables().isEmpty();
+                boolean observeHistory = output != Output.MEASUREMENT || !callGroups.isEmpty() || !rawTable.childTables().isEmpty();
                 var program = compiler.compile(invocation, observeHistory);
                 if (plan.pending()) {
                     state.pendingTrials = plan;
@@ -319,7 +321,7 @@ final class LootProbabilitySimulationJob {
                 }
                 unreproducibleTrial |= !plan.reproducible();
                 state.programs.add(program);
-                if (captureProbePrograms) {
+                if (output != Output.MEASUREMENT) {
                     probePrograms.add(new BlackboxLootProbe.Region(region, program));
                 }
             } catch (LootProgramCompiler.UnsupportedRule failure) {
@@ -374,6 +376,10 @@ final class LootProbabilitySimulationJob {
                                @Nullable UnknownReason gap, boolean samplingAllowed,
                                Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
                                FeatureFlagSet features, DynamicOps<JsonElement> signatureOps) {
+        // 子作业只需逐区域的单表分布，FULL 的未建模部分保留为参考基线。
+        if (output == Output.CHILD) {
+            return evaluate(programs, gap, false, candidates, exclusions, features, signatureOps, null);
+        }
         var full = evaluate(programs, gap, samplingAllowed, candidates, exclusions, features, signatureOps, null);
         if (!LootReferenceBaseline.needsReference(full.measurement())) {
             return full;
@@ -428,7 +434,16 @@ final class LootProbabilitySimulationJob {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()), preview,
                     enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions);
-            var region = evaluator.evaluate(program, relativeGroups);
+            var excluded = new LinkedHashSet<ResourceLocation>();
+            var evaluated = output == Output.CHILD ? LootReferenceBaseline.project(program, excluded) : program;
+            var region = evaluator.evaluate(evaluated, relativeGroups);
+            if (output == Output.CHILD) {
+                var probabilities = new LinkedHashMap<ResourceLocation, Evidence>();
+                signatures.values().forEach(item -> probabilities.computeIfAbsent(item.itemId(), region::itemIdentity));
+                discovered.values().forEach(item -> probabilities.computeIfAbsent(item.itemId(), region::itemIdentity));
+                distributions.add(new ChildProbabilityMath.Distribution(probePrograms.get(distributions.size()),
+                        region.nonEmpty(), Map.copyOf(probabilities), Set.copyOf(excluded)));
+            }
             weightLimits += evaluator.weightLimits();
             if (evaluator.peakWeightStates() > peakWeightStates) {
                 peakWeightStates = evaluator.peakWeightStates();
@@ -473,7 +488,13 @@ final class LootProbabilitySimulationJob {
             var affected = new LinkedHashSet<LootObservation.Cause>();
             for (var address : addresses) {
                 var path = address.path().subList(parentDepth, address.path().size());
-                probabilities.put(address, result.call(path));
+                if (path.getLast().discovered()) {
+                    var pending = Probability.unknown(UnknownReason.UNMODELED_MODIFIER);
+                    probabilities.put(address, pending);
+                    children.put(target, pending);
+                } else {
+                    probabilities.put(address, result.call(path));
+                }
                 affected.addAll(result.callCauses(path));
             }
             calls.put(target, Map.copyOf(probabilities));
@@ -728,6 +749,10 @@ final class LootProbabilitySimulationJob {
 
     boolean completeCapture() {
         return capturedAll;
+    }
+
+    List<ChildProbabilityMath.Distribution> distributions() {
+        return distributions;
     }
 
     List<BlackboxLootProbe.Region> probePrograms() {

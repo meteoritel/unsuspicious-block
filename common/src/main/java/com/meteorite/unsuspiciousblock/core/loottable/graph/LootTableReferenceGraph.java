@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.graph;
 
+import java.util.function.Function;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import net.minecraft.resources.ResourceLocation;
@@ -150,18 +151,38 @@ public final class LootTableReferenceGraph {
      * @return 按 DFS 完成顺序排列的循环分量
      */
     public List<Set<ResourceLocation>> nativeCyclesIn(Set<ResourceLocation> scope) {
+        return cycles(scope, id -> snapshot.shape(id).calls());
+    }
+
+    /** 在完整可达图上一次标号，只有两端处于同一循环分量的发现边需要停用。 */
+    public Set<LootCallSite> dynamicCycleEdges(Set<ResourceLocation> scope, Set<LootCallSite> discoveries) {
+        if (discoveries.isEmpty()) return Set.of();
+        var component = new HashMap<ResourceLocation, Set<ResourceLocation>>();
+        for (var cycle : cycles(scope, this::directEdges)) {
+            for (var id : cycle) component.put(id, cycle);
+        }
+        var disabled = new LinkedHashSet<LootCallSite>();
+        for (var call : discoveries) {
+            var members = component.get(call.source());
+            if (members != null && members.contains(call.target())) disabled.add(call);
+        }
+        return Set.copyOf(disabled);
+    }
+
+    private List<Set<ResourceLocation>> cycles(Set<ResourceLocation> scope,
+                                               Function<ResourceLocation, List<LootCallSite>> outgoing) {
         Map<ResourceLocation, Integer> indexByNode = new HashMap<>();
         SequencedSet<ResourceLocation> componentStack = new LinkedHashSet<>();
-        Deque<NativeDfsFrame> frames = new ArrayDeque<>();
+        Deque<DfsFrame> frames = new ArrayDeque<>();
         List<Set<ResourceLocation>> components = new ArrayList<>();
 
         for (ResourceLocation root : scope) {
             if (!contains(root) || indexByNode.containsKey(root)) {
                 continue;
             }
-            frames.push(discoverNativeNode(root, indexByNode, componentStack));
+            frames.push(discoverNode(root, indexByNode, componentStack, outgoing.apply(root)));
             while (!frames.isEmpty()) {
-                NativeDfsFrame frame = frames.getFirst();
+                DfsFrame frame = frames.getFirst();
                 if (frame.nextEdge < frame.edges.size()) {
                     ResourceLocation child = frame.edges.get(frame.nextEdge++).target();
                     if (!scope.contains(child) || !contains(child)) {
@@ -169,7 +190,7 @@ public final class LootTableReferenceGraph {
                     }
                     Integer childIndex = indexByNode.get(child);
                     if (childIndex == null) {
-                        frames.push(discoverNativeNode(child, indexByNode, componentStack));
+                        frames.push(discoverNode(child, indexByNode, componentStack, outgoing.apply(child)));
                     } else if (componentStack.contains(child)) {
                         frame.lowLink = Math.min(frame.lowLink, childIndex);
                         frame.selfLoop |= frame.node.equals(child);
@@ -179,11 +200,11 @@ public final class LootTableReferenceGraph {
 
                 frames.pop();
                 if (frame.lowLink == frame.index) {
-                    collectNativeCycle(frame, componentStack, components);
+                    collectCycle(frame, componentStack, components);
                 }
                 if (!frames.isEmpty()) {
                     // 父帧在子帧完成后吸收低链接值，扫描中的栈内边则使用发现序号。
-                    NativeDfsFrame parent = frames.getFirst();
+                    DfsFrame parent = frames.getFirst();
                     parent.lowLink = Math.min(parent.lowLink, frame.lowLink);
                 }
             }
@@ -191,15 +212,15 @@ public final class LootTableReferenceGraph {
         return List.copyOf(components);
     }
 
-    private NativeDfsFrame discoverNativeNode(ResourceLocation node, Map<ResourceLocation, Integer> indexByNode,
-                                              SequencedSet<ResourceLocation> componentStack) {
+    private static DfsFrame discoverNode(ResourceLocation node, Map<ResourceLocation, Integer> indexByNode,
+                                         SequencedSet<ResourceLocation> componentStack, List<LootCallSite> edges) {
         int index = indexByNode.size();
         indexByNode.put(node, index);
         componentStack.addLast(node);
-        return new NativeDfsFrame(node, index, snapshot.shape(node).calls());
+        return new DfsFrame(node, index, edges);
     }
 
-    private static void collectNativeCycle(NativeDfsFrame root, SequencedSet<ResourceLocation> componentStack,
+    private static void collectCycle(DfsFrame root, SequencedSet<ResourceLocation> componentStack,
                                            List<Set<ResourceLocation>> components) {
         ResourceLocation member = componentStack.removeLast();
         if (member.equals(root.node)) {
@@ -218,7 +239,7 @@ public final class LootTableReferenceGraph {
         components.add(Collections.unmodifiableSet(component));
     }
 
-    private static final class NativeDfsFrame {
+    private static final class DfsFrame {
         private final ResourceLocation node;
         private final int index;
         private final List<LootCallSite> edges;
@@ -226,7 +247,7 @@ public final class LootTableReferenceGraph {
         private int lowLink;
         private boolean selfLoop;
 
-        private NativeDfsFrame(ResourceLocation node, int index, List<LootCallSite> edges) {
+        private DfsFrame(ResourceLocation node, int index, List<LootCallSite> edges) {
             this.node = node;
             this.index = index;
             this.edges = edges;

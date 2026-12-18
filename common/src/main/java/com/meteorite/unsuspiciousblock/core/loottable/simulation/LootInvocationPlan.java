@@ -54,6 +54,11 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
         for (LootCallSite call : address.path()) {
             if (call.kind() == LootCallSite.Kind.NATIVE_RAW) continue;
             var modifierTable = modifierQuery(call.source(), query, initialQuery);
+            if (call.queriesChild()) {
+                query = initialQuery;
+                source = QuerySource.INITIAL;
+                continue;
+            }
             var capture = rules.freshContext(call, modifierTable);
             if (capture != null) {
                 fresh = capture;

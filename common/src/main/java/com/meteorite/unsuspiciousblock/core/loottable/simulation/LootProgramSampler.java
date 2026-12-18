@@ -85,6 +85,10 @@ final class LootProgramSampler {
         return items;
     }
 
+    Set<ResourceLocation> enteredChildren() {
+        return children;
+    }
+
     RandomSource drawRandom() {
         return random;
     }

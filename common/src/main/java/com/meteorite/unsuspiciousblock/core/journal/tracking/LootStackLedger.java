@@ -480,6 +480,11 @@ public final class LootStackLedger {
 
         private List<ItemStack> list() { return list; }
         private List<ItemStack> order() { return order; }
+
+        /** 复用边界保存的修改前内容，仅在实际调用子表后读取。 */
+        public List<ItemStack> originalStacks() {
+            return order.stream().map(stack -> stacks.get(stack).content()).toList();
+        }
         private Map<ItemStack, StackLedger> stacks() { return stacks; }
         private long revision() { return revision; }
         public @Nullable MutationSummary mutation() { return mutation; }

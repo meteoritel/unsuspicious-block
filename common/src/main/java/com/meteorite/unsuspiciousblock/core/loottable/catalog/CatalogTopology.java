@@ -135,7 +135,7 @@ public final class CatalogTopology {
                 ResourceLocation target = edge.target();
                 Shape shape = shapes.computeIfAbsent(target, id -> classify(sources, id));
                 boolean external = visit.external() || external(edge, owners);
-                if (retained.contains(target) || firstParty(target.getNamespace()) || shape == Shape.OPAQUE
+                if (edge.discovered() || retained.contains(target) || firstParty(target.getNamespace()) || shape == Shape.OPAQUE
                         || !external && shape == Shape.BRANCH) {
                     if (retained.add(target)) {
                         queue.add(new Visit(target, true, false));
