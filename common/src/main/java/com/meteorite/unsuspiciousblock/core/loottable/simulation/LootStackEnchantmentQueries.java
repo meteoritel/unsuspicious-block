@@ -33,11 +33,17 @@ final class LootStackEnchantmentQueries {
         var key = new Query(function, stack.getItem(), stack.getCount(), stack.getComponentsPatch());
         var selection = selections.get(key);
         if (server.isSameThread()) {
-            // 黑箱试抽在服务端执行，复用已绑定判定，保留原有试抽预算。
-            if (selection == null || !selection.isDone()) {
-                throw new LootProgramCompiler.UnsupportedRule("Unbound enchantment stack");
+            // 黑箱试抽已在服务端线程执行，复用已完成缓存，未命中或未完成项直接就地判定以免误中止或死锁。
+            if (selection != null && selection.isDone()) {
+                return unwrap(selection);
             }
-        } else if (selection == null) {
+            var resolved = lookup.apply(stack.copy());
+            if (selections.size() < MAX_STACK_QUERIES) {
+                selections.putIfAbsent(key, CompletableFuture.completedFuture(resolved));
+            }
+            return resolved;
+        }
+        if (selection == null) {
             if (selections.size() >= MAX_STACK_QUERIES) {
                 throw new LootProgramCompiler.UnsupportedRule("Enchantment stack query budget exhausted");
             }
@@ -45,7 +51,10 @@ final class LootStackEnchantmentQueries {
             selections.put(key, selection);
             pending.add(new Pending(stack.copy(), lookup, selection));
         }
+        return unwrap(selection);
+    }
 
+    private static Selection unwrap(CompletableFuture<Selection> selection) {
         try {
             return selection.get();
         } catch (InterruptedException cancelled) {

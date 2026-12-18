@@ -68,6 +68,7 @@ final class BlackboxLootProbe {
     private boolean collapsed;
     private boolean preview;
     private boolean unavailable;
+    private @Nullable String stopReason;
     private long calls;
     private long draws;
 
@@ -135,8 +136,8 @@ final class BlackboxLootProbe {
         var compiled = new LinkedHashMap<Region, Replay>();
         for (var region : programs.stream().sorted(Comparator.comparing(Region::stableKey)).toList()) {
             var program = region.program();
-            var sampler = new LootProgramSampler(program, stack -> stack.isItemEnabled(features),
-                    request.catalogView(), batchSeed, null);
+            var sampler = LootProgramSampler.forProbe(program, stack -> stack.isItemEnabled(features),
+                    request.catalogView(), batchSeed);
             compiled.put(region, new Replay(region.environment(), program.modifiers(), sampler));
         }
         var dimension = target.key().dimension().location();
@@ -146,13 +147,31 @@ final class BlackboxLootProbe {
             var id = target.replayBiomes().get(biome).unwrapKey().orElseThrow().location();
             var matches = inDimension.stream().filter(entry -> entry.getKey().matches(Axis.BIOME, id))
                     .map(Map.Entry::getValue).toList();
-            if (matches.isEmpty()) unavailable = true;
+            if (matches.isEmpty()) stop("missing_biome_region:" + id);
             for (int region = 0; region < matches.size(); region++) {
                 var replay = matches.get(region);
                 scenarios.add(new Scenario(new BlackboxConfirmation.Stratum(id, region), biome, replay));
             }
         }
-        unavailable |= scenarios.isEmpty() || steps.isEmpty();
+        if (scenarios.isEmpty()) {
+            stop("empty_scenarios");
+        } else if (steps.isEmpty()) {
+            stop("empty_steps");
+        } else if (!unavailable && screeningComplete()) {
+            // 仅存在限定表域的修改器时，早筛不会剪枝任何槽位，直接进入探索以减少无效调用。
+            startExploration();
+        }
+    }
+
+    private boolean screeningComplete() {
+        return steps.values().stream().noneMatch(step -> step.broad && !step.changed && !step.skipped);
+    }
+
+    private void stop(String reason) {
+        unavailable = true;
+        if (stopReason == null) {
+            stopReason = reason;
+        }
     }
 
     /** 仅在分层时按实际后缀确定能否合成终表。撤销透传后从完整后缀重新推导。 */
@@ -237,7 +256,7 @@ final class BlackboxLootProbe {
         draws++;
         nextModifier = 0;
         if (phase == Phase.SCREEN) {
-            if (draws >= pilotDraws) {
+            if (draws >= pilotDraws || screeningComplete()) {
                 startExploration();
             }
         } else if (restart || collapsed && steps.values().stream().anyMatch(step -> step.access.biome)) {
@@ -269,7 +288,7 @@ final class BlackboxLootProbe {
                         || discoveries.stream().anyMatch(item -> !confirmation.registered(item));
                 if (steps.values().stream().anyMatch(step -> step.newEdge && !step.invalid)) {
                     // 新代次会签发子调用。当前图上继续确认叶子会丢失稀有候选，并为过期地址分配分母。
-                    unavailable = true;
+                    stop("discovered_new_child_edge");
                     output = null;
                     return;
                 }
@@ -307,7 +326,7 @@ final class BlackboxLootProbe {
             try {
                 advanceStep();
             } catch (Unavailable gap) {
-                unavailable = true;
+                stop("base_replay:" + gap.getMessage());
                 Constants.LOG.debug("{}Blackbox loot probe base replay stopped: table={} draws={} reason={}",
                         Constants.LOG_TAG, request.tableId(), draws, gap.getMessage());
             }
@@ -383,23 +402,23 @@ final class BlackboxLootProbe {
         try {
             var reading = Services.PLATFORM.isolatedLootReplay().flatMap(replay -> replay.apply(trial));
             if (reading.isEmpty()) {
-                unavailable = true;
+                stop("replay_unavailable:" + modifier);
                 Constants.LOG.debug("{}Blackbox loot probe unavailable: table={} modifier={}",
                         Constants.LOG_TAG, request.tableId(), modifier);
                 return;
             }
             result = reading.get();
         } catch (ChildCallTrace.Blocked blocked) {
-            unavailable = true;
+            stop("blocked_modifier:" + modifier);
             return;
         } catch (ChildCallTrace.Recursion cycle) {
             var trace = session.calls();
             ArchaeologyJournalServerCatalog.observeChildCalls(target.site().level().getServer(), trace.slot(),
                     trace.cyclicCalls(), Effect.NON_PASSTHROUGH, Origin.PROBE, true);
-            unavailable = true;
+            stop("recursive_child_call:" + modifier);
             return;
         } catch (RuntimeException | LinkageError | AssertionError failure) {
-            unavailable = true;
+            stop("modifier_exception:" + modifier);
             trip.accept(modifier);
             Constants.LOG.warn("{}Blackbox loot probe fused: table={} modifier={}",
                     Constants.LOG_TAG, request.tableId(), modifier, failure);
@@ -451,7 +470,7 @@ final class BlackboxLootProbe {
         for (int i = 0; i < previous.size(); i++) {
             var drop = previous.get(i);
             remaining.merge(drop.stack(), 1, Integer::sum);
-            prior.put(drop.stack(), new Drop(input.get(i), drop.route()));
+            prior.put(drop.stack(), new Drop(input.get(i), drop.route(), drop.approximateEnchant()));
         }
         for (var stack : result) {
             var before = prior.get(stack);
@@ -468,12 +487,12 @@ final class BlackboxLootProbe {
             var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
             if (before == null) {
                 if (displaced.contains(item)) uncertain.add(stack);
-                previous.add(new Drop(stack, CatalogTopology.Route.ROOT.enterInjection(step.owner, true)));
+                previous.add(new Drop(stack, CatalogTopology.Route.ROOT.enterInjection(step.owner, true), false));
             } else {
                 if (stack.getCount() > before.stack().getCount() || stack.getItem() != before.item()) {
                     uncertain.add(stack);
                 }
-                previous.add(new Drop(stack, before.route()));
+                previous.add(new Drop(stack, before.route(), before.approximateEnchant()));
             }
         }
     }
@@ -492,12 +511,12 @@ final class BlackboxLootProbe {
             var donors = routes.get(new ChildCallTrace.Stack(stack));
             if (donors == null || donors.isEmpty()) {
                 decomposed.add(stack);
-                previous.add(new Drop(stack, injection));
+                previous.add(new Drop(stack, injection, false));
             } else {
                 var donor = donors.removeFirst();
                 if (uncertain.contains(donor.stack())) uncertain.add(stack);
                 if (decomposed.contains(donor.stack())) decomposed.add(stack);
-                previous.add(new Drop(stack, donor.route()));
+                previous.add(new Drop(stack, donor.route(), donor.approximateEnchant()));
             }
         }
     }
@@ -553,8 +572,9 @@ final class BlackboxLootProbe {
         if (!Constants.LOOT_PROFILE_ENABLED) return;
         long nanos = steps.values().stream().mapToLong(step -> step.nanos).sum();
         var pruned = steps.entrySet().stream().filter(entry -> entry.getValue().skipped).map(Map.Entry::getKey).toList();
-        Constants.LOG.info("{}Blackbox loot probe completed: table={} draws={} calls={} unavailable={} strata={} mixed={} pruned={} native_us={}",
-                Constants.LOG_TAG, request.tableId(), draws, calls, unavailable, layers.size(), mixed, pruned,
+        Constants.LOG.info("{}Blackbox loot probe completed: table={} draws={} calls={} unavailable={} stop_reason={} strata={} mixed={} pruned={} native_us={}",
+                Constants.LOG_TAG, request.tableId(), draws, calls, unavailable,
+                stopReason == null ? "none" : stopReason, layers.size(), mixed, pruned,
                 TimeUnit.NANOSECONDS.toMicros(nanos));
     }
 

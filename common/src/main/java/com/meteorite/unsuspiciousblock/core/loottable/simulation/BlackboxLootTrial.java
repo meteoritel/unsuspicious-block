@@ -6,6 +6,7 @@ import net.minecraft.world.level.storage.loot.LootContext;
 import java.util.Set;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingSettings;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance.Tier;
@@ -164,7 +165,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
                 !settings.allowsBlackboxProbe(rule.id()) || fused.test(rule.id()))) {
             return null;
         }
-        var site = resolveSite(server, catalog, plan.input(), request, synced);
+        var site = resolveSite(server, plan.address().tableId(), catalog, plan.input(), request, synced);
         if (site == null) {
             return null;
         }
@@ -176,7 +177,8 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         return new Target(site, modifiers, key, replayBiomes, new Batch(0, Set.of()));
     }
 
-    private static @Nullable Site resolveSite(MinecraftServer server, SimulationConstraintCatalog catalog,
+    private static @Nullable Site resolveSite(MinecraftServer server, ResourceLocation table,
+                                             SimulationConstraintCatalog catalog,
                                              SimulationInput input, Position request, @Nullable Position synced) {
         var world = catalog.worldConstraints();
         var environment = input.environment();
@@ -184,7 +186,12 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         var dimensions = environment == Environment.NATURAL ? world.naturalDimensions()
                 : selection.originDomain(Axis.DIMENSION);
         if (environment == Environment.CONCRETE && synced != null) {
-            return chooseSite(server, synced.dimension(), request, synced, List.of());
+            var site = chooseSite(server, synced.dimension(), request, synced, List.of());
+            if (site == null) {
+                Constants.LOG.debug("{}Blackbox loot probe skipped: table={} environment={} dimension={} reason=synced_unloaded",
+                        Constants.LOG_TAG, table, environment, synced.dimension().location());
+            }
+            return site;
         }
         var biomes = environment == Environment.NATURAL ? world.naturalBiomes() : selection.originDomain(Axis.BIOME);
         if (dimensions.isEmpty() || dimensions.contains(request.dimension().location())) {
@@ -196,6 +203,8 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
             var site = chooseSite(server, ResourceKey.create(Registries.DIMENSION, dimension), request, null, biomes);
             if (site != null) return site;
         }
+        Constants.LOG.debug("{}Blackbox loot probe skipped: table={} environment={} requested_dimension={} target_dimensions={} reason=no_loaded_chunk",
+                Constants.LOG_TAG, table, environment, request.dimension().location(), dimensions);
         return null;
     }
 

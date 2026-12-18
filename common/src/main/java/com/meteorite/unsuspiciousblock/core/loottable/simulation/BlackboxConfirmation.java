@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbability
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramSampler.Drop;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import org.jetbrains.annotations.Nullable;
 
 /** 只将冻结目标在独立确认批中的完整终表计入分母。 */
@@ -31,15 +33,28 @@ final class BlackboxConfirmation {
     private final Map<Stratum, Layer> layers = new LinkedHashMap<>();
     private final Map<String, List<Probability.Layer>> completed = new LinkedHashMap<>();
     private final Function<ItemStack, LootResultSignature> classify;
+    private final Predicate<ResourceLocation> keepsEnchantments;
     private final Map<String, Double> masses = new HashMap<>();
 
     BlackboxConfirmation(Function<ItemStack, LootResultSignature> classify) {
+        this(classify, ignored -> false);
+    }
+
+    private BlackboxConfirmation(Function<ItemStack, LootResultSignature> classify,
+                                 Predicate<ResourceLocation> keepsEnchantments) {
         this.classify = classify;
+        this.keepsEnchantments = keepsEnchantments;
     }
 
     static BlackboxConfirmation forRequest(SimulationRequest request, RegistryAccess registries) {
         var ops = RegistryOps.create(JsonOps.INSTANCE, registries);
-        var batch = new BlackboxConfirmation(stack -> request.rules().identity().identify(stack, ops));
+        var identity = request.rules().identity();
+        Predicate<ResourceLocation> keepsEnchantments = itemId -> {
+            var components = identity.components(itemId);
+            return components.contains(DataComponents.ENCHANTMENTS)
+                    || components.contains(DataComponents.STORED_ENCHANTMENTS);
+        };
+        var batch = new BlackboxConfirmation(stack -> identity.identify(stack, ops), keepsEnchantments);
         for (var item : request.rawTable().items()) {
             batch.register(item.signature());
         }
@@ -166,9 +181,15 @@ final class BlackboxConfirmation {
                 for (var group : groups) ambiguous.add("group:" + group);
                 continue;
             }
-            var signature = drop.route().similarSignature(item);
-            if (signature == null) signature = classify.apply(stack);
-            confirmed.merge("item:" + signature.toStoredKey(), quantity, Long::sum);
+            if (drop.approximateEnchant() && keepsEnchantments.test(item)) {
+                signatures.forEach((key, id) -> {
+                    if (id.equals(item)) ambiguous.add("item:" + key);
+                });
+            } else {
+                var signature = drop.route().similarSignature(item);
+                if (signature == null) signature = classify.apply(stack);
+                confirmed.merge("item:" + signature.toStoredKey(), quantity, Long::sum);
+            }
             if (drop.source() != null) confirmed.merge("group:" + drop.source(), quantity, Long::sum);
         }
         return new Events(confirmed, ambiguous);
