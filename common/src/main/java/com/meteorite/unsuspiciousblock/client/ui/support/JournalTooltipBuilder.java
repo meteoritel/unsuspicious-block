@@ -168,7 +168,7 @@ public final class JournalTooltipBuilder {
                 && data.acquisitionPaths().stream().noneMatch(LootAcquisitionPath::countsForCompletion)) {
             spec.line(Component.translatable(KEY_PREFIX + "optional_completion_hint").withStyle(TooltipBuilder.HINT));
         }
-        if (data.signature() == null && data.hint() != null) {
+        if (data.hint() != null && (data.signature() == null || data.signature().similarInjectionSource() != null)) {
             spec.line(data.hint().copy().withStyle(TooltipBuilder.HINT, ChatFormatting.ITALIC));
         }
 

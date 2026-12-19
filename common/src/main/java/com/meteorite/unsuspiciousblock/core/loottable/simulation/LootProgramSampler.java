@@ -218,7 +218,7 @@ final class LootProgramSampler {
         if (path.operation() == Operation.REPLACE) items.clear();
         for (ItemStack item : path.items()) {
             if (path.itemChance() == 1 || random.nextDouble() < path.itemChance()) {
-                append(items, new Drop(item.copy(), route, false), false);
+                append(items, new Drop(item.copy(), route), false);
             }
         }
         for (var selection : path.weightedDraws()) {
@@ -230,7 +230,7 @@ final class LootProgramSampler {
             if (eligible.isEmpty()) continue;
             var winner = choose(eligible, LootProgram.WeightedChoice::weight);
             var choiceRoute = route.withUnreadableCondition(winner.gate().unreadableCondition());
-            for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), choiceRoute, false), false);
+            for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), choiceRoute), false);
         }
         for (var child : path.draws()) {
             call(child, drop -> append(items, drop, child.split() && !child.full()), route, invocation);
@@ -255,7 +255,7 @@ final class LootProgramSampler {
                 var selected = candidate.ticket();
                 if (selected.opaqueOutput() != null) throw new Unavailable("opaque_entry_output");
                 for (ItemStack stack : selected.items()) {
-                    var drop = new Drop(LootProgram.copyForFunction(stack), candidate.route(), false);
+                    var drop = new Drop(LootProgram.copyForFunction(stack), candidate.route());
                     consumer.accept(apply(drop, selected.functions(), candidate.route(), path));
                 }
                 if (selected.child() != null) {
@@ -367,7 +367,6 @@ final class LootProgramSampler {
                        Route<LootCallSite> invocationRoute, List<LootCallSite> path) {
         ItemStack stack = drop.stack();
         var route = drop.route();
-        boolean approximateEnchant = drop.approximateEnchant();
         for (var function : functions) {
             charge();
             if (fails(function.gate())) continue;
@@ -376,20 +375,18 @@ final class LootProgramSampler {
                 if (!stack.isEmpty()) {
                     var incoming = invocationRoute.withUnreadableCondition(
                             route.unreadableCondition() || function.gate().unreadableCondition());
-                    var selected = replaceStack(replacement, new Drop(stack, route, approximateEnchant), incoming, path);
+                    var selected = replaceStack(replacement, new Drop(stack, route), incoming, path);
                     stack = selected.stack();
                     route = selected.route();
-                    approximateEnchant = selected.approximateEnchant();
                 }
                 continue;
             }
             var group = function.group();
             if (group != null) {
                 if (group.predicate() == null || group.predicate().test(stack)) {
-                    var transformed = apply(new Drop(stack, route, approximateEnchant), group.steps(), invocationRoute, path);
+                    var transformed = apply(new Drop(stack, route), group.steps(), invocationRoute, path);
                     stack = transformed.stack();
                     route = transformed.route();
-                    approximateEnchant = transformed.approximateEnchant();
                 }
                 continue;
             }
@@ -408,10 +405,9 @@ final class LootProgramSampler {
             if (outcomes.isEmpty()) throw new Unavailable("opaque_function");
             charge(outcomes.size());
             var selected = choose(outcomes, LootProgram.Outcome::chance);
-            approximateEnchant |= runnableApproximate && selected.approximate();
             stack = selected.transform().apply(stack);
         }
-        return new Drop(stack, route, approximateEnchant);
+        return new Drop(stack, route);
     }
 
     private <T> T choose(List<T> choices, ToDoubleFunction<T> weight) {
@@ -446,7 +442,7 @@ final class LootProgramSampler {
         while (remaining > 0) {
             charge();
             int size = Math.min(remaining, stack.getMaxStackSize());
-            items.add(new Drop(stack.copyWithCount(size), drop.route(), drop.approximateEnchant()));
+            items.add(new Drop(stack.copyWithCount(size), drop.route()));
             remaining -= size;
         }
     }
@@ -464,7 +460,7 @@ final class LootProgramSampler {
         if (this.budget.remaining < 0) throw new Unavailable("operation_budget_exhausted");
     }
 
-    record Drop(ItemStack stack, Route<LootCallSite> route, boolean approximateEnchant) {
+    record Drop(ItemStack stack, Route<LootCallSite> route) {
         Item item() { return stack.getItem(); }
         @Nullable String source() { return route.inlineSource(); }
         @Nullable ResourceLocation child() { return route.child() == null ? null : route.child().target(); }

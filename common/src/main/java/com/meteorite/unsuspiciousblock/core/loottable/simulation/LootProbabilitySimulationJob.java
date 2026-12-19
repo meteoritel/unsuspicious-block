@@ -83,6 +83,8 @@ final class LootProbabilitySimulationJob {
     private SimResult result;
     private SimResult preview;
     private @Nullable Preparation preparation;
+    // 跨区域共享的已编译表只在首次编译时读取输入，各轮条件试探也共用这份读集。
+    private final BlackboxLootTrial.Access programReads = new BlackboxLootTrial.Access();
     private final List<BlackboxLootProbe.Region> probePrograms = new ArrayList<>();
     private final List<ChildProbabilityMath.Distribution> distributions = new ArrayList<>();
     private FutureTask<Evaluation> computation;
@@ -281,6 +283,8 @@ final class LootProbabilitySimulationJob {
         var profile = invocation.scenario().profile();
         var host = invocation.host();
         var plan = LootEnvironment.plan(invocation, profile, tables, rules);
+        programReads.biome = plan.readsBiome();
+        programReads.tool = !request.enchantments().levels().isEmpty();
         Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
         for (ItemDefinition item : rawTable.items()) {
             var signature = item.signature();
@@ -312,7 +316,7 @@ final class LootProbabilitySimulationJob {
                 var plan = trials.new Plan();
                 var compiler = new LootProgramCompiler(level, state.profile, state.host,
                         state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables(),
-                        request.enchantments(), stackEnchantments, plan);
+                        request.enchantments(), stackEnchantments, plan, programReads);
                 boolean observeHistory = output != Output.MEASUREMENT || !callGroups.isEmpty() || !rawTable.childTables().isEmpty();
                 var program = compiler.compile(invocation, observeHistory);
                 if (plan.pending()) {
@@ -322,7 +326,8 @@ final class LootProbabilitySimulationJob {
                 unreproducibleTrial |= !plan.reproducible();
                 state.programs.add(program);
                 if (output != Output.MEASUREMENT) {
-                    probePrograms.add(new BlackboxLootProbe.Region(region, program));
+                    programReads.tool |= plan.readsTool();
+                    probePrograms.add(new BlackboxLootProbe.Region(region, program, programReads.snapshot()));
                 }
             } catch (LootProgramCompiler.UnsupportedRule failure) {
                 state.complete = false;

@@ -71,7 +71,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         return true;
     }
 
-    record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables) {}
+    record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables, boolean readsBiome) {}
 
     private record TableCall(ResourceLocation id, @Nullable ResourceLocation modifierQuery) {
         static TableCall draw(ResourceLocation table, LootCallSite.Kind kind, @Nullable LootInvocationPlan.FreshContext fresh,
@@ -195,7 +195,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                     ? domain : Set.of(representative(read.kind(), domain)));
         }
         Set<ResourceLocation> sensitiveTables = propagateSensitiveTables(directTableReads, callers, domains.keySet());
-        if (domains.values().stream().anyMatch(Set::isEmpty)) return new Plan(List.of(), sensitiveTables);
+        if (domains.values().stream().anyMatch(Set::isEmpty)) return new Plan(List.of(), sensitiveTables, false);
 
         // 先切分维度与天气，已排除的分支无需继续按群系切分。
         List<LootEnvironment> regions = new ArrayList<>();
@@ -210,7 +210,9 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                 .filter(region -> fixed.entrySet().stream().noneMatch(entry ->
                         Boolean.valueOf(!entry.getValue()).equals(region.evaluate(entry.getKey(), predicates))))
                 .toList();
-        return new Plan(surviving, sensitiveTables);
+        boolean readsBiome = allTests.stream().anyMatch(test ->
+                test.read().kind() == Axis.BIOME && domains.containsKey(test.read()));
+        return new Plan(surviving, sensitiveTables, readsBiome);
     }
 
     private static List<Test> activeBiomeTests(LootEnvironment region, List<GuardGroup> groups, Set<Read> activeReads,

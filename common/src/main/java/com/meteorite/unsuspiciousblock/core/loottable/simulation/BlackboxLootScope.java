@@ -76,7 +76,6 @@ public final class BlackboxLootScope {
         var access = ACTIVE.get().access();
         if (access != null) {
             access.tool |= parameter == LootContextParams.TOOL;
-            access.origin |= parameter == LootContextParams.ORIGIN;
         }
     }
 

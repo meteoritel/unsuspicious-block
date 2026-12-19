@@ -7,7 +7,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootSmelting;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest.Writer;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
@@ -43,7 +42,6 @@ import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.CompositeLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -58,7 +56,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -103,9 +100,6 @@ public final class MeasurementInputs {
     private final Set<ResourceLocation> functions = new HashSet<>();
     private final Set<ResourceLocation> scannedTags = new HashSet<>();
     private final Set<ResourceLocation> items = new TreeSet<>();
-    private boolean probe;
-    private boolean readsTool;
-    private boolean readsLuck;
     private boolean readsSmelting;
     private boolean readsWorld;
 
@@ -134,7 +128,7 @@ public final class MeasurementInputs {
         try {
             return LootCacheDigest.of(out -> {
                 out.text("public-observation-v2");
-                address(out, address);
+                writeAddress(out, address);
                 out.text(Services.PLATFORM.getPlatformName());
                 ids(out, FeatureFlags.REGISTRY.toNames(level.enabledFeatures()));
                 structure.table(out, address.rootTable());
@@ -150,7 +144,7 @@ public final class MeasurementInputs {
 
     /** 某个依赖缺少稳定语义时返回空，由当前目录代次执行求值。 */
     public static @Nullable MeasurementFingerprint capture(ServerLevel level, SimulationRequest request) {
-        // 中间栈的附魔能力只在请求内求值，注册原型无法代表这些输入。
+        // 工具附魔等级捕获未完成时只在请求内求值，无法生成稳定指纹。
         if (request.enchantments().requestScoped()) {
             return null;
         }
@@ -164,37 +158,14 @@ public final class MeasurementInputs {
         }
     }
 
-    /** 终表抽样还依赖原表与已建模槽，须先绑定它们真正使用的轴，再按黑箱读集补齐。 */
-    public static BlackboxProbeFingerprint.@Nullable Inputs probeInputs(ServerLevel level, SimulationRequest request) {
-        var target = Objects.requireNonNull(request.probe());
-        if (request.fingerprint() == null || target.livePosition() || request.personalRevision() != 0
-                || target.modifiers().stream().anyMatch(rule -> rule.domain().codecDigest() == null)) {
-            return null;
-        }
-        var inputs = new MeasurementInputs(level, request);
-        inputs.probe = true;
-        try {
-            var fixed = LootCacheDigest.of(out -> inputs.write(out, request));
-            var tool = LootCacheDigest.of(out -> inputs.writeTool(out, request));
-            return new BlackboxProbeFingerprint.Inputs(request.tableId(), fixed, tool, request.input().params().luck(),
-                    target, inputs.readsTool, inputs.readsLuck, inputs.readsWorld);
-        } catch (UncapturedInput failure) {
-            Constants.LOG.debug("{}Blackbox cache unavailable: table={} dependency={}",
-                    Constants.LOG_TAG, request.tableId(), failure.getMessage());
-            return null;
-        }
-    }
-
     private void write(Writer out, SimulationRequest request) {
         out.integer(MeasurementFingerprint.SEMANTIC_VERSION);
         out.integer(LootProbabilitySimulationJob.MEASUREMENT_ALGORITHM_VERSION);
         var plan = request.plan();
         var address = plan.address();
         disabledMods = Set.copyOf(plan.input().disabledMods());
-        address(out, address);
-        if (!probe) {
-            out.text(plan.input().key());
-        }
+        writeAddress(out, address);
+        out.text(plan.input().key());
         list(out, plan.input().enabledConditions(), Writer::text);
         list(out, plan.input().disabledMods(), Writer::text);
         out.text(Services.PLATFORM.getPlatformName());
@@ -218,9 +189,7 @@ public final class MeasurementInputs {
         optional(out, host.values().explosionRadius(), (writer, radius) ->
                 writer.integer(Float.floatToRawIntBits(radius)));
         profile(out, plan.scenario().profile());
-        if (!probe) {
-            writeTool(out, request);
-        }
+        writeTool(out, request);
         optional(out, tables.invocationContextPrior(address), (writer, prior) -> {
             optional(writer, prior.entity().orElse(null), (target, entity) -> target.text(entity.name()));
             id(writer, prior.dimension());
@@ -239,18 +208,8 @@ public final class MeasurementInputs {
         list(out, children, (writer, entry) -> {
             id(writer, entry.getKey());
             var addresses = entry.getValue().stream().sorted(ADDRESS_ORDER).toList();
-            list(writer, addresses, MeasurementInputs::address);
+            list(writer, addresses, MeasurementInputs::writeAddress);
         });
-        if (probe) {
-            list(out, request.discoveries().stream().sorted(CALL_SITE_ORDER).toList(), (writer, call) -> {
-                site(writer, call);
-                table(writer, call.target());
-                if (call.kind().runsModifiers()) {
-                    var query = call.queriesChild() ? call.target() : plan.modifierTable();
-                    modifiers(writer, query, rules.forTable(query));
-                }
-            });
-        }
         table(out, address.rootTable());
         table(out, address.tableId());
         var initial = Services.PLATFORM.initialLootQueryId();
@@ -290,9 +249,7 @@ public final class MeasurementInputs {
         optional(out, profile.damageSource(), (writer, source) ->
                 id(writer, source.typeHolder().unwrapKey().orElseThrow(UncapturedInput::new).location()));
         number(out, profile.explosionRadius());
-        if (!probe) {
-            number(out, profile.luck());
-        }
+        number(out, profile.luck());
         bool(out, profile.fishingContext());
         var conditions = profile.conditionOutcomes().entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().key())).toList();
@@ -330,9 +287,6 @@ public final class MeasurementInputs {
         bool(out, selection.hasTool());
         bool(out, selection.mayHaveAttacker());
         bool(out, selection.mayHaveExplosionRadius());
-        if (probe && !readsWorld) {
-            return;
-        }
         var biomes = selection.biomeDomains().entrySet().stream()
                 .sorted(Comparator.comparingInt(entry -> entry.getKey().map(EntityTarget::ordinal).orElse(-1))).toList();
         list(out, biomes, (writer, entry) -> {
@@ -659,7 +613,6 @@ public final class MeasurementInputs {
 
     private boolean writeConditionBinding(Writer out, LootItemCondition condition) {
         var semantic = rules.resolvedCondition(condition);
-        readsTool |= condition.getReferencedContextParams().contains(LootContextParams.TOOL);
         var admission = rules.admission(condition);
         if (semantic == null && !(admission instanceof ConditionAdmission.Allowed)) {
             return false;
@@ -671,7 +624,6 @@ public final class MeasurementInputs {
             out.text(source);
             out.text(version);
             trialCondition(out, condition);
-            readsLuck |= contract.readsLuck();
             bool(out, contract.readsLuck());
             bool(out, contract.readsQuery());
             var parameters = contract.additionalParams().stream().map(Object::toString).sorted().toList();
@@ -772,23 +724,15 @@ public final class MeasurementInputs {
         discover(out, value, Map.of());
     }
 
-    private static boolean mayBeNonzero(@Nullable JsonElement value) {
-        if (value == null) return false;
-        return !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber() || value.getAsDouble() != 0;
-    }
-
     private void discover(Writer out, JsonElement value, Map<JsonElement, ArrayDeque<StackReplacement>> replacements) {
         if (value.isJsonArray()) {
             for (var element : value.getAsJsonArray()) {
                 discover(out, element, replacements);
             }
         } else if (value instanceof JsonObject object) {
-            readsLuck |= mayBeNonzero(object.get("quality")) || mayBeNonzero(object.get("bonus_rolls"));
             var function = resource(object, "function");
             var condition = resource(object, "condition");
             if (function != null) {
-                readsTool |= external(function) || function.getPath().equals("apply_bonus");
-                readsLuck |= external(function);
                 if (external(function)) out.text(tables.contracts().fingerprint("function", function));
                 var modeled = replacements.get(object);
                 if (modeled != null) {
@@ -886,7 +830,6 @@ public final class MeasurementInputs {
     }
 
     private void condition(Writer out, ResourceLocation id, JsonObject object) {
-        readsTool |= id.getPath().equals("match_tool") || id.getPath().equals("table_bonus");
         if (external(id)) {
             if (structureOnly) return;
             var decoded = LootItemCondition.DIRECT_CODEC.parse(lootOps, object).result().orElseThrow(UncapturedInput::new);
@@ -897,7 +840,6 @@ public final class MeasurementInputs {
                 readsWorld = true;
                 return;
             }
-            readsTool |= decoded.getReferencedContextParams().contains(LootContextParams.TOOL);
             if (decoded instanceof ToolEnchantmentCondition(var enchantment, int minimum, var threshold)) {
                 id(out, enchantment.unwrapKey().orElseThrow(UncapturedInput::new).location());
                 out.integer(minimum);
@@ -981,7 +923,8 @@ public final class MeasurementInputs {
         LootTableSourceSnapshot.writeCanonicalJson(out, value);
     }
 
-    private static void address(Writer out, LootInvocationAddress address) {
+    /** 基础测量与黑箱试抽共用同一调用地址编码，跨代次只保留物理位点。 */
+    public static void writeAddress(Writer out, LootInvocationAddress address) {
         out.text(address.kind().name());
         out.text(address.mode().name());
         id(out, address.entryId());

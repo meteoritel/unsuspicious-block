@@ -43,13 +43,15 @@ public final class CatalogDisplayDerivation {
     public static TableDefinition derive(TableDefinition table, SimulationConstraintCatalog constraint,
                                          SimulationInput input, SimulationMeasurement reading,
                                          EvaluationStatus status, DynamicOps<JsonElement> signatureOps) {
-        return apply(table, table, null, delta(table, table, constraint, input, reading, status, signatureOps), input.disabledMods());
+        var delta = delta(table, table, constraint, input, reading, Set.of(), status, signatureOps);
+        return apply(table, table, null, delta, input.disabledMods());
     }
 
     /** 将求值证据转为增量，合法的静态签名直接引用详情。 */
     public static ScenarioMeasurementDelta delta(TableDefinition catalog, TableDefinition scope,
                                                   SimulationConstraintCatalog constraint, SimulationInput input,
-                                                  SimulationMeasurement reading, EvaluationStatus status,
+                                                  SimulationMeasurement reading, Set<LootResultSignature> enchanted,
+                                                  EvaluationStatus status,
                                                   DynamicOps<JsonElement> signatureOps) {
         var scenario = constraint.buildExecutionScenario(input, scope);
         var discovered = reading.discoveredSignatures();
@@ -79,7 +81,7 @@ public final class CatalogDisplayDerivation {
             var probability = inactive || disabled
                     ? new Probability.Excluded(disabledOwners(item, input.disabledMods()))
                     : display(evidence, hints);
-            items.put(item.signature(), itemReading(reading, key, probability, hints, null));
+            items.put(item.signature(), itemReading(reading, key, probability, hints, null, enchanted.contains(item.signature())));
         }
         var published = catalog.items().stream().map(ItemDefinition::signature).collect(Collectors.toSet());
         remaining.forEach((key, signature) -> {
@@ -92,7 +94,7 @@ public final class CatalogDisplayDerivation {
                         Set.of(LootOriginKind.UNKNOWN_RUNTIME), signatureOps);
                 discovery = new Discovery(CatalogIndexData.customName(item.id(), item.displayName()), item.tooltipHint());
             }
-            items.put(signature, itemReading(reading, key, probability, List.of(), discovery));
+            items.put(signature, itemReading(reading, key, probability, List.of(), discovery, enchanted.contains(signature)));
         });
         Map<ResourceLocation, ChildReading> children = new LinkedHashMap<>();
         for (var child : scope.childTableProbabilities()) {
@@ -130,10 +132,10 @@ public final class CatalogDisplayDerivation {
     }
 
     private static ItemReading itemReading(SimulationMeasurement reading, String key, Probability probability,
-                                           List<PathHint> hints, @Nullable Discovery discovery) {
+                                           List<PathHint> hints, @Nullable Discovery discovery, boolean enchanted) {
         return new ItemReading(probability, hints, reading.discoveredDirectly().contains(key),
                 reading.discoveredChildSources().getOrDefault(key, List.of()),
-                reading.discoveredInlineSources().getOrDefault(key, List.of()), discovery);
+                reading.discoveredInlineSources().getOrDefault(key, List.of()), discovery, enchanted);
     }
 
     /** 打开物理调用时应用原生范围及可见入口，随后叠加当前输入的测量。 */
@@ -183,7 +185,8 @@ public final class CatalogDisplayDerivation {
                 if (measured != null) appendNewSources(indexed, discoveredPaths(measured));
                 paths = List.copyOf(indexed.values());
             }
-            items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
+            var hint = measured == null ? item.tooltipHint() : measured.tooltipHint(item.tooltipHint());
+            items.add(new ItemDefinition(item.id(), item.displayName(), hint,
                     measured == null ? PENDING : measured.probability(), item.signature(), paths, item.origins(),
                     measured == null ? List.of() : measured.hints(),
                     delta == null ? null : delta.removals().get(item.signature().toStoredKey())));
@@ -198,7 +201,7 @@ public final class CatalogDisplayDerivation {
                 var id = signature.itemId();
                 items.add(new ItemDefinition(id,
                         discovery == null ? known.displayName() : CatalogIndexData.displayName(id, discovery.customName()),
-                        discovery == null ? known.tooltipHint() : discovery.tooltipHint(), measured.probability(),
+                        measured.tooltipHint(discovery == null ? known.tooltipHint() : discovery.tooltipHint()), measured.probability(),
                         signature, discoveredPaths(measured), Set.of(LootOriginKind.UNKNOWN_RUNTIME), measured.hints(), null));
             });
         }

@@ -46,11 +46,15 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
     /** 已知签名复用静态详情；首次发现可携带轻量名称与提示。 */
     public record ItemReading(Probability probability, List<PathHint> hints, boolean direct,
                               List<ResourceLocation> childSources, List<String> inlineSources,
-                              @Nullable Discovery discovery) {
+                              @Nullable Discovery discovery, boolean enchanted) {
         public ItemReading {
             hints = List.copyOf(hints);
             childSources = List.copyOf(childSources);
             inlineSources = List.copyOf(inlineSources);
+        }
+
+        @Nullable Component tooltipHint(@Nullable Component catalogHint) {
+            return enchanted ? Component.translatable(LootTableCatalog.ENCHANTED_HINT_KEY) : catalogHint;
         }
     }
 
@@ -82,7 +86,8 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
         items.forEach((signature, item) -> {
             var sources = item.childSources().stream().filter(visible::containsKey).toList();
             permittedItems.put(signature, new ItemReading(item.probability(), item.hints(),
-                    item.direct() || sources.size() != item.childSources().size(), sources, item.inlineSources(), item.discovery()));
+                    item.direct() || sources.size() != item.childSources().size(), sources, item.inlineSources(),
+                    item.discovery(), item.enchanted()));
         });
         var permittedCauses = new LinkedHashMap<>(causes);
         children.keySet().stream().filter(id -> !visible.containsKey(id)).forEach(id -> permittedCauses.remove(id.toString()));

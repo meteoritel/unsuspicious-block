@@ -100,6 +100,11 @@ public final class LootConditionTrials {
         private final List<Request> requests = new ArrayList<>();
         private int cursor;
         private int sites;
+        private boolean readsTool;
+
+        boolean readsTool() {
+            return readsTool;
+        }
 
         int sites() {
             return sites;
@@ -148,6 +153,7 @@ public final class LootConditionTrials {
             if (candidates != null && candidates.get(inputs) instanceof Resolved resolved) {
                 recordSite(request);
                 reproducible &= resolved.reproducible();
+                readsTool |= resolved.readsTool();
                 return resolved.gate() == null ? unresolved : resolved.gate();
             }
             requests.add(request);
@@ -232,7 +238,8 @@ public final class LootConditionTrials {
             unavailable(condition, query, "insufficient_samples:" + reading.draws);
             return Resolved.INSUFFICIENT;
         }
-        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true, "estimated", reading.hits, reading.draws);
+        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true, "estimated",
+                reading.hits, reading.draws, reading.access.readsTool());
     }
 
     private void unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason) {
@@ -339,10 +346,11 @@ public final class LootConditionTrials {
 
     private sealed interface Trial permits Reading, Resolved {}
 
-    private record Resolved(@Nullable Gate gate, boolean reproducible, String status, int hits, int draws) implements Trial {
-        private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false, "missing_input", 0, 0);
-        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false, "execution_failed", 0, 0);
-        private static final Resolved INSUFFICIENT = new Resolved(null, false, "insufficient_samples", 0, 0);
+    private record Resolved(@Nullable Gate gate, boolean reproducible, String status, int hits, int draws,
+                            boolean readsTool) implements Trial {
+        private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false, "missing_input", 0, 0, false);
+        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false, "execution_failed", 0, 0, false);
+        private static final Resolved INSUFFICIENT = new Resolved(null, false, "insufficient_samples", 0, 0, false);
     }
 
     private static final class Reading implements Trial {

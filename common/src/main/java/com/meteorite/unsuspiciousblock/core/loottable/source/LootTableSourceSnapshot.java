@@ -69,8 +69,6 @@ import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
 import net.minecraft.world.level.storage.loot.entries.TagEntry;
 import net.minecraft.world.level.storage.loot.functions.ApplyBonusCount;
-import net.minecraft.world.level.storage.loot.functions.EnchantRandomlyFunction;
-import net.minecraft.world.level.storage.loot.functions.EnchantWithLevelsFunction;
 import net.minecraft.world.level.storage.loot.functions.FilteredFunction;
 import net.minecraft.world.level.storage.loot.functions.FunctionReference;
 import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
@@ -98,7 +96,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> dimensions;
     private final Set<ResourceLocation> biomes;
     private final Map<ResourceLocation, Set<ResourceLocation>> dimensionBiomes;
-    private final Map<ResourceLocation, EnchantmentDependencies> enchantmentDependencies = new HashMap<>();
+    private final Map<ResourceLocation, Set<Holder<Enchantment>>> enchantmentDependencies = new HashMap<>();
     private final LootNodeContracts contracts;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
@@ -531,12 +529,12 @@ public final class LootTableSourceSnapshot {
         return EntryKind.OPAQUE;
     }
 
-    /** 生效表体读取的工具附魔和中间栈，包含组合及具名函数。 */
-    public EnchantmentDependencies enchantmentDependencies(ResourceLocation table) {
+    /** 生效表体读取的工具附魔依赖，包含组合及具名函数。 */
+    public Set<Holder<Enchantment>> enchantmentDependencies(ResourceLocation table) {
         return enchantmentDependencies.computeIfAbsent(table, id -> {
-            var dependencies = new EnchantmentReads();
-            collectEnchantmentReads(shape(id), dependencies, new HashSet<>());
-            return new EnchantmentDependencies(Collections.unmodifiableSet(dependencies.enchantments), dependencies.stackDependent);
+            Set<Holder<Enchantment>> enchantments = new LinkedHashSet<>();
+            collectEnchantmentReads(shape(id), enchantments, new HashSet<>());
+            return Collections.unmodifiableSet(enchantments);
         });
     }
 
@@ -550,49 +548,39 @@ public final class LootTableSourceSnapshot {
         }).holder();
     }
 
-    /** 生效表的场景工具附魔和平台栈判定依赖。 */
-    public record EnchantmentDependencies(Set<Holder<Enchantment>> enchantments, boolean stackDependent) {}
-
-    private static final class EnchantmentReads {
-        private final Set<Holder<Enchantment>> enchantments = new LinkedHashSet<>();
-        private boolean stackDependent;
-    }
-
-    private void collectEnchantmentReads(TableShape shape, EnchantmentReads dependencies,
-                                          Set<ResourceKey<LootItemFunction>> seen) {
-        collectEnchantmentFunctions(shape.table().functions, dependencies, seen);
+    private void collectEnchantmentReads(TableShape shape, Set<Holder<Enchantment>> enchantments,
+                                         Set<ResourceKey<LootItemFunction>> seen) {
+        collectEnchantmentFunctions(shape.table().functions, enchantments, seen);
         for (var pool : shape.pools()) {
-            collectEnchantmentFunctions(pool.sequence().ordinaryFunctions(0), dependencies, seen);
+            collectEnchantmentFunctions(pool.sequence().ordinaryFunctions(0), enchantments, seen);
             for (var entry : pool.entries()) {
-                collectEnchantmentReads(entry, dependencies, seen);
+                collectEnchantmentReads(entry, enchantments, seen);
             }
         }
     }
 
-    private void collectEnchantmentReads(EntryShape shape, EnchantmentReads dependencies,
-                                          Set<ResourceKey<LootItemFunction>> seen) {
-        collectEnchantmentFunctions(shape.functions(), dependencies, seen);
+    private void collectEnchantmentReads(EntryShape shape, Set<Holder<Enchantment>> enchantments,
+                                         Set<ResourceKey<LootItemFunction>> seen) {
+        collectEnchantmentFunctions(shape.functions(), enchantments, seen);
         if (shape.inline() != null) {
-            collectEnchantmentReads(shape.inline(), dependencies, seen);
+            collectEnchantmentReads(shape.inline(), enchantments, seen);
         }
         for (var child : shape.children()) {
-            collectEnchantmentReads(child, dependencies, seen);
+            collectEnchantmentReads(child, enchantments, seen);
         }
     }
 
-    private void collectEnchantmentFunctions(List<LootItemFunction> functions, EnchantmentReads dependencies,
-                                       Set<ResourceKey<LootItemFunction>> seen) {
+    private void collectEnchantmentFunctions(List<LootItemFunction> functions, Set<Holder<Enchantment>> enchantments,
+                                             Set<ResourceKey<LootItemFunction>> seen) {
         var pending = new ArrayDeque<>(functions);
         while (!pending.isEmpty()) {
             switch (pending.removeFirst()) {
                 case ApplyBonusCount bonus -> {
                     var enchantment = bonusEnchantment(bonus);
                     if (enchantment != null) {
-                        dependencies.enchantments.add(enchantment);
+                        enchantments.add(enchantment);
                     }
                 }
-                case EnchantRandomlyFunction ignored -> dependencies.stackDependent = true;
-                case EnchantWithLevelsFunction ignored -> dependencies.stackDependent = true;
                 case SequenceFunction sequence -> pending.addAll(sequence.functions);
                 case FilteredFunction filtered -> pending.add(filtered.modifier);
                 case FunctionReference reference -> {

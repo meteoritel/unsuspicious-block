@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -49,6 +50,10 @@ public final class LootTrialAccess {
 
     @Nullable String missing() {
         return missing;
+    }
+
+    boolean readsTool() {
+        return host.tool() && parametersRead.contains(LootContextParams.TOOL);
     }
 
     /** 记录条件对参数的读取，包括只检查参数是否存在的调用。 */

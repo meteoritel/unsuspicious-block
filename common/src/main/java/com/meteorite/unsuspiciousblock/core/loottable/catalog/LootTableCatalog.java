@@ -365,7 +365,7 @@ public final class LootTableCatalog {
     // ==================== 工具方法 ====================
 
 
-    private static final String ENCHANTED_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted";
+    static final String ENCHANTED_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted";
     private static final String APPROXIMATE_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate";
 
     /** 为已取得签名的新增产物构建目录条目。 */

@@ -76,6 +76,7 @@ final class LootProgramCompiler {
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private final Set<ResourceLocation> fullCalls = new HashSet<>();
     private final LootConditionTrials.Plan trials;
+    private final BlackboxLootTrial.Access reads;
     private final List<Integer> modifierTrialStarts = new ArrayList<>();
     private int nodes;
     private LootInvocationAddress address;
@@ -88,8 +89,10 @@ final class LootProgramCompiler {
                         LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment,
                         @Nullable Map<TableCall, LootProgram.Table> sharedTables,
                         Set<ResourceLocation> sensitiveTables, LootEnchantmentInputs enchantmentInputs,
-                        LootStackEnchantmentQueries stackEnchantments, LootConditionTrials.Plan trials) {
+                        LootStackEnchantmentQueries stackEnchantments, LootConditionTrials.Plan trials,
+                        BlackboxLootTrial.Access reads) {
         this.trials = trials;
+        this.reads = reads;
         this.level = level;
         this.profile = profile;
         this.tool = host.tool() ? profile.tool() : ItemStack.EMPTY;
@@ -365,10 +368,11 @@ final class LootProgramCompiler {
         if (pool.getClass() != LootPool.class) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0), List.of(), List.of(), true);
         }
-        if (this.unboundFreshLuck
-                && !(pool.bonusRolls instanceof ConstantValue(var value) && value == 0)) {
+        boolean bonusDependsOnLuck = !(pool.bonusRolls instanceof ConstantValue(var value) && value == 0);
+        if (this.unboundFreshLuck && bonusDependsOnLuck) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0), List.of(), List.of(), true);
         }
+        reads.luck |= bonusDependsOnLuck;
         Map<Integer, Double> rolls;
         boolean opaque = false;
         try {
@@ -493,7 +497,7 @@ final class LootProgramCompiler {
         if (shape.kind() == EntryKind.DYNAMIC) return opaqueOutput(gate, leaf);
         boolean unboundWeight = this.unboundFreshLuck && leaf.quality != 0;
         if (unboundWeight) gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
-        int weight = unboundWeight ? 0 : LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
+        int weight = unboundWeight ? 0 : weight(leaf);
         if (weight == 0 && !unboundWeight) return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), List.of());
         List<LootProgram.Ticket> tickets = switch (shape.kind()) {
             case TAG_MEMBERS -> this.sources.tagMembers(shape.tag()).stream()
@@ -521,10 +525,15 @@ final class LootProgramCompiler {
         if (this.unboundFreshLuck && leaf.quality != 0) {
             return new LootProgram.Entry(gate, LootExpansion.OPAQUE, List.of(), List.of());
         }
-        int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
+        int weight = weight(leaf);
         var tickets = weight == 0 ? List.<LootProgram.Ticket>of()
                 : List.of(new LootProgram.Ticket(weight, List.of(), null, List.of(), UnknownReason.UNSUPPORTED_EXECUTION));
         return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), tickets);
+    }
+
+    private int weight(LootPoolSingletonContainer leaf) {
+        reads.luck |= leaf.quality != 0;
+        return LootLuck.weight(leaf.weight, leaf.quality, profile.luck());
     }
 
     private static boolean inheritsSingletonExpansion(LootPoolSingletonContainer leaf) {
@@ -626,6 +635,7 @@ final class LootProgramCompiler {
         if (!(rules.admission(condition) instanceof ConditionAdmission.Allowed admitted)) {
             return mathematical;
         }
+        reads.luck |= admitted.contract().readsLuck();
         return trials.request(condition, admitted.contract(), address, host, tool, queriedTable, unboundQuery,
                 profile.luck(), unboundFreshLuck, mathematical);
     }
@@ -698,14 +708,14 @@ final class LootProgramCompiler {
                     ? new Gate(1, UnknownReason.PLAYER_STATE) : floatGate(base);
             case ConditionSemantics.EnchantedChance fact -> {
                 if (host.toolFact() == Fact.UNBOUND) yield enchantedToolChance(fact);
-                var enchantments = EnchantmentComponent.APPLIED.levels(tool);
+                var enchantments = EnchantmentComponent.APPLIED.levels(readTool());
                 int level = enchantments == null ? 0 : enchantments.getOrDefault(fact.enchantment(), 0);
                 yield floatGate(fact.threshold(level));
             }
             case ConditionSemantics.ToolAbility ability -> toolAbility(condition, ability);
             case ConditionSemantics.ToolPredicate fact -> {
                 if (host.toolFact() != Fact.PRESENT) yield originalToolPredicate(condition);
-                yield switch (fact.matches(tool)) {
+                yield switch (fact.matches(readTool())) {
                     case TRUE -> Gate.ALWAYS;
                     case FALSE -> Gate.NEVER;
                     case UNKNOWN -> originalToolPredicate(condition);
@@ -756,10 +766,15 @@ final class LootProgramCompiler {
         }
     }
 
+    private ItemStack readTool() {
+        reads.tool |= host.tool();
+        return tool;
+    }
+
     private Gate toolAbility(LootItemCondition condition, ConditionSemantics.ToolAbility ability) {
         return switch (host.toolFact()) {
             case ABSENT -> Gate.NEVER;
-            case PRESENT -> ability.matches(tool) ? Gate.ALWAYS : Gate.NEVER;
+            case PRESENT -> ability.matches(readTool()) ? Gate.ALWAYS : Gate.NEVER;
             case UNBOUND -> conditionFact(condition, UnknownReason.WORLD_FACT);
         };
     }
@@ -768,7 +783,7 @@ final class LootProgramCompiler {
         if (!(condition instanceof MatchTool(var predicate))) return Gate.OPAQUE;
         return switch (host.toolFact()) {
             case ABSENT -> Gate.NEVER;
-            case PRESENT -> predicate.map(filter -> filter.test(tool)).orElse(true) ? Gate.ALWAYS : Gate.NEVER;
+            case PRESENT -> predicate.map(filter -> filter.test(readTool())).orElse(true) ? Gate.ALWAYS : Gate.NEVER;
             case UNBOUND -> conditionFact(condition, UnknownReason.WORLD_FACT);
         };
     }

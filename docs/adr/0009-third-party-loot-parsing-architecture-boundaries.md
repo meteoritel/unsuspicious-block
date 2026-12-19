@@ -13,7 +13,7 @@
 
 ## Consequences
 
-- **按需惰性编码与快照瘦身**：仅类型模板、实例声明、overlay、不透明回退（保障**黑箱试抽**跨重启缓存所需的 `codecDigest`）及显式诊断命令按需执行单槽记忆化 Codec 编码；Builtin 与未读取 JSON 的只读 SPI 槽位允许省略 `codecDigest`（**场景测量**指纹由完整规则分支结构与状态令牌保证保真），常驻快照不再保存 canonical JSON 文本。
+- **按需惰性编码与快照瘦身**。类型模板、实例声明、overlay、不透明回退及显式诊断命令按需执行单槽记忆化 Codec 编码。不透明回退的 `codecDigest` 可用于黑箱试抽与发现边的跨重启校验。Builtin 与未读取 JSON 的只读 SPI 槽位允许省略 `codecDigest`，**场景测量**指纹由完整规则分支结构与状态令牌保证保真。常驻快照仅保留所需摘要。
 - **单现役规范声明与严格白名单**：`loot_modifier_rules` 仅接受 `schema_version: 6` 规范语法（唯一拼写、仅保留与领域模型 1:1 对齐的 `sequential` 与 `exclusive`，移出 `replace_archaeology`、`seed_threshold_from_codec` 与 `first_matching`），遇到 `schema_version: 5` 在加载期输出明确迁移告警并跳过；类型模板（v1）与实例声明（v6）共享各层严格字段白名单与无原始 JSON 穿透的强类型 AST。
 - **规则语义显式化与条件单一权威**：影响求值门控的声明式可控前提作为规则显式一等字段建模，`BranchNotes` 仅负责展示说明与完成度资格；条件归属判定、活跃/潜在表域、诊断概率上界与动态依赖在单一静态权威内归约一次，overlay 改写外层条件后立即在同一权威处重算作用域与依赖；`LootProgramCompiler` 继续专注求值期 Gate 编译，[ADR-0002](0002-automatic-guarded-condition-trials.md) 试探准入与信任边界保持不变。
 - **派生缓存干净重建与持久化隔离**：**场景测量**与**黑箱试抽**磁盘缓存属于可按需重建的派生缓存，随新规则指纹模型主动推进格式版本触发一次性失效重建；玩家个人进度与**实机发现**见证账本独立持久化，不受派生缓存版本推进影响。

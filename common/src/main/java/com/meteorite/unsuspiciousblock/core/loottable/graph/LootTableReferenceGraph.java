@@ -110,8 +110,7 @@ public final class LootTableReferenceGraph {
         return catalogDependencies(rootId, compiled, true);
     }
 
-    /** 按各调用入口的执行方式收集所有可能读取的表。 */
-    @SuppressWarnings("unused") // 程序依赖查询可供调用图消费者使用。
+    /** 完整入口执行时可达的原生表和已解析的注入表，含入口自身。 */
     public Set<ResourceLocation> programDependencies(ResourceLocation rootId) {
         return dependencies(rootId, nodes(), true);
     }

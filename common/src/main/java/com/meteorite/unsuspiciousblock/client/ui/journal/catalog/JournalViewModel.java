@@ -1090,12 +1090,11 @@ public class JournalViewModel {
                                                        @Nullable Probability identityProbability, Placement placement) {
         boolean similar = item.signature().similarInjectionSource() != null;
         Component name = similar ? BuiltInRegistries.ITEM.get(item.id()).getDescription() : item.displayName();
-        Component tooltipHint = similar ? null : item.tooltipHint();
         Probability identity = similar ? null : identityProbability;
         boolean highlighted = currentSearch.searchesItems()
                 && currentSearch.matchesItem(item.id(), searchName(item.signature(), name));
         int count = similar ? progress.getItemCountExact(item.signature()) : progress.getItemCount(item.signature());
-        return new ItemGridPanel.GridItem(item.id(), name, tooltipHint,
+        return new ItemGridPanel.GridItem(item.id(), name, item.tooltipHint(),
                 item.probability(), identity, placement, count, item.signature(), Focus.of(highlighted),
                 item.acquisitionPaths(), similar || item.injected(),
                 DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal());

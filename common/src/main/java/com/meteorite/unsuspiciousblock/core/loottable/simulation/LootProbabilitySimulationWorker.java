@@ -265,7 +265,7 @@ public final class LootProbabilitySimulationWorker {
     }
 
     /** 缓存状态询问可抢占同一任务，或启动一个有界的无票据高优求值。 */
-    public boolean enqueueCacheRequest(SimulationRequest request) {
+    public boolean enqueueCacheRequest(SimulationRequest request, @Nullable BlackboxLootEvidence blackbox) {
         var key = request.dedupKey();
         var existing = enqueued.get(key);
         if (existing != null) {
@@ -273,7 +273,7 @@ public final class LootProbabilitySimulationWorker {
             return true;
         }
         if (cacheRequest != null) return false;
-        var item = new WorkItem(request, Priority.HIGH, null, null);
+        var item = new WorkItem(request, Priority.HIGH, null, blackbox);
         cacheRequest = item;
         enqueued.put(key, item);
         highQueue.addLast(item);
@@ -507,7 +507,7 @@ public final class LootProbabilitySimulationWorker {
             if (!completed) {
                 var preview = item.job.takePreview();
                 if (preview != null) {
-                    publishPreview(server, item, preview);
+                    publishPreview(server, item, preview, null);
                     item.job.startSampling(this.computation);
                 }
                 return false;
@@ -534,12 +534,9 @@ public final class LootProbabilitySimulationWorker {
                 if (!item.probe.advance(probeDeadline, ++item.probeTicks == WorkItem.PROBE_TICKS)) {
                     boolean checkpoint = item.probe.takePreview();
                     if (checkpoint || !item.previewDelivered) {
-                        var reading = completedResult.measurement();
-                        if (checkpoint) {
-                            reading = item.probe.evidence().apply(reading);
-                        }
-                        publishPreview(server, item, new LootProbabilitySimulator.SimResult(
-                                completedResult.tableId(), completedResult.input(), reading, true, false));
+                        var preview = new LootProbabilitySimulator.SimResult(completedResult.tableId(),
+                                completedResult.input(), completedResult.measurement(), true, false);
+                        publishPreview(server, item, preview, checkpoint ? item.probe.evidence() : null);
                     }
                     return false;
                 }
@@ -555,11 +552,12 @@ public final class LootProbabilitySimulationWorker {
         return true;
     }
 
-    private static void publishPreview(MinecraftServer server, WorkItem item, LootProbabilitySimulator.SimResult preview) {
+    private static void publishPreview(MinecraftServer server, WorkItem item, LootProbabilitySimulator.SimResult preview,
+                                       @Nullable BlackboxLootEvidence blackbox) {
         if (item.requesters.isEmpty()) return;
         var submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
         item.deliveredPreviews.putAll(CatalogSimulationDelivery.deliverPreview(server,
-                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server)));
+                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server, blackbox)));
         item.previewDelivered = true;
     }
 
@@ -585,8 +583,7 @@ public final class LootProbabilitySimulationWorker {
         if (blackbox != null && blackbox.modifiers().stream().anyMatch(fusedModifiers::contains)) {
             blackbox = null;
         }
-        boolean captured = item.probe != null && item.job.completeCapture();
-        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox, captured);
+        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox);
         CatalogSimulationDelivery.deliver(server, published, item.deliveredPreviews);
         long finishedNanos = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         SubmissionOutcome outcome = published.outcome();

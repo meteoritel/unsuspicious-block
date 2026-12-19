@@ -400,6 +400,9 @@ public final class CatalogStreamCodec {
                         JournalTextCodec.writeOptional(buf, reading.discovery().customName());
                         JournalTextCodec.writeOptional(buf, reading.discovery().tooltipHint());
                     }
+                    if (entry.getKey().similarInjectionSource() != null) {
+                        buf.writeBoolean(reading.enchanted());
+                    }
                 });
         section(profile, Section.ITEMS, start);
         start = CatalogEncodingProfile.mark(profile);
@@ -461,7 +464,8 @@ public final class CatalogStreamCodec {
             var inline = readList(buf, FriendlyByteBuf::readUtf);
             var discovery = buf.readBoolean()
                     ? new Discovery(JournalTextCodec.readOptional(buf), JournalTextCodec.readOptional(buf)) : null;
-            items.put(signature, new ItemReading(probability, hints, direct, children, inline, discovery));
+            boolean enchanted = signature.similarInjectionSource() != null && buf.readBoolean();
+            items.put(signature, new ItemReading(probability, hints, direct, children, inline, discovery, enchanted));
         }
         var children = new LinkedHashMap<ResourceLocation, ChildReading>();
         count = readCount(buf);

@@ -58,6 +58,7 @@ final class BlackboxLootProbe {
     private final SplittableRandom random;
     private final Draw draw = new Draw();
     private final BlackboxConfirmation confirmation;
+    private final BlackboxLootTrial.Access reads = new BlackboxLootTrial.Access();
     private boolean screening;
     private boolean newEdge;
     private boolean preview;
@@ -82,7 +83,7 @@ final class BlackboxLootProbe {
                       SimulationMeasurement base,
                       Map<ChildCallKey, Solution> solutions, Set<ResourceLocation> fused, Consumer<ResourceLocation> trip) {
         this.request = request;
-        confirmation = new BlackboxConfirmation(request, target.site().level().registryAccess(), base);
+        confirmation = new BlackboxConfirmation(request, base);
         this.target = target;
         var settings = ServerLootTableConfigManager.effectiveSettings();
         session = new BlackboxLootTrial.Session(id -> !fused.contains(id) && settings.allowsBlackboxProbe(id),
@@ -114,7 +115,13 @@ final class BlackboxLootProbe {
             steps.put(rule.id(), step);
         }
         var compiled = new LinkedHashMap<Region, Replay>();
+        for (var solution : solutions.values()) {
+            for (var distribution : solution.distributions()) {
+                reads.include(distribution.region().dependencies());
+            }
+        }
         for (var region : programs.stream().sorted(Comparator.comparing(Region::stableKey)).toList()) {
+            reads.include(region.dependencies());
             var program = region.program();
             var sampler = LootProgramSampler.forProbe(program, stack -> stack.isItemEnabled(features),
                     request.catalogView(), batchSeed);
@@ -214,7 +221,9 @@ final class BlackboxLootProbe {
                 if (scenarios.isEmpty()) stop("base_replay:" + gap.getMessage());
             }
         }
-        if (lastTick && status == Status.PREVIEW) status = Status.TICK_LIMIT;
+        if (lastTick && status == Status.PREVIEW) {
+            status = newEdge ? Status.NEW_EDGE : Status.TICK_LIMIT;
+        }
         return status != Status.PREVIEW;
     }
 
@@ -256,7 +265,7 @@ final class BlackboxLootProbe {
         }
         var trial = new BlackboxLootTrial(modifier, query, request.tableId(), target.site(), scenario.biomeIndex(),
                 request.plan().host(), request.plan().scenario().profile(), scenario.replay().sampler().drawRandom(),
-                session, step.access);
+                session, reads);
         calls++;
         long start = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         List<ItemStack> result;
@@ -330,7 +339,7 @@ final class BlackboxLootProbe {
                 var drop = previous.get(i);
                 var snapshot = input.get(i);
                 if (draw.pendingMaps.contains(drop.stack())) draw.pendingMaps.add(snapshot);
-                draw.reference.add(new Drop(snapshot, drop.route(), drop.approximateEnchant()));
+                draw.reference.add(new Drop(snapshot, drop.route()));
             }
         }
         reconcile(previous, input, result, matching, step, passthrough);
@@ -347,7 +356,7 @@ final class BlackboxLootProbe {
             for (int index = 0; index < input.size(); index++) {
                 if (matching.kept[index]) continue;
                 var old = previous.get(index);
-                var snapshot = new Drop(input.get(index), old.route(), old.approximateEnchant());
+                var snapshot = new Drop(input.get(index), old.route());
                 if (old.stack().getCount() < snapshot.stack().getCount()
                         && ItemStack.isSameItemSameComponents(old.stack(), snapshot.stack())) {
                     shrunk.put(old.stack(), old);
@@ -373,7 +382,7 @@ final class BlackboxLootProbe {
                     var possible = lostCopies.get(new ChildCallTrace.Stack(stack));
                     if (possible != null) draw.uncertain.put(stack, possible);
                 }
-                next.add(new Drop(stack, old.route(), old.approximateEnchant()));
+                next.add(new Drop(stack, old.route()));
                 continue;
             }
             var remainder = shrunk.remove(stack);
@@ -393,11 +402,11 @@ final class BlackboxLootProbe {
                 } else {
                     var possible = new HashSet<>(origins);
                     possible.add(BlackboxLootEvidence.GROUP + step.owner);
-                    possible.add(BlackboxLootEvidence.ITEM + signature.toStoredKey());
+                    possible.add(BlackboxLootEvidence.itemKey(signature));
                     draw.uncertain.put(stack, possible);
                 }
             }
-            next.add(new Drop(stack, injection, false));
+            next.add(new Drop(stack, injection));
         }
         previous.clear();
         previous.addAll(next);
@@ -416,7 +425,7 @@ final class BlackboxLootProbe {
 
             var old = previous.get(donor);
             var retained = new HashSet<String>();
-            var snapshot = new Drop(input.get(donor), old.route(), old.approximateEnchant());
+            var snapshot = new Drop(input.get(donor), old.route());
             confirmation.collectOrigins(retained, snapshot, draw, old.stack());
             if (!lost.equals(retained)) {
                 ambiguous.add(key);
@@ -488,19 +497,10 @@ final class BlackboxLootProbe {
     }
 
     BlackboxLootEvidence evidence() {
-        var covered = new HashSet<>(target.key().modifiers());
-        covered.removeAll(fused);
+        var covered = Set.copyOf(target.key().modifiers());
         boolean fullCoverage = !missingLayer && !newEdge && draws >= histograms.size();
         var batch = new BlackboxLootEvidence.Batch(status, draws, fullCoverage);
-        var reads = new BlackboxLootTrial.Access();
-        steps.forEach((id, step) -> {
-            reads.tool |= step.access.tool;
-            reads.luck |= step.access.luck;
-            reads.biome |= step.access.biome;
-            reads.origin |= step.access.origin;
-        });
-        var dependencies = new BlackboxLootEvidence.Dependencies(reads.tool, reads.luck, reads.biome, reads.origin);
-        return confirmation.evidence(covered, batch, dependencies, histograms);
+        return confirmation.evidence(covered, batch, reads.snapshot(), histograms);
     }
 
     void logFinished() {
@@ -569,7 +569,7 @@ final class BlackboxLootProbe {
         }
     }
 
-    record Region(LootEnvironment environment, LootProgram program) {
+    record Region(LootEnvironment environment, LootProgram program, BlackboxLootEvidence.Dependencies dependencies) {
         String stableKey() {
             return environment.domains().entrySet().stream()
                     .map(entry -> entry.getKey() + "=" + entry.getValue().stream().sorted().toList())
@@ -588,7 +588,6 @@ final class BlackboxLootProbe {
 
     private static final class Step {
         private final String owner;
-        private final BlackboxLootTrial.Access access = new BlackboxLootTrial.Access();
         private final boolean broad;
         private final Set<ChildCallKey> keys = new HashSet<>();
         private final Set<ChildCallKey> seen = new HashSet<>();

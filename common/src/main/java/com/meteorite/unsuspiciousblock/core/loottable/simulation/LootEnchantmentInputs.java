@@ -27,11 +27,11 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
     /** 在服务端查找具名、内联及已建模修改器子调用，再从本次场景工具取值。 */
     public static LootEnchantmentInputs capture(LootInvocationPlan plan, LootProbabilitySimulationWorker.RuleInputs rules) {
         long deadline = System.nanoTime() + LootProbabilitySimulationWorker.TICK_BUDGET_NANOS;
-        var dependencies = dependencies(plan, rules);
+        var enchantments = dependencies(plan, rules);
         var tool = plan.scenario().profile().tool();
         var levels = new LinkedHashMap<Holder<Enchantment>, Integer>();
         boolean complete = true;
-        for (var enchantment : dependencies.enchantments()) {
+        for (var enchantment : enchantments) {
             if (System.nanoTime() >= deadline) {
                 complete = false;
                 break;
@@ -44,36 +44,32 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
                         enchantment.getRegisteredName(), plan.address(), failure);
             }
         }
-        if (complete && !dependencies.stackDependent()) {
+        if (complete) {
             return levels.isEmpty() ? NONE : new LootEnchantmentInputs(levels, null, true);
         }
-        return new LootEnchantmentInputs(levels, UUID.randomUUID(), complete);
+        return new LootEnchantmentInputs(levels, UUID.randomUUID(), false);
     }
 
     /** 描述调用时判断场景是否需要重新读取平台事实。 */
     public static boolean needsRefresh(LootInvocationPlan plan, LootProbabilitySimulationWorker.RuleInputs rules) {
-        var dependencies = dependencies(plan, rules);
-        return dependencies.stackDependent() || !dependencies.enchantments().isEmpty();
+        return !dependencies(plan, rules).isEmpty();
     }
 
-    private static Dependencies dependencies(LootInvocationPlan plan, LootProbabilitySimulationWorker.RuleInputs rules) {
+    private static Set<Holder<Enchantment>> dependencies(LootInvocationPlan plan, LootProbabilitySimulationWorker.RuleInputs rules) {
         var pending = new ArrayDeque<Call>();
         var visited = new LinkedHashSet<Call>();
         var enchantments = new LinkedHashSet<Holder<Enchantment>>();
         var address = plan.address();
         pending.add(new Call(address.tableId(), address.mode().runsModifiers() ? plan.modifierTable() : null,
                 plan.host().toolFact() == Fact.PRESENT));
-        boolean stackDependent = false;
         var disabledMods = Set.copyOf(plan.input().disabledMods());
         while (!pending.isEmpty()) {
             var call = pending.removeFirst();
             if (!visited.add(call)) {
                 continue;
             }
-            var tableInputs = rules.tables().enchantmentDependencies(call.table());
-            stackDependent |= tableInputs.stackDependent();
             if (call.readsTool()) {
-                enchantments.addAll(tableInputs.enchantments());
+                enchantments.addAll(rules.tables().enchantmentDependencies(call.table()));
             }
             rules.tables().shape(call.table()).calls()
                     .forEach(site -> pending.add(new Call(site.target(), null, call.readsTool())));
@@ -82,7 +78,7 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
             }
         }
 
-        return new Dependencies(enchantments, stackDependent);
+        return enchantments;
     }
 
     private static void addModifierCalls(LootRuleSet rules, Call parent, Set<String> disabledMods,
@@ -113,8 +109,6 @@ public record LootEnchantmentInputs(Map<Holder<Enchantment>, Integer> levels, @N
     public boolean requestScoped() {
         return requestId != null;
     }
-
-    private record Dependencies(Set<Holder<Enchantment>> enchantments, boolean stackDependent) {}
 
     private record Call(ResourceLocation table, @Nullable ResourceLocation modifierQuery, boolean readsTool) {}
 }

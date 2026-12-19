@@ -5,11 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignat
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ChildProbabilityMath.Call;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramSampler.Drop;
-import com.mojang.serialization.JsonOps;
-import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -22,8 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
-import java.util.function.Predicate;
 
 import static com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence.*;
 
@@ -31,28 +25,18 @@ import static com.meteorite.unsuspiciousblock.core.loottable.simulation.Blackbox
 final class BlackboxConfirmation {
     record Stratum(ResourceLocation biome, int region) {}
 
-    private final Map<ResourceLocation, Set<String>> ordinary = new HashMap<>();
     private final Set<String> affected = new HashSet<>();
     private final Set<String> targets = new HashSet<>();
     private final Map<Stratum, Layer> layers = new LinkedHashMap<>();
-    private final Function<ItemStack, LootResultSignature> classify;
-    private final Predicate<ResourceLocation> keepsEnchantments;
     private final Map<String, Long> confirmed = new HashMap<>();
     private final Set<String> residual = new HashSet<>();
     private final Set<String> ambiguous = new HashSet<>();
     private final Set<String> residualAmbiguous = new HashSet<>();
     private final Set<LootResultSignature> discoveries = new HashSet<>();
+    private final Set<LootResultSignature> enchanted = new HashSet<>();
     private final Map<String, Set<ResourceLocation>> paths = new HashMap<>();
 
-    BlackboxConfirmation(SimulationRequest request, RegistryAccess registries, SimulationMeasurement base) {
-        var ops = RegistryOps.create(JsonOps.INSTANCE, registries);
-        var identity = request.rules().identity();
-        classify = stack -> identity.identify(stack, ops);
-        keepsEnchantments = itemId -> {
-            var components = identity.components(itemId);
-            return components.contains(DataComponents.ENCHANTMENTS)
-                    || components.contains(DataComponents.STORED_ENCHANTMENTS);
-        };
+    BlackboxConfirmation(SimulationRequest request, SimulationMeasurement base) {
         for (var item : request.rawTable().items()) register(item.signature());
         base.discoveredSignatures().values().forEach(this::register);
         for (var id : base.identityProbabilities().keySet()) targets.add(IDENTITY + id);
@@ -70,14 +54,13 @@ final class BlackboxConfirmation {
     }
 
     private void register(LootResultSignature signature) {
-        String item = ITEM + signature.toStoredKey();
-        if (!targets.add(item)) return;
+        if (!targets.add(itemKey(signature))) {
+            return;
+        }
         targets.add(IDENTITY + signature.itemId());
         var source = signature.similarInjectionSource();
         if (source != null) {
             targets.add(GROUP + source);
-        } else {
-            ordinary.computeIfAbsent(signature.itemId(), ignored -> new HashSet<>()).add(item);
         }
     }
 
@@ -131,7 +114,7 @@ final class BlackboxConfirmation {
         }
     }
 
-    /** 最终栈按来源、组件和数量逐份抵消，包含后续规则因输入条件变化而增减的产物。 */
+    /** 按来源、物品和数量抵消，组件差异不改变黑箱统计事件。 */
     private void compareOutputs(List<Drop> reference, List<Drop> output, BlackboxLootProbe.Draw draw) {
         var differences = new HashMap<Output, Integer>();
         for (var drop : reference) {
@@ -156,12 +139,12 @@ final class BlackboxConfirmation {
         @Override
         public boolean equals(Object other) {
             return other instanceof Output(var candidate) && drop.route().equals(candidate.route())
-                    && ItemStack.matches(drop.stack(), candidate.stack());
+                    && drop.item() == candidate.item() && drop.stack().getCount() == candidate.stack().getCount();
         }
 
         @Override
         public int hashCode() {
-            return 31 * drop.route().hashCode() + new ChildCallTrace.Stack(drop.stack()).hashCode();
+            return 31 * drop.route().hashCode() + drop.item().hashCode();
         }
     }
 
@@ -173,17 +156,10 @@ final class BlackboxConfirmation {
         }
         if (drop.source() != null) keys.add(GROUP + drop.source());
         var item = BuiltInRegistries.ITEM.getKey(drop.item());
-        var owner = drop.route().similarInjectionSource();
-        if (owner != null) {
-            keys.add(ITEM + LootResultSignature.similarInjection(item, owner).toStoredKey());
-            if (draw.pendingMaps.contains(original) && drop.stack().is(Items.MAP)) {
-                var filled = BuiltInRegistries.ITEM.getKey(Items.FILLED_MAP);
-                keys.add(ITEM + LootResultSignature.similarInjection(filled, owner).toStoredKey());
-            }
-        } else if (drop.approximateEnchant() && keepsEnchantments.test(item)) {
-            keys.addAll(ordinary.getOrDefault(item, Set.of()));
-        } else {
-            keys.add(ITEM + classify.apply(drop.stack()).toStoredKey());
+        keys.add(itemKey(item, drop.route().similarSignature(item)));
+        if (draw.pendingMaps.contains(original) && drop.stack().is(Items.MAP)) {
+            var filled = BuiltInRegistries.ITEM.getKey(Items.FILLED_MAP);
+            keys.add(itemKey(filled, drop.route().similarSignature(filled)));
         }
     }
 
@@ -195,15 +171,11 @@ final class BlackboxConfirmation {
         var signature = drop.route().similarSignature(item);
         if (signature != null) {
             discover(signature, call == null ? null : call.child().tableId());
-        } else if (drop.approximateEnchant() && keepsEnchantments.test(item)) {
-            var keys = ordinary.getOrDefault(item, Set.of());
-            ambiguous.addAll(keys);
-            residualAmbiguous.addAll(keys);
-            return;
-        } else {
-            signature = classify.apply(drop.stack());
+            if (LootResultSignature.isActuallyEnchanted(drop.stack())) {
+                enchanted.add(signature);
+            }
         }
-        record(ITEM + signature.toStoredKey(), quantity, conditional, call, histogram);
+        record(itemKey(item, signature), quantity, conditional, call, histogram);
     }
 
     private void record(String key, long quantity, boolean conditional, @Nullable Call call, ChildProbabilityMath histogram) {
@@ -233,7 +205,8 @@ final class BlackboxConfirmation {
         var composition = ChildProbabilityMath.combine(histograms, samples);
         var observed = new HashSet<>(affected);
         observed.retainAll(samples.keySet());
-        return new BlackboxLootEvidence(discoveries, modifiers, samples, observed, batch, dependencies, childSources, composition);
+        return new BlackboxLootEvidence(discoveries, enchanted, modifiers, samples, observed, batch, dependencies,
+                childSources, composition);
     }
 
     private static final class Layer {

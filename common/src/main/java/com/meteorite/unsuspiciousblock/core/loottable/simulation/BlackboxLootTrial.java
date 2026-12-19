@@ -40,12 +40,21 @@ import java.util.function.Supplier;
 public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, ResourceLocation table, Site site, int draw,
                                LootHost host, SimulationProfile profile, RandomSource random,
                                Session session, Access access) {
-    /** 同一槽位在全批次内读取过的输入。 */
+    /** 编译与隔离回放分别累计读集，跨阶段只传递不可变快照。 */
     public static final class Access {
         boolean biome;
         boolean tool;
         boolean luck;
-        boolean origin;
+
+        void include(BlackboxLootEvidence.Dependencies dependencies) {
+            tool |= dependencies.tool();
+            luck |= dependencies.luck();
+            biome |= dependencies.biome();
+        }
+
+        BlackboxLootEvidence.Dependencies snapshot() {
+            return new BlackboxLootEvidence.Dependencies(tool, luck, biome);
+        }
     }
 
     /** 每个任务独占假人，每抽独占上下文。 */
@@ -131,10 +140,11 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
 
     /** 常规场景由目标维度和群系集标识，实时定位另带同步坐标。 */
     public record SiteKey(ResourceKey<Level> dimension, @Nullable Vec3 syncedPosition,
-                          List<ResourceLocation> biomes, List<ResourceLocation> modifiers) {
+                          List<ResourceLocation> biomes, List<ResourceLocation> modifiers, List<String> blacklist) {
         public SiteKey {
             biomes = List.copyOf(biomes);
             modifiers = List.copyOf(modifiers);
+            blacklist = List.copyOf(blacklist);
         }
     }
 
@@ -184,7 +194,8 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
                 ? List.of(site.level.getBiome(BlockPos.containing(site.origin()))) : site.biomes();
         var biomeIds = replayBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
         var ids = modifiers.stream().map(LootModifierRule::id).toList();
-        var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids);
+        var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids,
+                settings.blackboxProbingBlacklist());
         return new Binding(new Target(site, modifiers, key, replayBiomes), false);
     }
 
