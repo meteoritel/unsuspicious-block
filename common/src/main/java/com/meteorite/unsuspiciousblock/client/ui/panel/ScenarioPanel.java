@@ -1,28 +1,29 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.meteosuikit.api.control.UiControls;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
+import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.text.UiLabelPresentation;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
-import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
@@ -31,6 +32,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,12 +48,14 @@ import java.util.Set;
 import static com.meteorite.unsuspiciousblock.client.state.ScenarioSession.text;
 
 /**
- * 网格页的紧凑条件栏：展示当前条件勾选摘要、打开条件勾选浮层与触发计算。
+ * 网格页的紧凑条件栏：展示当前条件勾选摘要、打开条件勾选浮层、触发计算与查看模组联动/概率说明。
  */
 public final class ScenarioPanel implements UiInputContainer {
     private static final int STATUS_WIDTH = 18;
     private static final int CONTROL_GAP = 2;
     private static final int BUTTON_PADDING = 10;
+    private static final int DETAIL_INDENT = 8;
+    private static final String LIST_SEPARATOR_KEY = "screen.unsuspiciousblock.archaeology_journal.function.param.list_separator";
 
     private final UiControlGroup controls = new UiControlGroup();
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
@@ -69,8 +73,11 @@ public final class ScenarioPanel implements UiInputContainer {
     private UiControl sceneControl;
     @Nullable
     private UiControl actionControl;
+    @Nullable
+    private UiControl modsControl;
     private UiRichTooltipSpec sceneTooltip = UiRichTooltipSpec.EMPTY;
     private UiRichTooltipSpec actionTooltip = UiRichTooltipSpec.EMPTY;
+    private UiRichTooltipSpec modsTooltip = UiRichTooltipSpec.EMPTY;
 
     /** 创建共享当前右页布局的场景栏。 */
     public ScenarioPanel(JournalBookBackground.BookLayout layout) {
@@ -112,8 +119,10 @@ public final class ScenarioPanel implements UiInputContainer {
             JournalControls.finishRows(controls);
             sceneControl = null;
             actionControl = null;
+            modsControl = null;
             sceneTooltip = UiRichTooltipSpec.EMPTY;
             actionTooltip = UiRichTooltipSpec.EMPTY;
+            modsTooltip = UiRichTooltipSpec.EMPTY;
             headerKey = "";
             return;
         }
@@ -145,45 +154,86 @@ public final class ScenarioPanel implements UiInputContainer {
         var result = presentation.measurement();
         Status status = presentation.status();
         boolean ready = status == Status.CACHED;
+        boolean canCalculate = status.canCalculate();
+        boolean inProgress = !ready && !canCalculate;
         var modifiers = presentation.modifierNotices();
 
         var sources = ScenarioControlsView.Modifiers.current(presentation);
         var controlMods = options.controls().mods();
         boolean showMods = !modifiers.isEmpty() || !controlMods.isEmpty() || !sources.summaries().isEmpty();
         var projectionCoverage = presentation.projectionCoverage();
-        List<Component> projectionHints = new ArrayList<>();
-        boolean missingSite = result != null && result.missingProbeSite();
-        if (missingSite) {
-            projectionHints.add(text("modifiers.no_loaded_chunk").copy().withStyle(TooltipBuilder.HINT));
-        }
-        if (presentation.possibleUnlisted()) {
-            projectionHints.add(text("projection.runtime_outputs").copy().withStyle(TooltipBuilder.HINT));
-        }
+        List<Component> advancedHints = new ArrayList<>();
         if (advanced && !projectionCoverage.pathsComplete()) {
             String label = projectionCoverage.candidatesComplete() ? "paths" : "candidates";
-            projectionHints.add(text("projection." + label).copy().withStyle(TooltipBuilder.HINT));
+            advancedHints.add(text("projection." + label).copy().withStyle(TooltipBuilder.HINT));
             projectionCoverage.gaps().stream().sorted().forEach(gap ->
-                    projectionHints.add(text("projection.reason." + gap.name().toLowerCase(Locale.ROOT))
+                    advancedHints.add(text("projection.reason." + gap.name().toLowerCase(Locale.ROOT))
                             .copy().withStyle(TooltipBuilder.HINT)));
         }
 
+        boolean missingSite = result != null && result.missingProbeSite();
+        boolean hasBaseline = sources.hasBaseline();
+        boolean excludedEntries = result != null && result.excludedEntries();
+        boolean possibleUnlisted = presentation.possibleUnlisted();
         String coverage = result == null ? "" : result.coverage(projectionCoverage.candidatesComplete());
-        boolean showStatus = !ready || sources.hasBaseline() || !"full".equals(coverage) || !projectionHints.isEmpty();
-        boolean canCalculate = status.canCalculate();
+        boolean hasPartialFallback = "partial".equals(coverage)
+                && !hasBaseline && !possibleUnlisted && !missingSite && !excludedEntries;
+        boolean hasCoverageNotice = "unknown".equals(coverage) || "empty".equals(coverage) || hasPartialFallback;
+        boolean hasNotices = hasBaseline || missingSite || possibleUnlisted || excludedEntries
+                || hasCoverageNotice || !advancedHints.isEmpty();
+
+        // 可计算状态保留独立的计算主按钮；等待与就绪提示在存在模组入口时合并到单个按钮中。
+        boolean showActionButton = canCalculate || (!showMods && (inProgress || hasNotices));
         Component action = text(status.actionKey());
-        var owners = new LinkedHashSet<>(controlMods.keySet());
-        owners.addAll(sources.summaries().keySet());
-        Component mods = text("mods_count", owners.size());
-        var baseline = text(sources.hasBaseline() && allConditionalAssumptions(modifiers, sources.excludedRules())
+        Component baseline = text(hasBaseline && allConditionalAssumptions(modifiers, sources.excludedRules())
                 ? "modifiers.conditional_baseline_hint" : "modifiers.baseline_hint");
+        List<Component> excludedSources = hasBaseline ? sources.excludedBaselineSources() : List.of();
+        List<Component> calculationLines = ready ? List.of() : ScenarioControlsView.calculationTooltip(presentation.calculation());
+
         int statusWidth = canCalculate ? font.width(action) + BUTTON_PADDING : STATUS_WIDTH;
-        int available = width - (showStatus ? statusWidth + CONTROL_GAP : 0);
-        if (showMods && font.width(mods) + BUTTON_PADDING > available / 2) {
-            mods = text("mods_short");
+        int available = width - (showActionButton ? statusWidth + CONTROL_GAP : 0);
+
+        modsControl = null;
+        modsTooltip = UiRichTooltipSpec.EMPTY;
+        int modsWidth = 0;
+        if (showMods) {
+            var owners = new LinkedHashSet<>(controlMods.keySet());
+            owners.addAll(sources.summaries().keySet());
+            UiIcon modsIcon = inProgress ? UiAtlas.statusBadge(status)
+                    : hasNotices ? UiAtlas.icon(UiAtlas.Icon.NOTICE) : null;
+            UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder()
+                    .iconLine(UiAtlas.TT_MOD, text("modifiers.heading").copy().withStyle(TooltipBuilder.TITLE), 0, false);
+            if (inProgress) {
+                calculationLines.forEach(spec::line);
+            }
+            if (hasNotices) {
+                spec.divider();
+                appendNoticeEntries(spec, missingSite, hasBaseline, baseline, excludedSources,
+                        possibleUnlisted, excludedEntries, coverage, hasPartialFallback, advancedHints);
+            }
+            if (inProgress || hasNotices) {
+                spec.divider();
+            }
+            spec.line(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
+            modsTooltip = spec.build();
+
+            UiControl button = place("modifiers", UiControlRole.SECONDARY, x, rowY, width);
+            Component modsLabel = text("mods_count", owners.size());
+            button.configure(font, modsLabel, modsIcon, modsTooltip.lines(), openModifiers);
+            int padPerSide = BUTTON_PADDING / 2;
+            if (button.preferredWidth(font, padPerSide) > available / 2) {
+                modsLabel = text("mods_short");
+                button.configure(font, modsLabel, modsIcon, modsTooltip.lines(), openModifiers);
+            }
+            modsWidth = button.preferredWidth(font, padPerSide);
+            button.setBounds(x + width - modsWidth, rowY, modsWidth, 16);
+            button.setAccessibleName(buildModsAccessibleName(owners.size(), inProgress, status,
+                    hasBaseline, baseline, hasNotices, coverage, missingSite, possibleUnlisted, excludedEntries));
+            modsControl = button;
         }
-        int modsWidth = font.width(mods) + BUTTON_PADDING;
+
         int sceneWidth = width;
-        if (showStatus) {
+        if (showActionButton) {
             sceneWidth -= statusWidth + CONTROL_GAP;
         }
         if (showMods) {
@@ -208,50 +258,110 @@ public final class ScenarioPanel implements UiInputContainer {
 
         actionControl = null;
         actionTooltip = UiRichTooltipSpec.EMPTY;
-        if (showStatus) {
+        if (showActionButton) {
             var role = canCalculate ? UiControlRole.PRIMARY : UiControlRole.SECONDARY;
             var slot = place("calculate", role, x + sceneWidth + CONTROL_GAP, rowY, statusWidth);
-            var tooltip = new ArrayList<Component>();
-            if (!ready) tooltip.addAll(ScenarioControlsView.calculationTooltip(presentation.calculation()));
-            if (!coverage.isEmpty() && !"full".equals(coverage)) {
-                tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
-            }
-            if (sources.hasBaseline()) {
-                tooltip.add(baseline.copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
-            }
-            tooltip.addAll(projectionHints);
+            UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
             if (canCalculate) {
-                slot.configure(font, action, null, tooltip, () -> JournalClientConnection.scenario().request(table, true));
+                calculationLines.forEach(spec::line);
+                actionTooltip = spec.build();
+                slot.configure(font, action, null, actionTooltip.lines(),
+                        () -> JournalClientConnection.scenario().request(table, true));
                 slot.setAccessibleName(action);
             } else {
-                var icon = ready ? UiAtlas.icon(UiAtlas.Icon.HELP) : UiAtlas.statusBadge(status);
-                UiControls.configureIcon(slot, font, icon, tooltip, null);
-                Component statusLabel = text("results.status." + status.key());
-                if (ready && sources.hasBaseline()) {
-                    statusLabel = baseline;
-                } else if (ready && !coverage.isEmpty() && !"full".equals(coverage)) {
-                    statusLabel = text("results.coverage." + coverage + ".hint");
-                } else if (ready && !projectionHints.isEmpty()) {
-                    statusLabel = projectionHints.getFirst();
+                if (inProgress) {
+                    calculationLines.forEach(spec::line);
+                    if (hasNotices) {
+                        spec.divider();
+                    }
+                } else {
+                    spec.line(text("results.notice_title").copy().withStyle(TooltipBuilder.TITLE));
                 }
+                if (hasNotices) {
+                    appendNoticeEntries(spec, missingSite, hasBaseline, baseline, excludedSources,
+                            possibleUnlisted, excludedEntries, coverage, hasPartialFallback, advancedHints);
+                }
+                actionTooltip = spec.build();
+                UiIcon icon = inProgress ? UiAtlas.statusBadge(status) : UiAtlas.icon(UiAtlas.Icon.NOTICE);
+                UiControls.configureIcon(slot, font, icon, actionTooltip.lines(), null);
+                Component statusLabel = inProgress ? text("results.status." + status.key())
+                        : firstNoticeSummary(hasBaseline, baseline, missingSite, possibleUnlisted,
+                        excludedEntries, coverage, advancedHints);
                 slot.setAccessibleName(statusLabel);
             }
             slot.setEnabled(true);
             actionControl = slot;
-            actionTooltip = UiRichTooltipSpec.of(tooltip);
-        }
-
-        if (showMods) {
-            var description = new ArrayList<Component>();
-            description.add(text("modifiers.heading").copy().withStyle(TooltipBuilder.TITLE));
-            description.add(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
-            if (missingSite) description.add(text("modifiers.no_loaded_chunk").copy().withStyle(TooltipBuilder.HINT));
-            var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, rowY, modsWidth);
-            button.configure(font, mods, null, description, openModifiers);
-            button.setAccessibleName(text("mods_count", owners.size()).copy().append(" · ").append(text("modifiers.open_hint")));
         }
 
         JournalControls.finishRows(controls);
+    }
+
+    private static void appendNoticeEntries(UiRichTooltipSpec.Builder spec, boolean missingSite, boolean hasBaseline,
+                                            Component baselineHint, List<Component> excludedSources,
+                                            boolean possibleUnlisted, boolean excludedEntries, String coverage,
+                                            boolean hasPartialFallback, List<Component> advancedHints) {
+        if (hasBaseline) {
+            spec.line(baselineHint.copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
+            if (!excludedSources.isEmpty()) {
+                spec.line(text("modifiers.excluded_sources", joinNames(excludedSources))
+                        .copy().withStyle(TooltipBuilder.LABEL), DETAIL_INDENT, false);
+            }
+        }
+        if (missingSite) {
+            spec.line(text("modifiers.no_loaded_chunk").copy().withStyle(TooltipBuilder.LABEL));
+        }
+        if (possibleUnlisted) {
+            spec.line(text("projection.runtime_outputs").copy().withStyle(TooltipBuilder.LABEL));
+        }
+        if (excludedEntries) {
+            spec.line(text("results.excluded_entries_hint").copy().withStyle(TooltipBuilder.LABEL));
+        }
+        if ("unknown".equals(coverage)) {
+            spec.line(text("results.coverage.unknown").copy().withStyle(TooltipBuilder.BODY));
+            spec.line(text("results.coverage.unknown.hint").copy().withStyle(TooltipBuilder.HINT));
+        } else if ("empty".equals(coverage)) {
+            spec.line(text("results.coverage.empty.hint").copy().withStyle(TooltipBuilder.LABEL));
+        } else if (hasPartialFallback) {
+            spec.line(text("results.coverage.partial.hint").copy().withStyle(TooltipBuilder.LABEL));
+        }
+        if (!advancedHints.isEmpty()) {
+            spec.divider();
+            advancedHints.forEach(spec::line);
+        }
+    }
+
+    private static Component firstNoticeSummary(boolean hasBaseline, Component baselineHint, boolean missingSite,
+                                                  boolean possibleUnlisted, boolean excludedEntries,
+                                                  String coverage, List<Component> advancedHints) {
+        if (hasBaseline) return baselineHint;
+        if (missingSite) return text("modifiers.no_loaded_chunk");
+        if (possibleUnlisted) return text("projection.runtime_outputs");
+        if (excludedEntries) return text("results.excluded_entries_hint");
+        if (!coverage.isEmpty() && !"full".equals(coverage)) return text("results.coverage." + coverage + ".hint");
+        return advancedHints.isEmpty() ? text("results.notice_title") : advancedHints.getFirst();
+    }
+
+    private static Component buildModsAccessibleName(int modCount, boolean inProgress, Status status,
+                                                       boolean hasBaseline, Component baselineHint, boolean hasNotices,
+                                                       String coverage, boolean missingSite, boolean possibleUnlisted,
+                                                       boolean excludedEntries) {
+        MutableComponent name = text("mods_count", modCount).copy();
+        if (inProgress) {
+            name.append(": ").append(text("results.status." + status.key()));
+        } else if (hasNotices) {
+            name.append(": ").append(firstNoticeSummary(hasBaseline, baselineHint, missingSite,
+                    possibleUnlisted, excludedEntries, coverage, List.of()));
+        }
+        return name.append(": ").append(text("modifiers.open_hint"));
+    }
+
+    private static Component joinNames(List<Component> names) {
+        Component separator = Component.translatable(LIST_SEPARATOR_KEY);
+        MutableComponent joined = Component.empty().append(names.getFirst().copy());
+        for (int index = 1; index < names.size(); index++) {
+            joined.append(separator).append(names.get(index).copy());
+        }
+        return joined;
     }
 
     private static boolean allConditionalAssumptions(ModifierNotice.Summary modifiers, Set<ResourceLocation> excludedRules) {
@@ -298,6 +408,9 @@ public final class ScenarioPanel implements UiInputContainer {
         }
         if (actionControl != null && hit.owns(actionControl)) {
             return JournalRichTooltip.attach(hit, actionTooltip, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        }
+        if (modsControl != null && hit.owns(modsControl)) {
+            return JournalRichTooltip.attach(hit, modsTooltip, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
         }
         return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }

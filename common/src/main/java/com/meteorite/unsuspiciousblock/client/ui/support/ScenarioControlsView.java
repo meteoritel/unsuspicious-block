@@ -499,6 +499,17 @@ public final class ScenarioControlsView {
             return project(snapshot, snapshot.measurement(), snapshot.removedItemsByOwner());
         }
 
+        /** 返回已知且包含未计入参考基线规则的来源展示名，跳过无法归因的占位项。 */
+        public List<Component> excludedBaselineSources() {
+            List<Component> names = new ArrayList<>();
+            for (ModSummary summary : summaries.values()) {
+                if (summary.hasExcludedBaseline() && !UNKNOWN_OWNER.equals(summary.modId())) {
+                    names.add(summary.displayName());
+                }
+            }
+            return List.copyOf(names);
+        }
+
         /** 正在编辑的新输入仅显示静态规则。 */
         public static Modifiers draft(ScenarioTableSnapshot snapshot, String draftKey) {
             if (snapshot.inputKey().equals(draftKey)) {

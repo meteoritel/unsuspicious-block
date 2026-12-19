@@ -90,6 +90,7 @@ public final class UiAtlas {
         BRANCH_ARROW(76, 97),
         CHEVRON_DOWN(88, 97),
         CHEVRON_UP(100, 97),
+        NOTICE(112, 97),
         EXPAND(4, 121),
         RESET(16, 121),
         MINUS(28, 121),
