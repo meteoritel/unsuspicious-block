@@ -24,7 +24,7 @@ Aseprite 中每个精灵使用独立图层和同名切片，切片的完整矩�
 | `Book` | 翻页的常态、悬停、禁用态，侧签的常态和悬停态，书签的常态、悬停和选中态 |
 | `Skins`、`Toast` | 按钮、分类卡、胶囊、插槽、Toast 外框和图标槽的九宫格皮肤 |
 
-`Icon.CHECK` 共用 `ENABLED` 切片，`Icon.FAVORITE_BADGE` 共用 `SORT_FAVORITE` 切片。两个别名保留各自的调用语义。计算状态、翻页方向和侧签由对应方法按状态取样。按钮的共享状态由 `UiSkinImages` 声明。
+`Icon.CHECK` 共用 `ENABLED` 切片，`Icon.FAVORITE_BADGE` 共用 `SORT_FAVORITE` 切片。两个别名保留各自的调用语义。计算状态按未计算、查询中、读取中、计算中、已就绪和失败取样，其中查询中、读取中与计算中分别使用独立循环动画切片序列；翻页方向和侧签由对应方法按状态取样。按钮的共享状态由 `UiSkinImages` 声明。
 
 ## 3. 修改流程
 

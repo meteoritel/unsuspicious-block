@@ -5,6 +5,7 @@ import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.style.UiSkinImages;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
+import net.minecraft.Util;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -127,12 +128,32 @@ public final class UiAtlas {
         }
     }
 
-    private static final UiIcon[] STATUS_BADGES = {
-            sprite(4, 140, 12, 12),
-            sprite(18, 140, 12, 12),
-            sprite(32, 140, 12, 12),
-            sprite(46, 140, 12, 12)
-    };
+    private static final int STATUS_BADGE_SIZE = 12;
+    private static final long QUERYING_FRAME_MS = 180L;
+    private static final long RETRIEVING_FRAME_MS = 170L;
+    private static final long PENDING_FRAME_MS = 240L;
+
+    private static final UiIcon STATUS_UNCOMPUTED_BADGE = sprite(4, 140, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE);
+    private static final UiIcon STATUS_CACHED_BADGE = sprite(32, 140, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE);
+    private static final UiIcon STATUS_FAILED_BADGE = sprite(46, 140, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE);
+    private static final UiIcon STATUS_QUERYING_BADGE = animatedBadge(new UiIcon[]{
+            sprite(76, 109, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(90, 109, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(104, 109, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(118, 109, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE)
+    }, QUERYING_FRAME_MS);
+    private static final UiIcon STATUS_RETRIEVING_BADGE = animatedBadge(new UiIcon[]{
+            sprite(76, 123, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(90, 123, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(104, 123, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(118, 123, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE)
+    }, RETRIEVING_FRAME_MS);
+    private static final UiIcon STATUS_PENDING_BADGE = animatedBadge(new UiIcon[]{
+            sprite(76, 63, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(90, 63, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(18, 140, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE),
+            sprite(104, 63, STATUS_BADGE_SIZE, STATUS_BADGE_SIZE)
+    }, PENDING_FRAME_MS);
 
     /**
      * 未知/未解锁物品与路径槽位的 16×16 占位图标。
@@ -385,16 +406,26 @@ public final class UiAtlas {
     }
 
     /**
-     * 根据场景计算状态返回对应 12×12 状态角标。
+     * 根据场景计算状态返回对应 12×12 状态角标；查询中、读取中与计算中阶段各自播放循环动画。
      */
     public static UiIcon statusBadge(Status status) {
-        int slot = switch (status) {
-            case UNCOMPUTED -> 0;
-            case PENDING, QUERYING, RETRIEVING -> 1;
-            case CACHED -> 2;
-            case FAILED, QUERY_FAILED -> 3;
+        return switch (status) {
+            case UNCOMPUTED -> STATUS_UNCOMPUTED_BADGE;
+            case QUERYING -> STATUS_QUERYING_BADGE;
+            case RETRIEVING -> STATUS_RETRIEVING_BADGE;
+            case PENDING -> STATUS_PENDING_BADGE;
+            case CACHED -> STATUS_CACHED_BADGE;
+            case FAILED, QUERY_FAILED -> STATUS_FAILED_BADGE;
         };
-        return STATUS_BADGES[slot];
+    }
+
+    // 复用单调时钟驱动精灵帧轮播，使所有 statusBadge 调用处无需额外维护计时器状态。
+    private static UiIcon animatedBadge(UiIcon[] frames, long frameDurationMs) {
+        long cycleMs = frameDurationMs * frames.length;
+        return new UiIcon.Rendered(STATUS_BADGE_SIZE, STATUS_BADGE_SIZE, (graphics, bounds) -> {
+            int index = (int) (Math.floorMod(Util.getMillis(), cycleMs) / frameDurationMs);
+            frames[index].render(graphics, bounds.x(), bounds.y());
+        });
     }
 
     /**
