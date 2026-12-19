@@ -17,7 +17,7 @@ flowchart LR
     Hash --> Pub["7. 单个 volatile 原子发布"]
 ```
 
-- **快照（`LootTableSourceSnapshot.capture`）**。从生效注册表读取表、池、条目类别和调用位点，并同步捕获各维度自然可生成群系（优先读取已加载 `ServerLevel` 的 `BiomeSource.possibleBiomes()`，再由 `Registries.LEVEL_STEM` 补漏，缺失或失败时回退全群系域）与表级自然生成地预设。目录、拓扑和概率编译共用这一结构，Codec 编码支持描述、依赖扫描和内容摘要。
+- **快照（`LootTableSourceSnapshot.capture`）**。从生效注册表读取表、池、条目类别和调用位点，并同步捕获各维度自然可生成群系（优先读取已加载 `ServerLevel` 与 `Registries.LEVEL_STEM` 的 `BiomeSource.possibleBiomes()`；当维度使用超平坦、单一群系、调试世界等受限或单群系生成器时，自动回退到 `Registries.WORLD_PRESET` 中 `WorldPresets.NORMAL` 对应维度的生成器，全部缺失或失败时回退全群系域）与表级自然生成地预设。目录、拓扑和概率编译共用这一结构，Codec 编码支持描述、依赖扫描和内容摘要。
 - **引用图（`LootTableReferenceGraph.build`）**。直接边保留生效表的原生调用位置、平台声明边和通过透传核对的具名发现边。导航用的直接子表只包含存在的目标，排除自引用并按首次出现顺序去重。
 - **环排除**：在收录根的初始可达集内，沿原生表调用计算强连通分量（SCC），将闭环成员移出目录并记录一次性告警。在原生、声明和发现边的并图上复用迭代 Tarjan，停用端点同属循环分量的发现边，再计算有效闭包。平台注入闭环中的原版宿主保留收录资格。
 - **编译（`LootTableCompiler`）**。生效表结构转为上下文无关的 `CompiledLootTable`。具名调用保留为 `ReferenceSite`，投影结合调用位点的条件、幸运和函数上下文派生签名。原版备选条目按展开结果短路，候选权重随后由池处理。逐成员展开的 tag 为每个成员发出一张票并跳过 tag 条目的函数，整组展开使用一张票并应用条目函数。未知结构保留覆盖原因。 [目录预算与覆盖](journal-catalog-build.md)

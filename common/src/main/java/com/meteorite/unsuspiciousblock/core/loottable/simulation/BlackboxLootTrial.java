@@ -162,7 +162,8 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
 
     /** 签发受不透明修改器影响的按需场景。 */
     public static Binding bind(MinecraftServer server, SimulationConstraintCatalog catalog,
-                                          LootInvocationPlan plan, LootTrackingSettings settings,
+                                          LootInvocationPlan plan, LootTableSourceSnapshot sources,
+                                          LootTrackingSettings settings,
                                           Position request, @Nullable Position synced, Predicate<ResourceLocation> fused) {
         if (!settings.blackboxProbingEnabled() || Services.PLATFORM.isolatedLootReplay().isEmpty()) {
             return Binding.NONE;
@@ -175,7 +176,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
                 !settings.allowsBlackboxProbe(rule.id()) || fused.test(rule.id()))) {
             return Binding.NONE;
         }
-        var site = resolveSite(server, plan.address().tableId(), catalog, plan.input(), request, synced);
+        var site = resolveSite(server, plan.address().tableId(), catalog, sources, plan.input(), request, synced);
         if (site == null) {
             return new Binding(null, true);
         }
@@ -188,7 +189,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     }
 
     private static @Nullable Site resolveSite(MinecraftServer server, ResourceLocation table,
-                                             SimulationConstraintCatalog catalog,
+                                             SimulationConstraintCatalog catalog, LootTableSourceSnapshot sources,
                                              SimulationInput input, Position request, @Nullable Position synced) {
         var world = catalog.worldConstraints();
         var environment = input.environment();
@@ -196,7 +197,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         var dimensions = environment == Environment.NATURAL ? world.naturalDimensions()
                 : selection.originDomain(Axis.DIMENSION);
         if (environment == Environment.CONCRETE && synced != null) {
-            var site = chooseSite(server, synced.dimension(), request, synced, List.of());
+            var site = chooseSite(server, synced.dimension(), sources, request, synced, List.of());
             if (site == null) {
                 Constants.LOG.debug("{}Blackbox loot probe skipped: table={} environment={} dimension={} reason=synced_unloaded",
                         Constants.LOG_TAG, table, environment, synced.dimension().location());
@@ -205,12 +206,12 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         }
         var biomes = environment == Environment.NATURAL ? world.naturalBiomes() : selection.originDomain(Axis.BIOME);
         if (dimensions.isEmpty() || dimensions.contains(request.dimension().location())) {
-            var site = chooseSite(server, request.dimension(), request, null, biomes);
+            var site = chooseSite(server, request.dimension(), sources, request, null, biomes);
             if (site != null) return site;
         }
         for (var dimension : dimensions) {
             if (dimension.equals(request.dimension().location())) continue;
-            var site = chooseSite(server, ResourceKey.create(Registries.DIMENSION, dimension), request, null, biomes);
+            var site = chooseSite(server, ResourceKey.create(Registries.DIMENSION, dimension), sources, request, null, biomes);
             if (site != null) return site;
         }
         Constants.LOG.debug("{}Blackbox loot probe skipped: table={} environment={} requested_dimension={} target_dimensions={} reason=no_loaded_chunk",
@@ -218,7 +219,8 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         return null;
     }
 
-    private static @Nullable Site chooseSite(MinecraftServer server, ResourceKey<Level> dimension, Position request,
+    private static @Nullable Site chooseSite(MinecraftServer server, ResourceKey<Level> dimension,
+                                             LootTableSourceSnapshot sources, Position request,
                                              @Nullable Position synced, List<ResourceLocation> biomeIds) {
         var level = server.getLevel(dimension);
         if (level == null) {
@@ -230,10 +232,9 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         }
 
         var registry = level.registryAccess().registryOrThrow(Registries.BIOME);
-        // 没有显式群系列表时，使用目标维度生成器的可达域。同步位置在上方绑定真实单点。
+        // 没有显式群系列表时，共用快照发现的目标维度自然群系域。同步位置在上方绑定真实单点。
         var ids = biomeIds.isEmpty()
-                ? level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes().stream()
-                        .flatMap(holder -> holder.unwrapKey().stream()).map(ResourceKey::location)
+                ? sources.naturallyReachableBiomes(dimension.location()).stream()
                 : biomeIds.stream();
         var biomes = ids.distinct().sorted()
                 .<Holder<Biome>>mapMulti((id, holder) -> registry.getHolder(id).ifPresent(holder)).toList();

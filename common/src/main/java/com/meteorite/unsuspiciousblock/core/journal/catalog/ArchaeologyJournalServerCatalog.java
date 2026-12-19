@@ -1292,7 +1292,7 @@ public final class ArchaeologyJournalServerCatalog {
         var ruleInputs = generation.ruleInputs();
         var worker = LootProbabilitySimulationWorker.get();
         var probe = requester == null || worker == null ? BlackboxLootTrial.Binding.NONE
-                : BlackboxLootTrial.bind(requester.server, bound.constraints(), plan,
+                : BlackboxLootTrial.bind(requester.server, bound.constraints(), plan, ruleInputs.tables(),
                 ServerLootTableConfigManager.effectiveSettings(), requestPosition(requester),
                 generation.syncedPosition(requester.getUUID(), ref, input), worker::isFused);
         var enchantments = LootEnchantmentInputs.capture(plan, ruleInputs);

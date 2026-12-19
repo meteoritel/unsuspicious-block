@@ -303,14 +303,17 @@ public final class ScenarioWorldConstraints {
                                                                       LootTableSourceSnapshot sources) {
         List<Set<ResourceLocation>> result = new ArrayList<>();
         for (var bucket : buckets) {
-            if (bucket.size() == 1 || !bucket.stream().allMatch(sources::hasBiomeGeneratorData)) {
+            if (bucket.size() == 1) {
                 result.add(bucket);
                 continue;
             }
-            // 条件真值相同的维度只有在群系选择也等价时才能共用一个执行代表。
-            Map<Set<ResourceLocation>, Set<ResourceLocation>> byBiomes = new LinkedHashMap<>();
-            bucket.stream().sorted().forEach(id -> byBiomes
-                    .computeIfAbsent(sources.naturallyReachableBiomes(id), ignored -> new LinkedHashSet<>()).add(id));
+            // 条件真值相同的维度只有在群系选择也等价时才能共用执行代表；缺少生成器数据的维度单独归组，避免拖累已知维度。
+            Map<Optional<Set<ResourceLocation>>, Set<ResourceLocation>> byBiomes = new LinkedHashMap<>();
+            bucket.stream().sorted().forEach(id -> {
+                Optional<Set<ResourceLocation>> key = sources.hasBiomeGeneratorData(id)
+                        ? Optional.of(sources.naturallyReachableBiomes(id)) : Optional.empty();
+                byBiomes.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(id);
+            });
             byBiomes.values().stream().map(Set::copyOf).forEach(result::add);
         }
         return result;

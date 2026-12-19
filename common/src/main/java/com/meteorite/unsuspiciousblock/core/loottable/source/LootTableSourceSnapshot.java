@@ -49,8 +49,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.DebugLevelSource;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.AlternativesEntry;
@@ -133,7 +137,7 @@ public final class LootTableSourceSnapshot {
         Set<ResourceLocation> dimensions = new LinkedHashSet<>(stems.keySet());
         server.levelKeys().forEach(key -> dimensions.add(key.location()));
         Set<ResourceLocation> biomes = Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet());
-        var dimensionBiomes = captureDimensionBiomes(server, stems, biomes);
+        var dimensionBiomes = captureDimensionBiomes(server, stems, dimensions, biomes);
         return new LootTableSourceSnapshot(registeredIds, registries,
                 LootTableContextPrior.load(server, registeredIds, dimensions, dimension -> dimensionBiomes.getOrDefault(dimension, biomes)),
                 Set.copyOf(dimensions), biomes, dimensionBiomes,
@@ -142,27 +146,116 @@ public final class LootTableSourceSnapshot {
     }
 
     private static Map<ResourceLocation, Set<ResourceLocation>> captureDimensionBiomes(
-            MinecraftServer server, Registry<LevelStem> stems, Set<ResourceLocation> biomes) {
-        Map<ResourceLocation, Set<ResourceLocation>> result = new HashMap<>();
+            MinecraftServer server, Registry<LevelStem> stems, Set<ResourceLocation> dimensions,
+            Set<ResourceLocation> biomes) {
+        Map<ResourceLocation, ChunkGenerator> liveGenerators = new HashMap<>();
         for (ServerLevel level : server.getAllLevels()) {
             var dimension = level.dimension().location();
-            result.put(dimension, captureBiomes(dimension, () -> level.getChunkSource().getGenerator(), biomes));
+            var generator = safeGenerator(dimension, () -> level.getChunkSource().getGenerator());
+            if (generator != null) {
+                liveGenerators.put(dimension, generator);
+            }
         }
+        Map<ResourceLocation, ChunkGenerator> stemGenerators = new HashMap<>();
         for (var entry : stems.entrySet()) {
-            result.computeIfAbsent(entry.getKey().location(), dimension -> captureBiomes(dimension, entry.getValue()::generator, biomes));
+            var dimension = entry.getKey().location();
+            var generator = safeGenerator(dimension, entry.getValue()::generator);
+            if (generator != null) {
+                stemGenerators.put(dimension, generator);
+            }
         }
-        result.values().removeIf(Set::isEmpty);
+        Map<ResourceLocation, ChunkGenerator> normalPresetGenerators = normalPresetGenerators(server.registryAccess());
+
+        Map<ResourceLocation, Set<ResourceLocation>> result = new HashMap<>();
+        for (ResourceLocation dimension : dimensions) {
+            var resolved = resolveDimensionBiomes(dimension, liveGenerators.get(dimension),
+                    stemGenerators.get(dimension), normalPresetGenerators.get(dimension), biomes);
+            if (!resolved.isEmpty()) {
+                result.put(dimension, resolved);
+            } else {
+                Constants.LOG.debug("{}Using the full biome domain for dimension {}", Constants.LOG_TAG, dimension);
+            }
+        }
         return Map.copyOf(result);
     }
 
-    private static Set<ResourceLocation> captureBiomes(ResourceLocation dimension, Supplier<ChunkGenerator> generator,
+    private static Map<ResourceLocation, ChunkGenerator> normalPresetGenerators(RegistryAccess registries) {
+        var normal = registries.registry(Registries.WORLD_PRESET)
+                .flatMap(presets -> presets.getOptional(WorldPresets.NORMAL));
+        if (normal.isEmpty()) {
+            return Map.of();
+        }
+        Map<ResourceLocation, ChunkGenerator> generators = new HashMap<>();
+        normal.get().createWorldDimensions().dimensions().forEach((key, stem) -> {
+            var dimension = key.location();
+            var generator = safeGenerator(dimension, stem::generator);
+            if (generator != null) {
+                generators.put(dimension, generator);
+            }
+        });
+        return generators;
+    }
+
+    private static Set<ResourceLocation> resolveDimensionBiomes(ResourceLocation dimension,
+                                                                @Nullable ChunkGenerator live,
+                                                                @Nullable ChunkGenerator stem,
+                                                                @Nullable ChunkGenerator normalPreset,
+                                                                Set<ResourceLocation> biomes) {
+        Set<ResourceLocation> restrictedFallback = Set.of();
+        if (live != null) {
+            var captured = captureBiomes(dimension, live, biomes);
+            if (!captured.isEmpty()) {
+                if (isNaturalBiomeGenerator(live, captured)) {
+                    return captured;
+                }
+                restrictedFallback = captured;
+            }
+        }
+        if (stem != null && stem != live) {
+            var captured = captureBiomes(dimension, stem, biomes);
+            if (!captured.isEmpty()) {
+                if (isNaturalBiomeGenerator(stem, captured)) {
+                    return captured;
+                }
+                if (restrictedFallback.isEmpty()) {
+                    restrictedFallback = captured;
+                }
+            }
+        }
+        // 超平坦、单一群系、调试世界等受限生成器只暴露单个群系；从标准世界预设自动发现该维度的自然群系域。
+        if (normalPreset != null) {
+            var presetBiomes = captureBiomes(dimension, normalPreset, biomes);
+            if (presetBiomes.size() > restrictedFallback.size()) {
+                return presetBiomes;
+            }
+        }
+        return restrictedFallback;
+    }
+
+    private static boolean isNaturalBiomeGenerator(ChunkGenerator generator, Set<ResourceLocation> capturedBiomes) {
+        return capturedBiomes.size() > 1
+                && !(generator instanceof FlatLevelSource)
+                && !(generator instanceof DebugLevelSource)
+                && !(generator.getBiomeSource() instanceof FixedBiomeSource);
+    }
+
+    private static @Nullable ChunkGenerator safeGenerator(ResourceLocation dimension, Supplier<ChunkGenerator> supplier) {
+        try {
+            return supplier.get();
+        } catch (RuntimeException failure) {
+            Constants.LOG.debug("{}Failed to read chunk generator for dimension {}", Constants.LOG_TAG, dimension, failure);
+            return null;
+        }
+    }
+
+    private static Set<ResourceLocation> captureBiomes(ResourceLocation dimension, ChunkGenerator generator,
                                                         Set<ResourceLocation> biomes) {
         try {
-            return generator.get().getBiomeSource().possibleBiomes().stream()
+            return generator.getBiomeSource().possibleBiomes().stream()
                     .flatMap(biome -> biome.unwrapKey().stream()).map(ResourceKey::location)
                     .filter(biomes::contains).collect(Collectors.toUnmodifiableSet());
         } catch (RuntimeException failure) {
-            Constants.LOG.debug("{}Using the full biome domain for dimension {}", Constants.LOG_TAG, dimension, failure);
+            Constants.LOG.debug("{}Failed to read possible biomes for dimension {}", Constants.LOG_TAG, dimension, failure);
             return Set.of();
         }
     }
