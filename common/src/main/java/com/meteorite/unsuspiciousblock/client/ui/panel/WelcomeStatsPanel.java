@@ -512,6 +512,7 @@ public final class WelcomeStatsPanel implements UiInputContainer {
         lastProjectionRevision = projectionRevision;
         statPills = buildStatPills(totals);
         statLayoutDirty = true;
+        // 最近发现固定取父表（根表）的日志预览，避免展示同一次抽取派生出的子表记录。
         this.latest = totals.latest();
         language = Language.getInstance();
         lastProgressRevision = progress;

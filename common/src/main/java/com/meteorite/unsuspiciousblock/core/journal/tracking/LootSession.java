@@ -37,7 +37,12 @@ public final class LootSession {
             }
         }
 
+        ResourceLocation rootTableId = rootContext.rootTableId();
         Map<ResourceLocation, Map<String, Integer>> discoveries = new LinkedHashMap<>();
+        // 根表必须最先写入以固定 tableStack 首元素：欢迎页“最近发现”、来源累计次数、
+        // 待定容器结算表及预览定位均以 tableStack.getFirst() 判定父表（根表）归属，
+        // 若让子表先入表会导致“最近发现”错误展示子表名称与子表掉落。
+        discoveries.put(rootTableId, Map.of());
         Map<String, Integer> finalCounts = new LinkedHashMap<>();
         var survivors = ledger.matchesResources() ? ledger.delivered(stacks) : Map.<ItemStack, LootStackLedger.StackLedger>of();
         Map<ItemStack, Map<String, Integer>> attributed = new IdentityHashMap<>();
@@ -60,7 +65,7 @@ public final class LootSession {
                     String key = signature(stack, share.source()).toStoredKey();
                     stackCounts.merge(key, share.count(), Integer::sum);
                     for (var table : ArchaeologyLootRuntimeTracker.runtimeSettlementPath(share.source().path())) {
-                        if (!table.equals(rootContext.rootTableId())) {
+                        if (!table.equals(rootTableId)) {
                             discoveries.computeIfAbsent(table, ignored -> new LinkedHashMap<>())
                                     .merge(key, share.count(), Integer::sum);
                         }
@@ -71,7 +76,12 @@ public final class LootSession {
         }
 
         Map<String, Integer> normalized = LootCounts.normalize(finalCounts);
-        if (!normalized.isEmpty()) discoveries.put(rootContext.rootTableId(), normalized);
+        if (normalized.isEmpty()) {
+            discoveries.remove(rootTableId);
+        } else {
+            // LinkedHashMap 覆写既有键时保持插入顺序，根表仍留在首位。
+            discoveries.put(rootTableId, normalized);
+        }
         if (Constants.LOOT_TRACE_ENABLED) {
             Constants.LOG.info("{}Loot resolved: trace={} table={} source={} pos={} player={} stacks={} attributed={} uncertain={} signatures={} discovery_tables={}",
                     Constants.LOG_TAG, rootContext.traceId(), rootContext.rootTableId(), rootContext.lootSource(),
@@ -116,7 +126,11 @@ public final class LootSession {
         completed = true;
     }
 
-    /** 提交只包含最终可交付的逐表计数，沿用待定日志的公开形态。 */
+    /**
+     * 提交只包含最终可交付的逐表计数，沿用待定日志的公开形态。
+     * {@code tableStack} 非空时首元素固定为根表（父表），与 {@code discoveredLoot} 键序一致，
+     * 供下游统一判定父表归属。
+     */
     public record Commit(LootTrackingContext rootContext,
                          List<ResourceLocation> tableStack,
                          Map<ResourceLocation, Map<String, Integer>> discoveredLoot,

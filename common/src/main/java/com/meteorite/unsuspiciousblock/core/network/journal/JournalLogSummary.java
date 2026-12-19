@@ -73,6 +73,7 @@ public final class JournalLogSummary {
         for (ExcavationLogEntry entry : history.getEntries()) {
             if (entry.hasNote()) noted++;
             if (latest == null || TIME.compare(entry.lastUpdated(), latest) > 0) latest = entry.lastUpdated();
+            // 欢迎页“最近发现”固定展示父表（根表）及其完整掉落，跳过同一抽取写入子表的镜像记录。
             if (entry.tableStack() != null && !entry.tableStack().isEmpty()
                     && !tableId.equals(entry.tableStack().getFirst())) continue;
             if (latestRoot == null || RECENCY.compare(entry, latestRoot) > 0) latestRoot = entry;

@@ -68,6 +68,7 @@ public final class ArchaeologyJournalLogState {
 
     // 插入或更新条目，并返回累计数、拦截状态和自动淘汰结果
     public EntryUpsertResult upsertEntryWithResult(ResourceLocation tableId, ExcavationLogEntry entry) {
+        // tableStack 首元素固定为父表（根表），确保同一次抽取仅在父表计入一次来源累计次数。
         ResourceLocation rootId = entry.tableStack() != null && !entry.tableStack().isEmpty()
                 ? entry.tableStack().getFirst() : tableId;
         return this.getOrCreateTable(tableId).upsertEntryWithResult(entry, tableId.equals(rootId));
