@@ -64,13 +64,16 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         if (lower == upper) {
             return estimated ? new Probability.Estimated(minimum, minimum) : new Probability.Exact(minimum);
         }
+        // 未建模修改器不推导最坏情况保守区间，统一交由参考基线与黑箱试抽分工呈现。
+        if (reason == UnknownReason.UNMODELED_MODIFIER) {
+            return Probability.unknown(reason);
+        }
         double maximum = LootProbabilityMath.clamp(upper);
         if (minimum < maximum && (minimum > 0 || maximum < 1)) {
-            if (reason == UnknownReason.UNMODELED_MODIFIER) return new Probability.Interval(minimum, maximum, reason);
             if (estimated && proof != IntervalProof.NONE) return new Probability.Estimated(minimum, maximum);
             return new Probability.Interval(minimum, maximum, evidenceReason());
         }
-        return Probability.unknown(reason == UnknownReason.UNMODELED_MODIFIER ? reason : evidenceReason());
+        return Probability.unknown(evidenceReason());
     }
 
     UnknownReason evidenceReason() {

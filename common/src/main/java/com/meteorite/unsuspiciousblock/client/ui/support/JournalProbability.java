@@ -203,11 +203,6 @@ public final class JournalProbability {
                 }
             }
             case Probability.Baseline baseline -> {
-                var actualRange = baseline.actualRange();
-                if (actualRange != null) {
-                    out.add(new Detail(text("probability_actual_range", range(actualRange.lower(), actualRange.upper())),
-                            TooltipBuilder.CONDITION_PROBABILISTIC));
-                }
                 if (baseline.referenceReason() != null && readableReason(baseline.referenceReason())) {
                     out.add(new Detail(intervalDescription(baseline.referenceReason()),
                             TooltipBuilder.CONDITION_PROBABILISTIC));

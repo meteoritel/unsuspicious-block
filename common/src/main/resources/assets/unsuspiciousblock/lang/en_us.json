@@ -859,7 +859,6 @@
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.no_reachable_environment": "The selected location conditions conflict. Adjust them or switch location mode.",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "Reference %s",
-  "screen.unsuspiciousblock.archaeology_journal.probability_actual_range": "With all active rules %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_interval_cause": "Range cause: %s",
   "screen.unsuspiciousblock.archaeology_journal.optional_completion_hint": "Bonus drop · not required for table completion",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.step_only": "Final drop unconfirmed",

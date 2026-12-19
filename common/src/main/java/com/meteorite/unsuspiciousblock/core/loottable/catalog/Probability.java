@@ -48,10 +48,10 @@ public sealed interface Probability {
         }
     }
 
-    /** 略过无法量化的修改器路径后求得的参考数值，可附带实际结果的已知范围。 */
+    /** 略过无法量化的修改器路径后求得的参考数值。 */
     record Baseline(double lower, double upper, UnknownReason reason,
                     @Nullable UnknownReason referenceReason, List<ResourceLocation> excludedRules,
-                    @Nullable Interval actualRange, boolean estimated) implements Evidence {
+                    boolean estimated) implements Evidence {
         public Baseline {
             requireFraction(lower);
             requireFraction(upper);
@@ -121,7 +121,7 @@ public sealed interface Probability {
         public Joint {
             Objects.requireNonNull(model);
             layers = List.copyOf(layers);
-            if (!(model instanceof Unknown || model instanceof Baseline || model instanceof Interval) || layers.isEmpty()) {
+            if (!(model instanceof Unknown || model instanceof Baseline) || layers.isEmpty()) {
                 throw new IllegalArgumentException("Invalid joint evidence");
             }
         }

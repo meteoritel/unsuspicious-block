@@ -758,13 +758,6 @@ public final class CatalogStreamCodec {
                 }
                 buf.writeVarInt(baseline.excludedRules().size());
                 baseline.excludedRules().forEach(buf::writeResourceLocation);
-                var actualRange = baseline.actualRange();
-                buf.writeBoolean(actualRange != null);
-                if (actualRange != null) {
-                    buf.writeDouble(actualRange.lower());
-                    buf.writeDouble(actualRange.upper());
-                    buf.writeEnum(actualRange.reason());
-                }
                 buf.writeBoolean(baseline.estimated());
             }
             case Probability.NeedsCondition needsCondition -> {
@@ -806,9 +799,7 @@ public final class CatalogStreamCodec {
                 int count = readCount(buf);
                 List<ResourceLocation> excludedRules = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) excludedRules.add(buf.readResourceLocation());
-                var actualRange = buf.readNullable(input ->
-                        new Probability.Interval(input.readDouble(), input.readDouble(), input.readEnum(UnknownReason.class)));
-                yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules, actualRange,
+                yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules,
                         buf.readBoolean());
             }
             case PROB_EXCLUDED -> new Probability.Excluded();

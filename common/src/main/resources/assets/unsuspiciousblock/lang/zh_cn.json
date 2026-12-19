@@ -859,7 +859,6 @@
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.no_reachable_environment": "所选地点条件互相冲突，请调整地点或切换计算地点。",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "参考 %s",
-  "screen.unsuspiciousblock.archaeology_journal.probability_actual_range": "计入全部生效规则后 %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_interval_cause": "浮动原因：%s",
   "screen.unsuspiciousblock.archaeology_journal.optional_completion_hint": "额外掉落 · 不计入本表完成度",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.step_only": "暂未确认最终掉落",

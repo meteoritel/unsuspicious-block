@@ -31,7 +31,7 @@ final class LootMeasurementShard {
             .comparingLong(LootMeasurementShard::evictionScore)
             .thenComparingLong(entry -> entry.accessedAt);
     private static final LootMeasurementShard EMPTY = new LootMeasurementShard(Map.of());
-    static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("measurements", 2, BUCKETS, SHARD_BYTES,
+    static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("measurements", 3, BUCKETS, SHARD_BYTES,
             EMPTY, LootMeasurementShard::decode, LootMeasurementShard::encode);
     private final Map<MeasurementFingerprint, Entry> entries;
 

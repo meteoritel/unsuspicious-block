@@ -56,11 +56,7 @@ final class LootReferenceBaseline {
     }
 
     static boolean needsReference(@Nullable Probability probability) {
-        return switch (probability) {
-            case Probability.Unknown(var reason) -> reason == UnknownReason.UNMODELED_MODIFIER;
-            case Probability.Interval interval -> interval.reason() == UnknownReason.UNMODELED_MODIFIER;
-            case null, default -> false;
-        };
+        return probability instanceof Probability.Unknown(var reason) && reason == UnknownReason.UNMODELED_MODIFIER;
     }
 
     static boolean needsReference(SimulationMeasurement measurement) {
@@ -115,7 +111,6 @@ final class LootReferenceBaseline {
             return full;
         }
         var reason = reference instanceof Probability.Interval interval ? interval.reason() : null;
-        var range = full instanceof Probability.Interval interval ? interval : null;
-        return new Probability.Baseline(lower, upper, UnknownReason.UNMODELED_MODIFIER, reason, excluded, range, estimated);
+        return new Probability.Baseline(lower, upper, UnknownReason.UNMODELED_MODIFIER, reason, excluded, estimated);
     }
 }

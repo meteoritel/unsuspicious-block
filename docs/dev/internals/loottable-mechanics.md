@@ -165,7 +165,7 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条分支表达追
 
 NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领域模型 `Domain`（携带 `RuleProvenance` 来源层级与语义版本、`TableScope` 适用表域与 `BranchModel` 分支结构）。`BranchModel` 区分顺序执行（`Sequential`）与互斥单选（`Exclusive`，含显式 `noOpMass`）；每条 `RuleBranch` 组合表域、输入前置测试、上下文需求（`ContextRequirement`）、条件列表、触发规格（`TriggerSpec`：`ExactChance`、`BoundedChance`、`WorldFact`）与纯语义效果（`RuleEffect`：`NoOp`、`AppendItems`、`ReplaceAll`、`RemoveItem`、`WeightedSelect`、`InvokeTable`、`OpaqueEffect`）。 [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [程序编译](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProgramCompiler.java)
 
-场景绑定后，外层随机条件与 `BoundedChance` 对单次修改器调用提供保守触发上界：已证无动作或与可达效果互斥的质量保留原列表；只追加的 `OpaqueEffect`（`APPEND_ONLY`）保留已有掉落的出现下界；可能破坏列表的路径（`REPLACE_OR_CLEAR` 或 `ARBITRARY`）按触发上界扣除保守概率质量；封闭替换候选可收紧原有产物的上界。修改器分支的触发、操作或权重无法确定时，求值隔离受影响目标并保留携带修改器 ID 与解析阶段的未知证据，其余分支继续按活跃顺序计算。 [考古笔记概率呈现](loottable-functions-and-display.md)
+场景绑定后，外层随机条件与 `BoundedChance` 对单次修改器调用提供保守触发上界：已证无动作或与可达效果互斥的质量保留原列表；只追加的 `OpaqueEffect`（`APPEND_ONLY`）保留已有掉落的出现下界；可能破坏列表的路径（`REPLACE_OR_CLEAR` 或 `ARBITRARY`）按触发上界扣除保守概率质量；封闭替换候选可收紧原有产物的上界。其中未建模回退（`OPAQUE_FALLBACK`）在输出证据时统一折叠为 `UNMODELED_MODIFIER` 未知标记，不向玩家发布最坏情况区间。修改器分支的触发、操作或权重无法确定时，求值隔离受影响目标并保留携带修改器 ID 与解析阶段的未知证据，其余分支继续按活跃顺序计算。 [考古笔记概率呈现](loottable-functions-and-display.md)
 
 [`StaticLootConditions`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/StaticLootConditions.java) 在同一资源代按条件实例冻结原版、平台、条件 SPI 与数据包声明的归属。合取、析取与取反共享叶子的残差、活跃和潜在表域、触发上界及动态依赖。组合与引用只允许叶子申请试探。overlay 替换外层谓词后重新归约最终数组，发布表域与状态监听均取该结果。
 
@@ -183,7 +183,7 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 ### 3.6 参考基线与按需黑箱试抽
 
-有效修改器链含未建模不透明修改器并把可求解目标拉低为未知时，求值同步计算排除这些修改器后的已知规则结果，发布为参考基线并记录被隔离的修改器标识。基线保留底层证据是精确值还是条件估算，供两端区分展示。发现候选和补充实机观测时保留已有数值及参考基线。 [参考基线](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootReferenceBaseline.java)
+有效修改器链含未建模不透明修改器并把可求解目标拉低为未知时，求值同步计算排除这些修改器后的已知规则结果，发布为参考基线并记录被隔离的修改器标识，不附带最坏情况保守区间。基线保留底层证据是精确值还是条件估算，供两端区分展示；未在黑箱试抽中观测到删改的已知条目保留单点参考基线，纯新增及被实际改动的条目以黑箱试抽频率为准。发现候选和补充实机观测时保留已有数值及参考基线。 [参考基线](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootReferenceBaseline.java) · [ADR-0010](../../adr/0010-no-worst-case-intervals-for-unmodeled-modifiers.md)
 
 黑箱试抽要求平台提供隔离执行能力，完整有序链内任一槽位被拒绝即跳过整次回放。已建模的规则仍按原顺序求值。
 

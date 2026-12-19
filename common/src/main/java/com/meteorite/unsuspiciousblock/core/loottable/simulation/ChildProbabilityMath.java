@@ -214,7 +214,7 @@ public final class ChildProbabilityMath {
                 readings.put(target, new Probability.Estimated(min, max));
             } else if (min > 0 || max < 1) {
                 readings.put(target, new Probability.Baseline(min, max, UnknownReason.UNMODELED_MODIFIER, null,
-                        envelope.excluded.stream().sorted().toList(), null, true));
+                        envelope.excluded.stream().sorted().toList(), true));
             }
         }
         return new Composition(triggers, readings);

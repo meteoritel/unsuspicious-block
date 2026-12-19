@@ -21,7 +21,7 @@
 | 玩家猫族关系 | NBT v3 | `CatFavorState`；兼容无版本旧格式及历史整数版本读取 |
 | 世界战利品追踪配置 | JSON v1 | 各 Loader 旧配置一次导入，共用 JSON 为世界权威；见[配置与联动](config-and-integrations.md#2-世界战利品追踪配置) |
 | 战利品表补充名称 | 标准语言 JSON | 按语言提交旧世界文件，并在整合包配置目录按源内容记录完成标记；保留世界源文件供旧版本读取 |
-| 服务端战利品派生缓存 | 场景测量桶格式 v2，黑箱试抽桶格式 v7，发现边桶格式 v1 | `<world>/data/unsuspiciousblock/loot_cache/` 中的 `measurements/`、`blackbox/` 与 `discovered_edges/` 独立保存 `bucket-<n>.dat` 压缩 NBT。按表哈希分桶，逐桶原子替换。旧布局、格式失配与坏桶按缓存未命中重建。见[结果缓存与失效机制](../internals/loottable-mechanics.md#5-结果缓存与失效机制) |
+| 服务端战利品派生缓存 | 场景测量桶格式 v3，黑箱试抽桶格式 v10，发现边桶格式 v1 | `<world>/data/unsuspiciousblock/loot_cache/` 中的 `measurements/`、`blackbox/` 与 `discovered_edges/` 独立保存 `bucket-<n>.dat` 压缩 NBT。按表哈希分桶，逐桶原子替换。旧布局、格式失配与坏桶按缓存未命中重建。见[结果缓存与失效机制](../internals/loottable-mechanics.md#5-结果缓存与失效机制) |
 | 战利品表实机观测 | `LootRuntimeObservationStore` | `<world>/data/unsuspiciousblock/loot_runtime_observations.dat`，按表的规则结构指纹校验，与派生缓存独立 |
 | 客户端静态目录内容缓存 | `CatalogContentCache` v1 | 位于 `<gameDir>/unsuspiciousblock_cache/catalog/`，按未压缩规范正文的 SHA-256 存放 `v1-index-<sha256>.bin` 与 `v1-table-<sha256>.bin` 压缩块及 `lru.txt`，总容量上限 `64 MiB`；坏块或旧版本直接清理并回源 |
 | 客户端笔记 UI 偏好 | NBT v1 | `JournalReadingStateCodec`；无标记 v0 经副本迁移，保留旧偏好与条件偏移键 |

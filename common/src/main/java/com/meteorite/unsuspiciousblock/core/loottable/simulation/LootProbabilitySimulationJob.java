@@ -57,7 +57,7 @@ import java.util.function.Predicate;
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 12;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 13;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     /** 后台提交后在当前 tick 剩余预算内的短时等待上限，消除轻量表的整 tick 空等。 */

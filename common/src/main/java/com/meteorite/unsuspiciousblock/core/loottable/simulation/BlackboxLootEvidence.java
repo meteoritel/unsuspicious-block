@@ -123,8 +123,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
             if (reason != UnknownReason.STEP_ONLY && !affected.contains(key)
                     && !key.startsWith(CALL) && !key.startsWith(CHILD)) return model;
         } else {
-            if (!affected.contains(key)) return model;
-            if (!(model instanceof Probability.Baseline) && !LootReferenceBaseline.needsReference(model)) return model;
+            if (!affected.contains(key) || !(model instanceof Probability.Baseline)) return model;
         }
         var layers = experiments.get(key);
         if (layers == null) return model;
