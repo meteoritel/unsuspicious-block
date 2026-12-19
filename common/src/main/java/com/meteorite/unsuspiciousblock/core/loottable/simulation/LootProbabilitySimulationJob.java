@@ -84,7 +84,6 @@ final class LootProbabilitySimulationJob {
     private SimResult preview;
     private @Nullable Preparation preparation;
     // 跨区域共享的已编译表只在首次编译时读取输入，各轮条件试探也共用这份读集。
-    private final BlackboxLootTrial.Access programReads = new BlackboxLootTrial.Access();
     private final List<BlackboxLootProbe.Region> probePrograms = new ArrayList<>();
     private final List<ChildProbabilityMath.Distribution> distributions = new ArrayList<>();
     private FutureTask<Evaluation> computation;
@@ -283,8 +282,6 @@ final class LootProbabilitySimulationJob {
         var profile = invocation.scenario().profile();
         var host = invocation.host();
         var plan = LootEnvironment.plan(invocation, profile, tables, rules);
-        programReads.biome = plan.readsBiome();
-        programReads.tool = !request.enchantments().levels().isEmpty();
         Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
         for (ItemDefinition item : rawTable.items()) {
             var signature = item.signature();
@@ -314,6 +311,8 @@ final class LootProbabilitySimulationJob {
                     state.pendingTrials = null;
                 }
                 var plan = trials.new Plan();
+                var programReads = new BlackboxLootTrial.Access();
+                programReads.biome = state.plan.readsBiome();
                 var compiler = new LootProgramCompiler(level, state.profile, state.host,
                         state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables(),
                         request.enchantments(), stackEnchantments, plan, programReads);
@@ -355,7 +354,7 @@ final class LootProbabilitySimulationJob {
         private final LootSignaturePolicy exclusions;
         private final FeatureFlagSet features;
         private final DynamicOps<JsonElement> signatureOps;
-        private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
+        private final Map<LootProgramCompiler.TableCall, LootProgramCompiler.CompiledTable> sharedTables = new LinkedHashMap<>();
         private final List<LootProgram> programs = new ArrayList<>();
         private @Nullable LootConditionTrials.Plan pendingTrials;
         private int nextRegion;
@@ -754,6 +753,10 @@ final class LootProbabilitySimulationJob {
 
     boolean completeCapture() {
         return capturedAll;
+    }
+
+    boolean replayReproducible() {
+        return capturedAll && !unreproducibleTrial && !request.enchantments().requestScoped();
     }
 
     List<ChildProbabilityMath.Distribution> distributions() {

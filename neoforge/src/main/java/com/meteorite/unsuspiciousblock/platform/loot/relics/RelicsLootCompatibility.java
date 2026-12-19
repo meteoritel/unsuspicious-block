@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.platform.loot.relics;
 
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootModifierSemanticsProvider;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
@@ -56,6 +57,11 @@ public final class RelicsLootCompatibility implements LootModifierSemanticsProvi
         var snapshot = reader.capture(context.server());
         return new Resolution(RelicLootRules.compile(snapshot.pool(), context.server(), provenance(TARGET)),
                 List.of(snapshot.token()), null);
+    }
+
+    @Override
+    public Usage stateUsage(DynamicStateToken token) {
+        return Usage.REFRESH_ONLY;
     }
 
     @Override

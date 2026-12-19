@@ -5,6 +5,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDi
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks.Candidate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture.RuleDependencies;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Diagnostic;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Domain;
@@ -117,7 +119,21 @@ record NeoForgeLootResolver(AnalysisContext context, LootSemanticsRegistry.Snaps
         var snapshot = new SlotSnapshot(slot.index(), slot.id(), codecType, published.provenance(), scope,
                 digest, diagnostics);
         return new ResolvedSlot(rule, effective, snapshot, uniqueDependencies,
-                publicSpi == null ? null : publicSpi.provider(), domain.stateTokens(), List.copyOf(bindings));
+                publicSpi == null ? null : publicSpi.provider(), domain.stateTokens(), List.copyOf(bindings),
+                dependencies(domain, publicSpi));
+    }
+
+    private static RuleDependencies dependencies(Domain domain, @Nullable Entry<LootModifierSemanticsProvider> source) {
+        var tokens = domain.stateTokens();
+        if (source != null) {
+            try {
+                tokens = tokens.stream().filter(token -> source.provider().stateUsage(token) != Usage.REFRESH_ONLY).toList();
+            } catch (RuntimeException | LinkageError | AssertionError failure) {
+                Constants.LOG.debug("{}Cannot classify loot state for {}", Constants.LOG_TAG, source.target(), failure);
+                return new RuleDependencies(tokens, false);
+            }
+        }
+        return new RuleDependencies(tokens, domain.cacheable());
     }
 
     private BaseRule chooseBase(Slot slot, NeoForgeLootCodec.Reader codec, Outer phase, @Nullable ResourceLocation type,
@@ -264,7 +280,7 @@ record NeoForgeLootResolver(AnalysisContext context, LootSemanticsRegistry.Snaps
     record ResolvedSlot(LootModifierRule rule, Outer outer, SlotSnapshot snapshot,
                                 List<Resolved> dependencies,
                                 @Nullable LootModifierSemanticsProvider provider, List<DynamicStateToken> tokens,
-                                List<Binding> bindings) {
+                                List<Binding> bindings, RuleDependencies semantic) {
         boolean changed(boolean checkConfig) {
             if (dependencies.stream().anyMatch(dependency -> dependency.changed(checkConfig))) return true;
             if (provider == null || tokens.isEmpty()) return false;

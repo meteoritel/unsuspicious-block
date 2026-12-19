@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.platform.plugin.artifacts;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootConditionSemanticsProvider;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
@@ -32,6 +33,11 @@ public final class ArtifactsLootConditionIntegration implements Runnable {
         @Override
         public @Nullable LootConditionSemanticResult resolve(LootItemCondition condition, AnalysisContext context) {
             return ArtifactsLootConditions.resolve(condition, context.ops());
+        }
+
+        @Override
+        public Usage stateUsage(DynamicStateToken token) {
+            return ArtifactsLootConditions.STATE_USAGE;
         }
 
         @Override

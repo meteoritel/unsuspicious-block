@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.StaticLootConditions.Resolved;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.StaticLootConditions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
@@ -191,9 +192,10 @@ public final class NeoForgeLootConditionSemantics implements StaticLootCondition
                 var result = entry.provider().resolve(condition, Objects.requireNonNull(selection.value()));
                 if (result != null) {
                     var token = result.stateToken();
+                    var usage = token == null ? Usage.SEMANTIC : entry.provider().stateUsage(token);
                     String origin = "spi:" + entry.target().sourceId() + "@" + entry.target().semanticVersion();
                     return new Resolved(result.attributed(origin, "matched"), List.of(),
-                            token == null ? null : () -> entry.provider().currentState(token), null, bindings);
+                            token == null ? null : () -> entry.provider().currentState(token), null, bindings, usage);
                 }
                 bindings = selection.ownerDecision("declined", "static_only");
             } catch (RuntimeException | LinkageError | AssertionError failure) {
@@ -209,7 +211,7 @@ public final class NeoForgeLootConditionSemantics implements StaticLootCondition
         var result = descriptions.resolve(condition, context.ops(), config ->
                 configValues.computeIfAbsent(config, key -> Optional.ofNullable(resolveConfig(key))).orElse(null));
         if (binding != null && result != null && !result.reason().startsWith("binding_failed")) {
-            return new Resolved(result, List.of(), () -> state(binding), binding, bindings);
+            return new Resolved(result, List.of(), () -> state(binding), binding, bindings, Usage.REFRESH_ONLY);
         }
         return new Resolved(result, List.of(), null, null, bindings);
     }

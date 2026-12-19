@@ -43,22 +43,23 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Loo
     }
 
     /** 整条回放链的上下文读集。 */
-    public record Dependencies(boolean tool, boolean luck, boolean biome) {
+    public record Dependencies(boolean tool, boolean luck, boolean biome, boolean nativeFull) {
         private static final int TOOL = 1;
         private static final int LUCK = 2;
         private static final int BIOME = 4;
+        private static final int NATIVE_FULL = 8;
 
         /** 索引只保存实际读取的轴，查盘时直接按这些轴构造键。 */
         public int mask() {
-            return (tool ? TOOL : 0) | (luck ? LUCK : 0) | (biome ? BIOME : 0);
+            return (tool ? TOOL : 0) | (luck ? LUCK : 0) | (biome ? BIOME : 0) | (nativeFull ? NATIVE_FULL : 0);
         }
 
         /** 从黑箱分片的索引恢复读集。 */
         public static Dependencies fromMask(int mask) {
-            if ((mask & ~(TOOL | LUCK | BIOME)) != 0) {
+            if ((mask & ~(TOOL | LUCK | BIOME | NATIVE_FULL)) != 0) {
                 throw new IllegalArgumentException("Invalid blackbox input mask: " + mask);
             }
-            return new Dependencies((mask & TOOL) != 0, (mask & LUCK) != 0, (mask & BIOME) != 0);
+            return new Dependencies((mask & TOOL) != 0, (mask & LUCK) != 0, (mask & BIOME) != 0, (mask & NATIVE_FULL) != 0);
         }
     }
 

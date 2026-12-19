@@ -11,6 +11,7 @@ import net.minecraft.world.item.Items;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -18,6 +19,22 @@ import java.util.regex.Pattern;
 record RelicLootPool(double chance, List<Ticket> tickets) {
     static final String MODIFIER = RelicsLootCompatibility.PACKAGE + "level.RelicLootModifier";
     private static final String CONFIG = RelicsLootCompatibility.PACKAGE + "init.RelicsConfigs";
+
+    private static final Comparator<Filter> FILTER_ORDER = Comparator.comparing(Filter::literal).thenComparing(Filter::source);
+    private static final Comparator<Ticket> TICKET_ORDER = Comparator
+            .comparing((Ticket ticket) -> BuiltInRegistries.ITEM.getKey(ticket.item()).toString())
+            .thenComparingInt(Ticket::weight)
+            .thenComparing(Ticket::tables, RelicLootPool::compareFilters)
+            .thenComparing(Ticket::dimensions, RelicLootPool::compareFilters)
+            .thenComparing(Ticket::biomes, RelicLootPool::compareFilters);
+
+    private static int compareFilters(List<Filter> left, List<Filter> right) {
+        for (int i = 0; i < Math.min(left.size(), right.size()); i++) {
+            int order = FILTER_ORDER.compare(left.get(i), right.get(i));
+            if (order != 0) return order;
+        }
+        return Integer.compare(left.size(), right.size());
+    }
 
     record Ticket(Item item, int weight, List<Filter> tables, List<Filter> dimensions, List<Filter> biomes) {}
 
@@ -113,12 +130,13 @@ record RelicLootPool(double chance, List<Ticket> tickets) {
                 tickets.add(new Ticket(relic, value, filters(tables, entry), filters(dimensions, entry),
                         filters(biomes, entry)));
             }
+            tickets.sort(TICKET_ORDER);
             return new RelicLootPool(probability, List.copyOf(tickets));
         }
     }
 
     private static List<Filter> filters(Method getter, Object entry) throws ReflectiveOperationException {
-        return ((List<?>) getter.invoke(entry)).stream().map(Filter::decode).toList();
+        return ((List<?>) getter.invoke(entry)).stream().map(Filter::decode).sorted(FILTER_ORDER).toList();
     }
 
     private DynamicStateToken token() {

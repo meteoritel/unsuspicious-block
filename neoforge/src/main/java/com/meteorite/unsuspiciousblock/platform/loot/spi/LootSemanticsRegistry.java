@@ -3,6 +3,8 @@ package com.meteorite.unsuspiciousblock.platform.loot.spi;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -95,6 +97,14 @@ public final class LootSemanticsRegistry {
 
     /** 绑定器共享当前服务端资源和带注册表的 Codec 操作。 */
     public record AnalysisContext(MinecraftServer server, DynamicOps<JsonElement> ops) {}
+
+    /** 修改器和条件共享令牌契约，同时实现两种提供方时只继承一份默认策略。 */
+    public interface StateUsage {
+        /** 仅当捕获模型已完整表达该状态的影响时，才可返回 REFRESH_ONLY；两种用途均参与刷新。 */
+        default Usage stateUsage(DynamicStateToken token) {
+            return Usage.SEMANTIC;
+        }
+    }
 
     /** 发现故障可能没有目标类型，按通道独立保留。 */
     public record Snapshot(Map<ResourceLocation, List<Entry<LootModifierSemanticsProvider>>> modifiers,

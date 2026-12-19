@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSema
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -66,11 +67,16 @@ public final class StaticLootConditions {
     /** 固定捕获器使用平台解释与当前代声明。 */
     public static StaticLootConditions fixed(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions,
                                              Function<LootItemCondition, LootConditionSemanticResult> platform) {
+        return fixed(ops, descriptions, platform, Usage.SEMANTIC);
+    }
+
+    static StaticLootConditions fixed(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions,
+                                      Function<LootItemCondition, LootConditionSemanticResult> platform, Usage usage) {
         return new StaticLootConditions(new Adapter() {
             @Override
             public @Nullable Resolved platform(ResourceLocation type, LootItemCondition condition) {
                 var semantic = platform.apply(condition);
-                return semantic == null ? null : new Resolved(semantic, List.of(), null, null);
+                return semantic == null ? null : new Resolved(semantic, List.of(), null, null, List.of(), usage);
             }
 
             @Override
@@ -243,6 +249,13 @@ public final class StaticLootConditions {
         return leaf.result();
     }
 
+    /** 按已冻结的叶子绑定判断是否还有模型以外的依赖，不重读提供方状态。 */
+    public boolean requiresToken(LootItemCondition condition) {
+        var leaf = reduce(condition).leaf();
+        return leaf != null && leaf.usage() != Usage.REFRESH_ONLY
+                && leaf.result() != null && leaf.result().stateToken() != null;
+    }
+
     private static boolean composite(LootItemCondition condition) {
         return condition instanceof CompositeLootItemCondition || condition instanceof InvertedLootItemCondition
                 || condition instanceof ConditionReference;
@@ -277,7 +290,13 @@ public final class StaticLootConditions {
     /** 静态归属与动态依赖一起冻结，状态读取只在刷新时发生。 */
     public record Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
                            @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config,
-                           List<Binding> bindings) {
+                           List<Binding> bindings, Usage usage) {
+        public Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
+                        @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config,
+                        List<Binding> bindings) {
+            this(result, diagnostics, currentState, config, bindings, Usage.SEMANTIC);
+        }
+
         public Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
                         @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config) {
             this(result, diagnostics, currentState, config, List.of());

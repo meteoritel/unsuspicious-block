@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /** 通过公开能力为一个 NeoForge Codec 类型提供列表语义。 */
-public interface LootModifierSemanticsProvider {
+public interface LootModifierSemanticsProvider extends LootSemanticsRegistry.StateUsage {
     /** 返回匹配的 Codec 类型、提供方标识和语义版本，用于诊断与缓存。 */
     LootSemanticsRegistry.Target target();
 

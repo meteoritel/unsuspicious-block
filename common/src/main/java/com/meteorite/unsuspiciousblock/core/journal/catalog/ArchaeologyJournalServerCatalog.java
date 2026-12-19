@@ -2,6 +2,9 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.DiscoveredLootEdges.Origin;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.ReplayInputs;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.ChildContextKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Slot;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.Effect;
@@ -1225,6 +1228,7 @@ public final class ArchaeologyJournalServerCatalog {
     /** 两区独立查找，单独命中的试抽可随基础测量作业直接交付。 */
     private static CachedSimulation lookupSimulation(MinecraftServer server, CatalogGeneration generation,
                                                      CatalogGeneration.BoundInvocation bound, SimulationRequest prepared) {
+        if (prepared.probe() != null) prepared = freezeReplay(generation, prepared);
         var blackbox = generation.blackboxEvidence(server, prepared);
         var cached = generation.cachedMeasurement(prepared);
         if (cached != null) {
@@ -1284,9 +1288,26 @@ public final class ArchaeologyJournalServerCatalog {
         return generation.rememberedProbe(request);
     }
 
+    private static SimulationRequest freezeReplay(CatalogGeneration generation, SimulationRequest parent) {
+        var children = new LinkedHashMap<ChildCallKey, SimulationRequest>();
+        for (var site : parent.discoveries()) {
+            var context = site.queriesChild() ? ChildContextKey.CHILD_QUERY : ChildContextKey.INHERITED;
+            var key = new ChildCallKey(site.target(), site.kind(), context);
+            children.computeIfAbsent(key, ignored -> childRequest(generation, parent, parent.ref().address().descend(List.of(site))));
+        }
+        var fingerprint = BlackboxProbeFingerprint.capture(generation.simulationLevel(), parent, List.copyOf(children.values()),
+                () -> {
+                    var settings = ServerLootTableConfigManager.effectiveSettings();
+                    var worker = LootProbabilitySimulationWorker.get();
+                    if (worker == null || !settings.blackboxProbingEnabled()) return null;
+                    return parent.rules().modifiers().nativeChain(id -> settings.allowsBlackboxProbe(id) && !worker.isFused(id));
+                });
+        return parent.withReplay(new ReplayInputs(children, fingerprint));
+    }
+
     /** 子表沿已签发路径求值，复用本抽宿主的场景、世界选择与输入。 */
-    public static SimulationRequest childRequest(SimulationRequest parent, LootInvocationAddress address) {
-        var generation = Objects.requireNonNull(currentGeneration());
+    private static SimulationRequest childRequest(CatalogGeneration generation, SimulationRequest parent,
+                                                  LootInvocationAddress address) {
         var ref = new LootInvocationRef(parent.generation(), address, parent.ref().token());
         var bound = generation.bindDiscoveredCall(ref);
         var context = bound.context();
@@ -1314,7 +1335,7 @@ public final class ArchaeologyJournalServerCatalog {
         var enchantments = LootEnchantmentInputs.capture(plan, ruleInputs);
         return new SimulationRequest(ref, bound.planningTable(), generation.topology().view(ref.address().tableId()),
                 plan, groups, ruleInputs, generation.conditionTrials(), player, ticket,
-                personalRevision == 0 && generation.isDefaultBaseline(bound, input), enchantments, null, probe, personalRevision);
+                personalRevision == 0 && generation.isDefaultBaseline(bound, input), enchantments, null, probe, personalRevision, null);
     }
 
     private static SimulationRequest captureMeasurementKey(CatalogGeneration generation, SimulationRequest request) {

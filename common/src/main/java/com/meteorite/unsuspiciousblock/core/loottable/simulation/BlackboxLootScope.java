@@ -62,8 +62,10 @@ public final class BlackboxLootScope {
 
     /** 平台即将进入 FULL 的真实修改器调度时校验所有槽位。 */
     public static void requireAllowed(Set<ResourceLocation> modifiers) {
-        var session = ACTIVE.get().session();
-        if (session == null) return;
+        var scope = ACTIVE.get();
+        var session = scope.session();
+        if (session == null || scope.access() == null) return;
+        scope.access().nativeFull = true;
         for (var id : modifiers) {
             if (!session.allows(id)) throw new ChildCallTrace.Blocked();
         }

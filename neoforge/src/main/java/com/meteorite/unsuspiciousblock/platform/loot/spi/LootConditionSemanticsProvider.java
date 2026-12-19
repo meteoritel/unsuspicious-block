@@ -7,7 +7,7 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 /** 为已注册的战利品条件类型声明概率、表域与玩家说明。 */
-public interface LootConditionSemanticsProvider {
+public interface LootConditionSemanticsProvider extends LootSemanticsRegistry.StateUsage {
     /** 返回匹配的 LootItemConditionType 注册 ID 及提供方版本信息。 */
     LootSemanticsRegistry.Target target();
 

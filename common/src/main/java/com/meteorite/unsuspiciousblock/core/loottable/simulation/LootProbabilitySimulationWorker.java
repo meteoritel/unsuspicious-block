@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationJob.Output;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.ChildCallKey.ChildContextKey;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
@@ -10,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission.Publication;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -174,7 +175,8 @@ public final class LootProbabilitySimulationWorker {
                                     RuleInputs rules, LootConditionTrials conditionTrials,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
                                     LootEnchantmentInputs enchantments, @Nullable MeasurementFingerprint fingerprint,
-                                    BlackboxLootTrial.Binding binding, long personalRevision) {
+                                    BlackboxLootTrial.Binding binding, long personalRevision,
+                                    @Nullable ReplayInputs replay) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
             if (!ref.address().equals(plan.address())) {
@@ -185,7 +187,13 @@ public final class LootProbabilitySimulationWorker {
         /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
         public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
             return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, conditionTrials,
-                    requester, ticket, baseline, enchantments, value, binding, personalRevision);
+                    requester, ticket, baseline, enchantments, value, binding, personalRevision, replay);
+        }
+
+        /** 固定发现边、子请求和持久键；不完整的回放只交付当次结果。 */
+        public SimulationRequest withReplay(@Nullable ReplayInputs inputs) {
+            return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, conditionTrials,
+                    requester, ticket, baseline, enchantments, fingerprint, binding, personalRevision, inputs);
         }
 
         /** 当前输入具备合法执行站点时返回试抽目标。 */
@@ -197,7 +205,7 @@ public final class LootProbabilitySimulationWorker {
         public ResourceLocation tableId() { return ref.address().tableId(); }
 
         /** 物理透传位点独立于可导航子表，原生预览不执行修改器。 */
-        List<LootCallSite> discoveries() {
+        public List<LootCallSite> discoveries() {
             var address = ref.address();
             if (!address.mode().runsModifiers() || address.path().size() >= LootInvocationAddress.MAX_PATH) return List.of();
             return catalogView.discoveries().stream()
@@ -213,6 +221,13 @@ public final class LootProbabilitySimulationWorker {
         private WorkKey dedupKey() {
             var site = probe() == null ? null : probe().key();
             return new WorkKey(ref.generation(), ref.address(), input(), enchantments, site, binding.missingSite(), personalRevision);
+        }
+    }
+
+    /** 编译前按物理调用去重的子请求及对应的黑箱持久输入。 */
+    public record ReplayInputs(Map<ChildCallKey, SimulationRequest> children, @Nullable BlackboxProbeFingerprint.Inputs key) {
+        public ReplayInputs {
+            children = Map.copyOf(children);
         }
     }
 
@@ -519,7 +534,7 @@ public final class LootProbabilitySimulationWorker {
                     && item.requesters.keySet().stream().anyMatch(id -> server.getPlayerList().getPlayer(id) != null)) {
                 if (!allowProbe) return false;
                 if (item.probe == null) {
-                    if (item.children == null) item.children = new ChildSolutions(item.request);
+                    if (item.children == null) item.children = new ChildSolutions(Objects.requireNonNull(item.request.replay()));
                     if (!item.children.advance(level, deadlineNanos)) return false;
                     item.probe = new BlackboxLootProbe(item.request, target, item.job.probePrograms(),
                             completedResult.measurement(), item.children.solved,
@@ -576,7 +591,11 @@ public final class LootProbabilitySimulationWorker {
             this.discardedJobs++;
             return;
         }
-        CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
+        var request = item.request;
+        if (item.children != null && (!item.job.replayReproducible() || !item.children.reproducible)) {
+            request = request.withReplay(null);
+        }
+        var submission = new CatalogSimulationSubmission(request, item.publication, item.requesters);
         long publishStart = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         var blackbox = item.probe == null ? item.cachedBlackbox : item.probe.evidence();
         if (item.probe != null) blackbox.logResult(item.request, "simulation");
@@ -665,18 +684,13 @@ public final class LootProbabilitySimulationWorker {
 
     /** 目录已切断动态环。一个宿主场景中相同子调用共用作业，先完成子表再启动父表确认。 */
     private final class ChildSolutions {
-        private final SimulationRequest parent;
-        private final Map<ChildCallKey, LootInvocationAddress> pending = new LinkedHashMap<>();
+        private final Map<ChildCallKey, SimulationRequest> pending;
         private final Map<ChildCallKey, ChildProbabilityMath.Solution> solved = new HashMap<>();
         private @Nullable LootProbabilitySimulationJob job;
+        private boolean reproducible = true;
 
-        private ChildSolutions(SimulationRequest parent) {
-            this.parent = parent;
-            for (var site : parent.discoveries()) {
-                var context = site.queriesChild() ? ChildContextKey.CHILD_QUERY : ChildContextKey.INHERITED;
-                var key = new ChildCallKey(site.target(), site.kind(), context);
-                pending.putIfAbsent(key, parent.ref().address().descend(List.of(site)));
-            }
+        private ChildSolutions(ReplayInputs replay) {
+            pending = new LinkedHashMap<>(replay.children());
         }
 
         private boolean advance(ServerLevel level, long deadline) {
@@ -685,15 +699,17 @@ public final class LootProbabilitySimulationWorker {
                 if (System.nanoTime() >= deadline) return false;
                 var entry = iterator.next();
                 if (job == null) {
-                    var request = ArchaeologyJournalServerCatalog.childRequest(parent, entry.getValue());
-                    job = new LootProbabilitySimulationJob(level, request, null, Output.CHILD);
+                    job = new LootProbabilitySimulationJob(level, entry.getValue(), null, Output.CHILD);
                 }
                 if (!job.advance(computation, deadline, LootProbabilitySimulationWorker.this)) {
                     return false;
                 }
                 var result = job.result();
                 if (result != null && result.successful() && job.completeCapture() && !job.distributions().isEmpty()) {
+                    reproducible &= job.replayReproducible();
                     solved.put(entry.getKey(), new ChildProbabilityMath.Solution(job.distributions()));
+                } else {
+                    reproducible = false;
                 }
                 job = null;
                 iterator.remove();

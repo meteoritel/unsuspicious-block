@@ -66,9 +66,9 @@ final class LootProgramCompiler {
     private ItemStack tool;
     private LootHost host;
     private final LootEnvironment environment;
-    private final @Nullable Map<TableCall, LootProgram.Table> sharedTables;
+    private final @Nullable Map<TableCall, CompiledTable> sharedTables;
     private final Set<ResourceLocation> sensitiveTables;
-    private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
+    private final Map<TableCall, CompiledTable> tables = new LinkedHashMap<>();
     private final Map<LootProgram.Table, Boolean> singleStackTables = new IdentityHashMap<>();
     private LootNativeFunctions nativeFunctions;
     private final LootEnchantmentInputs enchantmentInputs;
@@ -76,7 +76,7 @@ final class LootProgramCompiler {
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private final Set<ResourceLocation> fullCalls = new HashSet<>();
     private final LootConditionTrials.Plan trials;
-    private final BlackboxLootTrial.Access reads;
+    private BlackboxLootTrial.Access reads;
     private final List<Integer> modifierTrialStarts = new ArrayList<>();
     private int nodes;
     private LootInvocationAddress address;
@@ -87,7 +87,7 @@ final class LootProgramCompiler {
 
     LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
                         LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment,
-                        @Nullable Map<TableCall, LootProgram.Table> sharedTables,
+                        @Nullable Map<TableCall, CompiledTable> sharedTables,
                         Set<ResourceLocation> sensitiveTables, LootEnchantmentInputs enchantmentInputs,
                         LootStackEnchantmentQueries stackEnchantments, LootConditionTrials.Plan trials,
                         BlackboxLootTrial.Access reads) {
@@ -138,10 +138,12 @@ final class LootProgramCompiler {
         List<LootProgram.Modifier> modifiers = new ArrayList<>();
         for (var rule : selectedRules) {
             if (input.disabledMods().contains(rule.owner())) continue;
+            var branches = rules.reachableBranches(rule, query, host, profile, environment);
+            if (branches.isEmpty()) continue;
             int mark = trials.mark();
             Gate outer = all(rule.conditions());
             if (outer.impossible()) continue;
-            var modifier = compileDomain(id, query, input, rule, outer, depth);
+            var modifier = compileDomain(id, query, input, rule, branches, outer, depth);
             if (modifier == null) {
                 trials.discardSince(mark);
             } else {
@@ -153,12 +155,13 @@ final class LootProgramCompiler {
     }
 
     private @Nullable LootProgram.Modifier compileDomain(ResourceLocation id, ResourceLocation query, SimulationInput input,
-                                                         LootModifierRule rule, Gate outer, int depth) {
+                                                         LootModifierRule rule, List<LootRuleSet.EffectiveBranch> branches,
+                                                         Gate outer, int depth) {
         var domain = Objects.requireNonNull(rule.domain());
         var model = domain.branches();
         double noOpMass = model instanceof BranchModel.Exclusive exclusive ? exclusive.noOpMass() : 0;
         var effects = new ArrayList<LootProgram.Effect>();
-        for (var indexed : rules.effectiveBranches(rule, query)) {
+        for (var indexed : branches) {
             checkBudget(depth);
             var branch = indexed.branch();
             int mark = trials.mark();
@@ -321,27 +324,36 @@ final class LootProgramCompiler {
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {
         var key = new TableCall(id, address.rootTable(), this.queriedTable, this.unboundQuery, this.freshScope);
         boolean shareable = this.sharedTables != null && !this.sensitiveTables.contains(id);
-        LootProgram.Table cached = tables.get(key);
+        var cached = tables.get(key);
         if (cached == null && shareable) {
             cached = sharedTables.get(key);
         }
         if (cached != null) {
-            return cached;
+            reads.include(cached.reads());
+            return cached.table();
         }
         if (!this.visiting.add(id)) return LootProgram.Table.EMPTY;
         int trialSites = trials.sites();
+        var parent = reads;
+        reads = new BlackboxLootTrial.Access();
         LootProgram.Table body = table(sources.shape(id), depth);
+        var dependencies = reads.snapshot();
+        reads = parent;
+        reads.include(dependencies);
         var compiled = new LootProgram.Table(body.pools(), body.functions(), key);
         this.visiting.remove(id);
         // 未绑定的表仅在本次遍历内复用，不能进入跨区域的冻结表缓存。
         if (trials.sites() != trialSites) return compiled;
+        var entry = new CompiledTable(compiled, dependencies);
         if (shareable && !trials.pending()) {
-            sharedTables.put(key, compiled);
+            sharedTables.put(key, entry);
         } else {
-            tables.put(key, compiled);
+            tables.put(key, entry);
         }
         return compiled;
     }
+
+    record CompiledTable(LootProgram.Table table, BlackboxLootEvidence.Dependencies reads) {}
 
     record TableCall(ResourceLocation table, ResourceLocation root, @Nullable ResourceLocation queriedTable, boolean unboundQuery,
                      @Nullable LootCallSite freshScope) {

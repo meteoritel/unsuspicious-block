@@ -96,6 +96,10 @@ public final class MeasurementInputs {
     private final Set<ResourceLocation> predicates = new HashSet<>();
     private final LootPredicateReferences predicateReferences;
     private final boolean structureOnly;
+    private boolean replay;
+    private SimulationProfile profile;
+    private @Nullable LootHost host;
+    private @Nullable ResourceLocation modifierQuery;
     private Set<String> disabledMods;
     private final Set<ResourceLocation> functions = new HashSet<>();
     private final Set<ResourceLocation> scannedTags = new HashSet<>();
@@ -105,6 +109,8 @@ public final class MeasurementInputs {
 
     private MeasurementInputs(ServerLevel level, SimulationRequest request) {
         this(level, request.rules(), false);
+        profile = request.plan().scenario().profile();
+        host = request.plan().host();
     }
 
     private MeasurementInputs(ServerLevel level, LootProbabilitySimulationWorker.RuleInputs inputs, boolean structureOnly) {
@@ -158,16 +164,29 @@ public final class MeasurementInputs {
         }
     }
 
+    /** 独立于测量缓存和编译结果，按实际回放入口捕获表体、目标和有序规则。 */
+    public static @Nullable LootCacheDigest replay(ServerLevel level, SimulationRequest request) {
+        if (request.enchantments().requestScoped()) return null;
+        var inputs = new MeasurementInputs(level, request);
+        inputs.replay = true;
+        try {
+            return LootCacheDigest.of(out -> inputs.write(out, request));
+        } catch (UncapturedInput unavailable) {
+            Constants.LOG.debug("{}Loot replay cache unavailable: table={} dependency={}",
+                    Constants.LOG_TAG, request.tableId(), unavailable.getMessage());
+            return null;
+        }
+    }
+
     private void write(Writer out, SimulationRequest request) {
-        out.integer(MeasurementFingerprint.SEMANTIC_VERSION);
+        if (!replay) out.integer(MeasurementFingerprint.SEMANTIC_VERSION);
         out.integer(LootProbabilitySimulationJob.MEASUREMENT_ALGORITHM_VERSION);
         var plan = request.plan();
         var address = plan.address();
         disabledMods = Set.copyOf(plan.input().disabledMods());
         writeAddress(out, address);
-        out.text(plan.input().key());
+        out.text(replay ? plan.input().environment().name() : plan.input().key());
         list(out, plan.input().enabledConditions(), Writer::text);
-        list(out, plan.input().disabledMods(), Writer::text);
         out.text(Services.PLATFORM.getPlatformName());
         optional(out, Services.PLATFORM.initialLootQueryId(), MeasurementInputs::id);
         optional(out, plan.queryId(), MeasurementInputs::id);
@@ -190,12 +209,14 @@ public final class MeasurementInputs {
                 writer.integer(Float.floatToRawIntBits(radius)));
         profile(out, plan.scenario().profile());
         writeTool(out, request);
-        optional(out, tables.invocationContextPrior(address), (writer, prior) -> {
-            optional(writer, prior.entity().orElse(null), (target, entity) -> target.text(entity.name()));
-            id(writer, prior.dimension());
-            ids(writer, prior.biomes());
-            bool(writer, prior.truncate());
-        });
+        if (!replay) {
+            optional(out, tables.invocationContextPrior(address), (writer, prior) -> {
+                optional(writer, prior.entity().orElse(null), (target, entity) -> target.text(entity.name()));
+                id(writer, prior.dimension());
+                ids(writer, prior.biomes());
+                bool(writer, prior.truncate());
+            });
+        }
         ids(out, FeatureFlags.REGISTRY.toNames(level.enabledFeatures()));
         var raw = request.rawTable();
         list(out, raw.items().stream().map(item -> item.signature().toStoredKey()).sorted().toList(), Writer::text);
@@ -210,20 +231,25 @@ public final class MeasurementInputs {
             var addresses = entry.getValue().stream().sorted(ADDRESS_ORDER).toList();
             list(writer, addresses, MeasurementInputs::writeAddress);
         });
-        table(out, address.rootTable());
-        table(out, address.tableId());
-        var initial = Services.PLATFORM.initialLootQueryId();
-        var inherited = initial;
-        for (var call : address.path()) {
-            table(out, call.source());
-            table(out, call.target());
-            if (call.kind() != LootCallSite.Kind.NATIVE_RAW) {
-                var query = LootInvocationPlan.modifierQuery(call.source(), inherited, initial);
-                modifiers(out, query, rules.forTable(query));
-                inherited = rules.freshContext(call, query) == null ? query : initial;
+        if (!replay) {
+            table(out, address.rootTable());
+            var initial = Services.PLATFORM.initialLootQueryId();
+            var inherited = initial;
+            for (var call : address.path()) {
+                table(out, call.source());
+                table(out, call.target());
+                if (call.kind() != LootCallSite.Kind.NATIVE_RAW) {
+                    var query = LootInvocationPlan.modifierQuery(call.source(), inherited, initial);
+                    modifiers(out, query, rules.forTable(query));
+                    inherited = rules.freshContext(call, query) == null ? query : initial;
+                }
             }
         }
-        modifiers(out, plan.modifierTable(), plan.modifiers());
+        table(out, address.tableId());
+        if (address.mode().runsModifiers()) {
+            id(out, plan.modifierTable());
+            modifiers(out, plan.modifierTable(), plan.modifiers());
+        }
         world(out, plan);
         if (readsSmelting) smelting(out);
         list(out, List.copyOf(items), (writer, itemId) -> {
@@ -249,7 +275,7 @@ public final class MeasurementInputs {
         optional(out, profile.damageSource(), (writer, source) ->
                 id(writer, source.typeHolder().unwrapKey().orElseThrow(UncapturedInput::new).location()));
         number(out, profile.explosionRadius());
-        number(out, profile.luck());
+        if (!replay) number(out, profile.luck());
         bool(out, profile.fishingContext());
         var conditions = profile.conditionOutcomes().entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().key())).toList();
@@ -267,8 +293,10 @@ public final class MeasurementInputs {
 
     private void writeTool(Writer out, SimulationRequest request) {
         var profile = request.plan().scenario().profile();
-        stack(out, profile.tool());
-        components(out, profile.tool());
+        if (!replay) {
+            stack(out, profile.tool());
+            components(out, profile.tool());
+        }
         var effectiveLevels = new TreeMap<ResourceLocation, Integer>();
         request.enchantments().levels().forEach((enchantment, enchantmentLevel) ->
                 effectiveLevels.put(enchantment.unwrapKey().orElseThrow(UncapturedInput::new).location(), enchantmentLevel));
@@ -342,11 +370,23 @@ public final class MeasurementInputs {
     }
 
     private void modifiers(Writer out, ResourceLocation table, List<LootModifierRule> applicable) {
-        var enabled = applicable.stream().filter(rule -> !disabledMods.contains(rule.owner())).toList();
-        list(out, enabled, (writer, rule) -> modifier(writer, rule, table));
+        if (structureOnly) out.integer(applicable.size());
+        var previous = modifierQuery;
+        modifierQuery = table;
+        for (var rule : applicable) {
+            if (disabledMods.contains(rule.owner())) continue;
+            var branches = structureOnly ? rules.effectiveBranches(rule, table)
+                    : rules.reachableBranches(rule, table, host, profile, null);
+            if (!structureOnly && branches.isEmpty()) continue;
+            if (!structureOnly) bool(out, true);
+            modifier(out, rule, table, branches);
+        }
+        if (!structureOnly) bool(out, false);
+        modifierQuery = previous;
     }
 
-    private void modifier(Writer out, LootModifierRule rule, ResourceLocation table) {
+    private void modifier(Writer out, LootModifierRule rule, ResourceLocation table,
+                          List<LootRuleSet.EffectiveBranch> branches) {
         id(out, rule.id());
         out.text(rule.owner());
         if (structureOnly) {
@@ -358,20 +398,26 @@ public final class MeasurementInputs {
             });
         }
         conditions(out, rule.conditions());
-        domain(out, rule, table, rule.domain());
-    }
-
-    private void domain(Writer out, LootModifierRule rule, ResourceLocation table, LootModifierRule.Domain domain) {
-        if (!structureOnly && !domain.cacheable()) {
-            throw new UncapturedInput("modifier:" + rule.id() + "@" + table);
-        }
+        var domain = rule.domain();
         var provenance = domain.provenance();
         out.text(provenance.tier().name());
         out.text(provenance.sourceId());
         out.text(provenance.semanticVersion());
-        scope(out, domain.scope());
-        optional(out, domain.codecDigest(), Writer::text);
-        list(out, domain.stateTokens(), MeasurementInputs::stateToken);
+        if (structureOnly) {
+            scope(out, domain.scope());
+            optional(out, domain.codecDigest(), Writer::text);
+            list(out, domain.stateTokens(), MeasurementInputs::stateToken);
+        } else {
+            var dependencies = rules.dependencies(rule);
+            if (!dependencies.cacheable()) throw new UncapturedInput("modifier:" + rule.id());
+            list(out, dependencies.tokens(), MeasurementInputs::stateToken);
+            if (provenance.tier() == RuleProvenance.Tier.OPAQUE_FALLBACK) {
+                var digest = domain.codecDigest();
+                if (digest == null || digest.isBlank()) throw new UncapturedInput("opaque:" + rule.id());
+                out.text(digest);
+                bool(out, domain.scope() instanceof TableScope.Unrestricted);
+            }
+        }
         switch (domain.branches()) {
             case BranchModel.Exclusive exclusive -> {
                 out.text("exclusive");
@@ -379,7 +425,6 @@ public final class MeasurementInputs {
             }
             case BranchModel.Sequential ignored -> out.text("sequential");
         }
-        var branches = rules.effectiveBranches(rule, table);
         if (structureOnly) {
             observationBranches(out, branches, table);
             return;
@@ -392,9 +437,9 @@ public final class MeasurementInputs {
             writer.text(effect.change().name());
             list(writer, effect.items(), this::stack);
             optional(writer, effect.removedItem(), (target, item) -> id(target, BuiltInRegistries.ITEM.getKey(item)));
-            bool(writer, effect instanceof RuleEffect.WeightedSelect);
+            optional(writer, effect instanceof RuleEffect.WeightedSelect pool ? pool.mergeMode() : null,
+                    (target, mode) -> target.text(mode.name()));
             list(writer, indexed.choices(), (target, ticket) -> {
-                target.integer(ticket.index());
                 var choice = ticket.choice();
                 number(target, choice.weight());
                 conditions(target, choice.conditions());
@@ -408,8 +453,8 @@ public final class MeasurementInputs {
 
     private void branchInputs(Writer writer, LootRuleSet.EffectiveBranch indexed) {
         var branch = indexed.branch();
-        writer.integer(indexed.index());
-        scope(writer, branch.scope());
+        if (structureOnly || branch.effect().invocation() != null) writer.integer(indexed.index());
+        if (structureOnly) scope(writer, branch.scope());
         list(writer, branch.inputTests(), (target, input) -> {
             optional(target, input.item(), (hash, item) -> id(hash, BuiltInRegistries.ITEM.getKey(item)));
             bool(target, input.present());
@@ -495,7 +540,11 @@ public final class MeasurementInputs {
         id(out, nestedQuery);
         boolean first = fullQueries.add(nestedQuery);
         bool(out, first);
-        if (first) modifiers(out, nestedQuery, rules.forTable(nestedQuery));
+        if (!first) return;
+        var previous = host;
+        if (fresh != null && host != null) host = LootInvocationPlan.freshHost(host, fresh);
+        modifiers(out, nestedQuery, rules.forTable(nestedQuery));
+        host = previous;
     }
 
     private static void scope(Writer out, TableScope scope) {
@@ -618,7 +667,7 @@ public final class MeasurementInputs {
             return false;
         }
         out.integer(1);
-        optional(out, semantic, MeasurementInputs::conditionSemantic);
+        optional(out, semantic, (writer, value) -> conditionSemantic(writer, condition, value));
         bool(out, admission instanceof ConditionAdmission.Allowed);
         if (admission instanceof ConditionAdmission.Allowed(var source, var version, var contract)) {
             out.text(source);
@@ -643,14 +692,18 @@ public final class MeasurementInputs {
         optional(out, Services.PLATFORM.getModVersion(typeId.getNamespace()), Writer::text);
     }
 
-    private static void conditionSemantic(Writer out, LootConditionSemanticResult semantic) {
+    private void conditionSemantic(Writer out, LootItemCondition condition, LootConditionSemanticResult semantic) {
         if (!semantic.cacheable()) throw new UncapturedInput();
         out.text(semantic.origin());
         out.text(semantic.residual().name());
-        scope(out, semantic.scope());
+        if (modifierQuery != null && semantic.basis() == LootConditionSemanticResult.ScopeBasis.QUERY_ID) {
+            bool(out, semantic.scope().includes(modifierQuery));
+        } else {
+            scope(out, semantic.scope());
+        }
         out.text(semantic.basis().name());
         optional(out, semantic.trigger(), MeasurementInputs::trigger);
-        optional(out, semantic.stateToken(), MeasurementInputs::stateToken);
+        optional(out, rules.requiresToken(condition) ? semantic.stateToken() : null, MeasurementInputs::stateToken);
         var description = semantic.description();
         if (description != null && description.semantics() instanceof ConditionSemantics.Controlled(var control)) {
             if (!description.identity().semantic()) throw new UncapturedInput();

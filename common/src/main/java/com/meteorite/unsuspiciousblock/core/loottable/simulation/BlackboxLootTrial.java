@@ -45,15 +45,17 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         boolean biome;
         boolean tool;
         boolean luck;
+        boolean nativeFull;
 
         void include(BlackboxLootEvidence.Dependencies dependencies) {
             tool |= dependencies.tool();
             luck |= dependencies.luck();
             biome |= dependencies.biome();
+            nativeFull |= dependencies.nativeFull();
         }
 
         BlackboxLootEvidence.Dependencies snapshot() {
-            return new BlackboxLootEvidence.Dependencies(tool, luck, biome);
+            return new BlackboxLootEvidence.Dependencies(tool, luck, biome, nativeFull);
         }
     }
 
@@ -140,11 +142,10 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
 
     /** 常规场景由目标维度和群系集标识，实时定位另带同步坐标。 */
     public record SiteKey(ResourceKey<Level> dimension, @Nullable Vec3 syncedPosition,
-                          List<ResourceLocation> biomes, List<ResourceLocation> modifiers, List<String> blacklist) {
+                          List<ResourceLocation> biomes, List<ResourceLocation> modifiers) {
         public SiteKey {
             biomes = List.copyOf(biomes);
             modifiers = List.copyOf(modifiers);
-            blacklist = List.copyOf(blacklist);
         }
     }
 
@@ -194,8 +195,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
                 ? List.of(site.level.getBiome(BlockPos.containing(site.origin()))) : site.biomes();
         var biomeIds = replayBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
         var ids = modifiers.stream().map(LootModifierRule::id).toList();
-        var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids,
-                settings.blackboxProbingBlacklist());
+        var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids);
         return new Binding(new Target(site, modifiers, key, replayBiomes), false);
     }
 

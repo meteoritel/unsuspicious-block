@@ -81,14 +81,12 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
     }
 
     private static void collectModifiers(ResourceLocation table, List<LootModifierRule> modifiers,
-                                         SimulationInput input, @Nullable LootHost host, LootRuleSet rules,
+                                         SimulationInput input, @Nullable LootHost host, SimulationProfile profile, LootRuleSet rules,
                                          Consumer<List<LootItemCondition>> recordGroup, ArrayDeque<TableCall> pending) {
         for (var rule : modifiers) {
             if (input.disabledMods().contains(rule.owner())) continue;
-            recordGroup.accept(rule.conditions());
-            for (var indexed : rules.effectiveBranches(rule, table)) {
+            for (var indexed : rules.reachableBranches(rule, table, host, profile, null)) {
                 var branch = indexed.branch();
-                if (host != null && branch.requirements().stream().anyMatch(value -> host.test(value).chance() == 0)) continue;
                 recordGroup.accept(indexed.conditions());
                 var call = branch.effect().invocation();
                 if (call != null) {
@@ -150,7 +148,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             if (query != null && visitedFull.add(call)) {
                 boolean entry = call.equals(root);
                 var localRules = entry ? invocation.modifiers() : rules.forTable(query);
-                collectModifiers(query, localRules, input, entry ? host : null, rules, recordGroup, pending);
+                collectModifiers(query, localRules, input, entry ? host : null, profile, rules, recordGroup, pending);
             }
             if (!visited.add(current)) continue;
             var shape = sources.shape(current);
@@ -219,7 +217,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                                               LootPredicateReferences predicates) {
         Set<Test> active = new LinkedHashSet<>();
         for (var group : groups) {
-            if (isFalsified(region, group.guards(), predicates)) continue;
+            if (region.excludes(group.guards(), predicates)) continue;
             for (var test : group.tests()) {
                 if (test.read().kind() == Axis.BIOME && activeReads.contains(test.read())) {
                     active.add(test);
@@ -229,10 +227,9 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         return List.copyOf(active);
     }
 
-    private static boolean isFalsified(LootEnvironment region, List<LootItemCondition> guards,
-                                       LootPredicateReferences predicates) {
+    boolean excludes(List<LootItemCondition> guards, LootPredicateReferences predicates) {
         for (var guard : guards) {
-            if (Boolean.FALSE.equals(region.evaluate(guard, predicates))) return true;
+            if (Boolean.FALSE.equals(evaluate(guard, predicates))) return true;
         }
         return false;
     }

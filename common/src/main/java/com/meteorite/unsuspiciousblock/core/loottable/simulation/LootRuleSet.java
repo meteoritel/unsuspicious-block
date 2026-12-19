@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHand
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
@@ -47,6 +48,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -244,6 +246,42 @@ public final class LootRuleSet {
             return resolveBranches(rule, table);
         }
         return byTable.computeIfAbsent(table, id -> resolveBranches(rule, id));
+    }
+
+    // 只用确定的场景事实剪枝。条件试探、未绑定角色和先前掉落仍由编译器判定。
+    List<EffectiveBranch> reachableBranches(LootModifierRule rule, ResourceLocation table, @Nullable LootHost host,
+                                            SimulationProfile profile, @Nullable LootEnvironment environment) {
+        var branches = effectiveBranches(rule, table);
+        return branches.stream().filter(indexed -> {
+            var branch = indexed.branch();
+            for (var requirement : branch.requirements()) {
+                if (host != null && host.test(requirement).impossible()) return false;
+                if (requirement instanceof ContextRequirement.RequiresEquipment(var equipment)
+                        && Boolean.FALSE.equals(profile.conditionOutcome(equipment.condition(rule.id()).identity()))) {
+                    return false;
+                }
+            }
+            for (var prerequisite : branch.prerequisites()) {
+                if (prerequisite.source() != null && environment == null) continue;
+                Boolean outcome = prerequisite.source() == null ? null : environment.outcome(prerequisite.source());
+                if (outcome == null) outcome = profile.conditionOutcome(prerequisite.identity());
+                if (Boolean.FALSE.equals(outcome)) return false;
+            }
+            return environment == null || !environment.excludes(indexed.conditions(), sources.predicateReferences());
+        }).toList();
+    }
+
+    LootRuleCapture.RuleDependencies dependencies(LootModifierRule rule) {
+        return capture.dependencies(rule);
+    }
+
+    boolean requiresToken(LootItemCondition condition) {
+        return authority.requiresToken(condition);
+    }
+
+    /** 只有试抽进入平台完整调度时才需要核验原生有序链。 */
+    public @Nullable LootCacheDigest nativeChain(Predicate<ResourceLocation> allowed) {
+        return capture.nativeChain(allowed);
     }
 
     private List<EffectiveBranch> resolveBranches(LootModifierRule rule, ResourceLocation table) {

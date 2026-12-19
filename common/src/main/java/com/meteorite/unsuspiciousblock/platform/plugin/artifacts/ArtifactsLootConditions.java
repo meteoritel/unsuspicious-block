@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken.Usage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
 import com.mojang.serialization.DynamicOps;
@@ -25,6 +26,8 @@ public final class ArtifactsLootConditions {
     public static final String CONFIG_CHANCE = "config_value_chance";
     public static final String RARITY_CHANCE = "artifact_rarity_adjusted_chance";
     public static final String APRIL_FOOLS = "is_april_fools";
+    /** 原始配置与日期只触发重读，实际门槛已由 ExactChance 完整表达。 */
+    public static final Usage STATE_USAGE = Usage.REFRESH_ONLY;
 
     private static final String BOOLEAN_PREFIX = "config_value/";
     private static final String CHANCE_PREFIX = "config_chance/";
@@ -59,7 +62,7 @@ public final class ArtifactsLootConditions {
         };
     }
 
-    /** 读取已观测依赖的当前状态。令牌使用配置原值，便于失效和跨重启复用。 */
+    /** 按配置原值或当天开关核对已观测依赖，变化时重新绑定门槛。 */
     public static @Nullable DynamicStateToken currentState(DynamicStateToken captured) {
         String key = captured.key();
         if (key.equals(APRIL_FOOLS)) {

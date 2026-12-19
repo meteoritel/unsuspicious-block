@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture.RuleDependencies;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
@@ -31,12 +33,14 @@ import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** 以 NeoForge 当前调度顺序向目录发布按表激活的领域规则。 */
 public final class NeoForgeLootPipeline {
@@ -136,6 +140,7 @@ public final class NeoForgeLootPipeline {
         private final Set<PhaseSlot> configurationSlots = new LinkedHashSet<>();
         private final Set<PhaseSlot> dynamicSlots = new LinkedHashSet<>();
         private final Set<ResourceLocation> tracked = new LinkedHashSet<>();
+        private final Map<LootModifierRule, RuleDependencies> semantic = new IdentityHashMap<>();
         private long checkedConfigRevision;
         private volatile List<LootModifierRule> published = List.of();
         private volatile List<SlotSnapshot> inspected = List.of();
@@ -269,11 +274,50 @@ public final class NeoForgeLootPipeline {
             return new LootRuleCapture.Stats(slots.size(), compiled, slots.size() - compiled);
         }
 
+        @Override
+        public RuleDependencies dependencies(LootModifierRule rule) {
+            var dependencies = semantic.get(rule);
+            return dependencies == null ? LootRuleCapture.Provider.super.dependencies(rule) : dependencies;
+        }
+
+        @Override
+        public @Nullable LootCacheDigest nativeChain(Predicate<ResourceLocation> allowed) {
+            // 原生 FULL 绕过建模分支，必须核验全部槽位。
+            var chain = new ArrayList<LootCacheDigest>(slots.size());
+            for (var slot : slots) {
+                var resolved = slot.resolved;
+                if (!allowed.test(slot.slot.id()) || resolved == null) return null;
+                var rule = resolved.rule();
+                var domain = rule.domain();
+                var codec = resolved.snapshot().codecDigest();
+                var ownerVersion = ModVersionRange.installed(rule.owner());
+                var instanceVersion = ModVersionRange.installed(rule.id().getNamespace());
+                if (!domain.cacheable() || codec == null || codec.isBlank()
+                        || ownerVersion == null || instanceVersion == null) return null;
+                chain.add(LootCacheDigest.of(out -> {
+                    out.text(rule.id().toString());
+                    out.text(rule.owner());
+                    out.text(ownerVersion);
+                    out.text(instanceVersion);
+                    out.text(domain.provenance().semanticVersion());
+                    out.text(codec);
+                    out.integer(domain.stateTokens().size());
+                    for (var token : domain.stateTokens()) {
+                        out.text(token.namespace());
+                        out.text(token.key());
+                        out.text(token.digest());
+                    }
+                }));
+            }
+            return LootCacheDigest.of(out -> chain.forEach(out::digest));
+        }
+
         private void publish() {
             var rules = new ArrayList<LootModifierRule>();
             var snapshots = new ArrayList<SlotSnapshot>();
             for (var slot : slots) {
                 if (slot.resolved == null) continue;
+                semantic.put(slot.resolved.rule(), slot.resolved.semantic());
                 rules.add(slot.resolved.rule());
                 snapshots.add(slot.resolved.snapshot());
             }

@@ -115,13 +115,7 @@ final class BlackboxLootProbe {
             steps.put(rule.id(), step);
         }
         var compiled = new LinkedHashMap<Region, Replay>();
-        for (var solution : solutions.values()) {
-            for (var distribution : solution.distributions()) {
-                reads.include(distribution.region().dependencies());
-            }
-        }
         for (var region : programs.stream().sorted(Comparator.comparing(Region::stableKey)).toList()) {
-            reads.include(region.dependencies());
             var program = region.program();
             var sampler = LootProgramSampler.forProbe(program, stack -> stack.isItemEnabled(features),
                     request.catalogView(), batchSeed);
@@ -135,11 +129,13 @@ final class BlackboxLootProbe {
         for (int biome = 0; biome < target.replayBiomes().size(); biome++) {
             var id = target.replayBiomes().get(biome).unwrapKey().orElseThrow().location();
             var matches = inDimension.stream().filter(entry -> entry.getKey().matches(Axis.BIOME, id))
-                    .map(Map.Entry::getValue).toList();
+                    .toList();
             if (matches.isEmpty()) missingLayer = true;
             for (int region = 0; region < matches.size(); region++) {
                 var stratum = new Stratum(id, region);
-                var replay = matches.get(region);
+                var match = matches.get(region);
+                reads.include(match.getKey().dependencies());
+                var replay = match.getValue();
                 scenarios.add(new Scenario(stratum, biome, replay));
                 histograms.put(stratum, factors(replay, id, solutions));
             }
@@ -165,7 +161,7 @@ final class BlackboxLootProbe {
                     if (solution == null) continue;
                     var candidates = new HashSet<LootResultSignature>();
                     var events = solution.factors(replay.environment(), target.key().dimension().location(), biome,
-                            step.owner, filtered, candidates);
+                            step.owner, filtered, candidates, reads);
                     for (var signature : candidates) confirmation.discover(signature, key.tableId());
                     if (!events.isEmpty()) factors.put(new Call(modifier.id(), key), events);
                 }

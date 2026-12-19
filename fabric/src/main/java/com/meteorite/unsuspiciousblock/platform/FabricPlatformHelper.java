@@ -94,7 +94,7 @@ public class FabricPlatformHelper implements IPlatformHelper {
             return semantic;
         },
                 () -> states.stream().anyMatch(state -> !state.equals(ArtifactsLootConditions.currentState(state))),
-                ignored -> captureArtifactStates(rules));
+                ignored -> captureArtifactStates(rules), ArtifactsLootConditions.STATE_USAGE);
     }
 
     private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {

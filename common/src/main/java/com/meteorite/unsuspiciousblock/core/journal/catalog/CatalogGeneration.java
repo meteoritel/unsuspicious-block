@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet.Tab
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
@@ -105,7 +104,6 @@ public final class CatalogGeneration {
     private final NormalizedRulePool rulePool;
     private final Map<LootInvocationAddress, LinkedHashMap<MeasurementKey, CachedMeasurement>> measurements = new HashMap<>();
     private final LinkedHashMap<ProbeScenario, BlackboxLootEvidence> blackboxEvidence = new LinkedHashMap<>(16, 0.75F, true);
-    private final Map<ResourceLocation, LootCacheDigest> probeTableDigests = new HashMap<>();
     private final Map<UUID, SyncedPosition> syncedPositions = new HashMap<>();
     private final Map<ResourceLocation, Optional<String>> observationStructures = new HashMap<>();
     private final Map<UUID, ObservationWatch> observationWatches = new HashMap<>();
@@ -636,22 +634,16 @@ public final class CatalogGeneration {
         return evidence;
     }
 
-    private BlackboxProbeFingerprint.Inputs probeInputs(SimulationRequest request) {
-        var digest = probeTableDigests.computeIfAbsent(request.tableId(), table ->
-                BlackboxProbeFingerprint.tableDigest(table, session.referenceGraph(), session.sourceSnapshot()));
-        return BlackboxProbeFingerprint.capture(request, digest);
-    }
-
     @Nullable BlackboxLootEvidence blackboxEvidence(MinecraftServer server, SimulationRequest request) {
-        var target = request.probe();
-        if (target == null) {
+        var replay = request.replay();
+        if (replay == null) {
             return null;
         }
         var remembered = rememberedProbe(request);
-        if (remembered != null || target.livePosition() || request.enchantments().requestScoped()) {
+        if (remembered != null || replay.key() == null) {
             return remembered;
         }
-        var evidence = BlackboxLootData.get(server).lookup(probeInputs(request));
+        var evidence = BlackboxLootData.get(server).lookup(replay.key());
         if (evidence == null) {
             return null;
         }
@@ -665,7 +657,7 @@ public final class CatalogGeneration {
     }
 
     void recordBlackboxEvidence(MinecraftServer server, SimulationRequest request, BlackboxLootEvidence evidence) {
-        if (!evidence.batch().reusable()) {
+        if (request.replay() == null || !evidence.batch().reusable()) {
             return;
         }
 
@@ -674,9 +666,8 @@ public final class CatalogGeneration {
             return;
         }
         rememberBlackboxEvidence(scenario, evidence);
-        if (scenario.site().syncedPosition() == null && !scenario.enchantments().requestScoped()
-                && evidence.batch().persistable()) {
-            BlackboxLootData.get(server).put(probeInputs(request), evidence);
+        if (request.replay().key() != null && evidence.batch().persistable()) {
+            BlackboxLootData.get(server).put(request.replay().key(), evidence);
         }
     }
 
@@ -690,7 +681,7 @@ public final class CatalogGeneration {
     private Set<ProbeScenario> invalidateBlackboxEvidence(ResourceLocation modifier) {
         var affected = new HashSet<ProbeScenario>();
         blackboxEvidence.entrySet().removeIf(entry -> {
-            if (!entry.getValue().modifiers().contains(modifier)) return false;
+            if (!entry.getValue().dependencies().nativeFull() && !entry.getValue().modifiers().contains(modifier)) return false;
             affected.add(entry.getKey());
             return true;
         });

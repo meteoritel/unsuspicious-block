@@ -49,7 +49,8 @@ public final class ChildProbabilityMath {
     record Solution(List<Distribution> distributions) {
         /** 跨表区域编号彼此独立，按事实交集配对。子表更细的分区取包络。 */
         Map<String, Range> factors(LootEnvironment parent, ResourceLocation dimension, ResourceLocation biome,
-                                   String owner, Set<ResourceLocation> filtered, Set<LootResultSignature> candidates) {
+                                   String owner, Set<ResourceLocation> filtered, Set<LootResultSignature> candidates,
+                                   BlackboxLootTrial.Access reads) {
             var factors = new HashMap<String, Range>();
             boolean groupFiltered = false;
             for (var distribution : distributions) {
@@ -57,6 +58,7 @@ public final class ChildProbabilityMath {
                 if (!region.matches(ExclusiveScenarioGroup.Axis.DIMENSION, dimension)
                         || !region.matches(ExclusiveScenarioGroup.Axis.BIOME, biome)
                         || !parent.overlaps(region.environment())) continue;
+                reads.include(region.dependencies());
                 var excluded = distribution.excluded();
                 factors.merge(GROUP + owner, Range.of(distribution.nonEmpty(), excluded), Range::envelope);
                 for (var item : distribution.items().entrySet()) {

@@ -68,6 +68,7 @@ public final class BlackboxLootData {
         var current = slot.read();
         for (var reads : current.reads().getOrDefault(inputs.table(), Set.of())) {
             var fingerprint = inputs.fingerprint(reads);
+            if (fingerprint == null) continue;
             var entry = current.entries().get(fingerprint);
             if (entry == null) {
                 continue;
@@ -88,6 +89,7 @@ public final class BlackboxLootData {
     /** 按该批次实际读取的输入保存证据，普通写入由存档节拍提交。 */
     public void put(Inputs inputs, BlackboxLootEvidence evidence) {
         var fingerprint = inputs.fingerprint(evidence.dependencies());
+        if (fingerprint == null) return;
         var slot = area.slots().get(bucket(inputs.table()));
         var current = slot.read();
         var body = encode(evidence);
@@ -117,7 +119,7 @@ public final class BlackboxLootData {
             var updated = new LinkedHashMap<>(slot.read().entries());
             boolean removed = updated.values().removeIf(entry -> {
                 var evidence = entry.evidence();
-                return evidence == null || evidence.modifiers().contains(modifier);
+                return evidence == null || entry.reads.nativeFull() || evidence.modifiers().contains(modifier);
             });
             if (removed) {
                 slot.replace(updated.isEmpty() ? EMPTY : new Bucket(Map.copyOf(updated)));
