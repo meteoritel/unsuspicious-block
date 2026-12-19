@@ -23,6 +23,7 @@ import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.keybind.ModKeyBindings;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.DetailStatus;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
@@ -1004,7 +1005,14 @@ public class ArchaeologyJournalScreen extends UiScreen {
                         .append(Component.translatable(tooltipBase + ".sort").withStyle(TooltipBuilder.BODY)),
                 Component.empty()));
         lines.addAll(CatalogToolbar.searchHelp());
-        lines.add(Component.translatable(tooltipBase + ".lookup").withStyle(TooltipBuilder.LABEL));
+        Component lookupBody = ModKeyBindings.JOURNAL_OPEN.isUnbound()
+                ? Component.translatable(tooltipBase + ".lookup.unbound").withStyle(TooltipBuilder.BODY)
+                : Component.translatable(tooltipBase + ".lookup",
+                        ModKeyBindings.JOURNAL_OPEN.getTranslatedKeyMessage().copy().withStyle(TooltipBuilder.ACCENT))
+                        .withStyle(TooltipBuilder.BODY);
+        lines.add(Component.translatable(tooltipBase + ".lookup.label").withStyle(TooltipBuilder.ACCENT)
+                .append(separator.copy())
+                .append(lookupBody));
         lines.add(Component.translatable(tooltipBase + ".wiki").withStyle(TooltipBuilder.HINT));
         return lines;
     }

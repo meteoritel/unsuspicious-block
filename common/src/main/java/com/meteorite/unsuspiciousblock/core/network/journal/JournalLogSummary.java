@@ -8,6 +8,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** 日志摘要的线路形态，表元数据和欢迎页预览可独立于历史展示。 */
@@ -40,11 +41,30 @@ public final class JournalLogSummary {
     }
 
     /** 全局数据随摘要和日志事务一起提交。 */
-    public record Totals(int limit, int count, int noted, long archaeology, long containers, @Nullable Preview latest) {
-        public static final Totals EMPTY = new Totals(0, 0, 0, 0, 0, null);
+    public record Totals(int limit, int count, int noted, Map<ResourceLocation, Long> sourceCounts,
+                         @Nullable Preview latest) {
+        public static final Totals EMPTY = new Totals(0, 0, 0, Map.of(), null);
+
+        public Totals {
+            sourceCounts = copyPositiveCounts(sourceCounts);
+        }
+
+        /** 返回指定来源的累计次数；未知来源返回 0。 */
+        public long sourceCount(@Nullable LootSourceType source) {
+            return source == null ? 0L : sourceCount(source.id());
+        }
+
+        /** 返回指定来源 ID 的累计次数；未记录返回 0。 */
+        public long sourceCount(ResourceLocation sourceId) {
+            return sourceCounts.getOrDefault(sourceId, 0L);
+        }
     }
 
-    record Projection(Table summary, long archaeology, long containers, @Nullable ExcavationLogEntry latestRoot) {}
+    record Projection(Table summary, Map<ResourceLocation, Long> sourceCounts, @Nullable ExcavationLogEntry latestRoot) {
+        Projection {
+            sourceCounts = copyPositiveCounts(sourceCounts);
+        }
+    }
 
     static Projection project(ResourceLocation tableId, TableLogHistory history) {
         GameTimestamp latest = null;
@@ -59,23 +79,21 @@ public final class JournalLogSummary {
         }
         Table summary = new Table(history.getFirstUnlockedGameTime(), history.getFirstUnlockedDayTime(),
                 history.getFirstUnlockLootSource(), latest, history.getTotalEntryCount(), noted, history.getRetentionLimit());
-        return new Projection(summary, history.getLifetimeEntryCount(LootSourceType.ARCHAEOLOGY),
-                history.getLifetimeEntryCount(LootSourceType.LOOT_CONTAINER), latestRoot);
+        return new Projection(summary, history.getLifetimeSourceCounts(), latestRoot);
     }
 
     static Totals totals(Map<ResourceLocation, Projection> tables, int limit) {
         long count = 0;
         long noted = 0;
-        long archaeology = 0;
-        long containers = 0;
+        Map<ResourceLocation, Long> sourceCounts = new LinkedHashMap<>();
         ResourceLocation latestTable = null;
         ExcavationLogEntry latest = null;
         for (Map.Entry<ResourceLocation, Projection> table : tables.entrySet()) {
             Projection projection = table.getValue();
             count += projection.summary().count();
             noted += projection.summary().noted();
-            archaeology += Math.min(Long.MAX_VALUE - archaeology, projection.archaeology());
-            containers += Math.min(Long.MAX_VALUE - containers, projection.containers());
+            projection.sourceCounts().forEach((sourceId, value) -> sourceCounts.merge(
+                    sourceId, value, (current, add) -> current >= Long.MAX_VALUE - add ? Long.MAX_VALUE : current + add));
             if (projection.latestRoot() != null && (latest == null || RECENCY.compare(projection.latestRoot(), latest) > 0)) {
                 latest = projection.latestRoot();
                 latestTable = table.getKey();
@@ -84,6 +102,14 @@ public final class JournalLogSummary {
         Preview preview = latest == null ? null : new Preview(latestTable, latest.lastUpdated(),
                 latest.actualLoot().isEmpty() ? latest.expectedLoot() : latest.actualLoot());
         return new Totals(limit, (int) Math.min(Integer.MAX_VALUE, count), (int) Math.min(Integer.MAX_VALUE, noted),
-                archaeology, containers, preview);
+                sourceCounts, preview);
+    }
+
+    private static Map<ResourceLocation, Long> copyPositiveCounts(Map<ResourceLocation, Long> counts) {
+        var positive = new LinkedHashMap<ResourceLocation, Long>();
+        counts.forEach((id, value) -> {
+            if (id != null && value != null && value > 0L) positive.put(id, value);
+        });
+        return Map.copyOf(positive);
     }
 }

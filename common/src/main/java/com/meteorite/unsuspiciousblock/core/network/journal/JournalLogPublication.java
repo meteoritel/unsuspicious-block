@@ -84,7 +84,7 @@ public final class JournalLogPublication {
                 scope = clear;
                 if (clear == ClearHistories.ALL_TABLES) summaries.clear();
                 else summaries.replaceAll((key, table) -> new JournalLogSummary.Projection(
-                        table.summary().emptyEntries(), table.archaeology(), table.containers(), null));
+                        table.summary().emptyEntries(), table.sourceCounts(), null));
             }
         }
         sendChange(scope, id, detail);

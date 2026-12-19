@@ -256,15 +256,9 @@ public final class ArchaeologyJournalLogState {
             return this.entries.size();
         }
 
-        public long getLifetimeEntryCount() {
-            return this.lifetimeEntryCount;
-        }
-
-        public long getLifetimeEntryCount(@Nullable LootSourceType source) {
-            if (source == null) {
-                return 0L;
-            }
-            return this.lifetimeSourceCounts.getOrDefault(source.id(), 0L);
+        /** 返回各战利品来源的只读生命周期累计次数映射。 */
+        public Map<ResourceLocation, Long> getLifetimeSourceCounts() {
+            return Collections.unmodifiableMap(this.lifetimeSourceCounts);
         }
 
         public int getRetentionLimit() {

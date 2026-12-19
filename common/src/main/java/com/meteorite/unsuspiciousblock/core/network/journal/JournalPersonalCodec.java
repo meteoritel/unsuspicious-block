@@ -223,8 +223,12 @@ public final class JournalPersonalCodec {
         buf.writeVarInt(totals.limit());
         buf.writeVarInt(totals.count());
         buf.writeVarInt(totals.noted());
-        buf.writeVarLong(totals.archaeology());
-        buf.writeVarLong(totals.containers());
+        var sourceCounts = totals.sourceCounts();
+        buf.writeVarInt(sourceCounts.size());
+        sourceCounts.forEach((sourceId, count) -> {
+            buf.writeResourceLocation(sourceId);
+            buf.writeVarLong(count);
+        });
         optional(buf, totals.latest(), (out, preview) -> {
             out.writeResourceLocation(preview.tableId());
             writeTime(out, preview.updated());
@@ -233,10 +237,22 @@ public final class JournalPersonalCodec {
     }
 
     private static Totals readTotals(FriendlyByteBuf buf) {
-        var totals = new Totals(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarLong(), buf.readVarLong(),
-                buf.readNullable(in -> new Preview(in.readResourceLocation(), readTime(in), readLoot(in))));
-        if (totals.limit() < 1 || totals.noted() < 0 || totals.noted() > totals.count()
-                || totals.archaeology() < 0 || totals.containers() < 0) throw new DecoderException("Invalid log totals");
+        int limit = buf.readVarInt();
+        int count = buf.readVarInt();
+        int noted = buf.readVarInt();
+        var sourceCounts = new LinkedHashMap<ResourceLocation, Long>();
+        for (int i = size(buf); i > 0; i--) {
+            ResourceLocation sourceId = buf.readResourceLocation();
+            long sourceCount = buf.readVarLong();
+            if (sourceCount <= 0L || sourceCounts.put(sourceId, sourceCount) != null) {
+                throw new DecoderException("Invalid log source count");
+            }
+        }
+        Preview latest = buf.readNullable(in -> new Preview(in.readResourceLocation(), readTime(in), readLoot(in)));
+        var totals = new Totals(limit, count, noted, sourceCounts, latest);
+        if (totals.limit() < 1 || totals.noted() < 0 || totals.noted() > totals.count()) {
+            throw new DecoderException("Invalid log totals");
+        }
         return totals;
     }
 
