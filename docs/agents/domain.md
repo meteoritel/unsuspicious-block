@@ -33,3 +33,4 @@ Issue 标题、重构建议、问题假设及其他输出中的领域概念，�
 - [0008 核心求值引擎保持通用中立，平台层保留公开只读 SPI 与三层来源裁决](../adr/0008-isolated-readonly-spi-for-major-mods.md)
 - [0009 第三方战利品注入解析采用深模块边界、按需惰性编码与单现役规范声明](../adr/0009-third-party-loot-parsing-architecture-boundaries.md)
 - [0010 未建模修改器不推导最坏情况区间，统一以参考基线与黑箱试抽为准](../adr/0010-no-worst-case-intervals-for-unmodeled-modifiers.md)
+- [0011 缓存键按用途只绑定最小语义身份，严禁写入随 JVM 变化的运行时语义](../adr/0011-minimal-semantic-cache-keys.md)

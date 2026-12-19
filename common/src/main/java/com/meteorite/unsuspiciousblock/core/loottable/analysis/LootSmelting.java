@@ -75,6 +75,11 @@ public final class LootSmelting {
 
     /** 按输入物品读取冻结后的结论，空栈候选表示输入原样保留。 */
     public record Matches(Map<Item, Match> first, List<Match> conditional) {
+        /** 确定匹配的最大单位产量，供抽样预算及其缓存键共用。 */
+        public int maxYield() {
+            return first.values().stream().mapToInt(match -> yieldPerInput(match.result())).reduce(1, Math::max);
+        }
+
         public List<ItemStack> results(Item item) {
             var match = first.get(item);
             var fallback = match == null ? ItemStack.EMPTY : match.result();

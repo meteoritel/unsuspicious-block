@@ -102,6 +102,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -189,6 +190,8 @@ final class LootNativeFunctions {
             var input = encode(SetItemFunction.CODEC.codec(), setter);
             if (input instanceof CompoundTag fields && fields.contains("item", Tag.TAG_STRING)) {
                 var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(fields.getString("item")));
+                // 此原生函数不读取 LootContext。
+                //noinspection DataFlowIssue
                 return transform(gate, stack -> setter.run(stack, null)).withInput(input)
                         .withEffect(StackEffect.NONE.withTransfer(item));
             }
@@ -196,6 +199,8 @@ final class LootNativeFunctions {
         }
         if (type == SetContainerLootTable.class) {
             var setter = (SetContainerLootTable) function;
+            // 此原生函数不读取 LootContext。
+            //noinspection DataFlowIssue
             return transform(gate, stack -> setter.run(stack, null))
                     .withInput(encode(SetContainerLootTable.CODEC.codec(), setter))
                     .withEffect(StackEffect.replace(DataComponents.CONTAINER_LOOT));
@@ -255,8 +260,10 @@ final class LootNativeFunctions {
             if (!(input instanceof CompoundTag fields)) return LootProgram.Function.uncertain(gate, null);
             var ids = fields.getCompound("toggles").getAllKeys();
             Set<DataComponentType<?>> components = ids.stream()
-                    .map(id -> BuiltInRegistries.DATA_COMPONENT_TYPE.get(ResourceLocation.parse(id)))
+                    .map(id -> Objects.requireNonNull(BuiltInRegistries.DATA_COMPONENT_TYPE.get(ResourceLocation.parse(id))))
                     .collect(Collectors.toUnmodifiableSet());
+            // 此原生函数不读取 LootContext。
+            //noinspection DataFlowIssue
             return transform(gate, stack -> toggles.run(stack, null))
                     .withEffect(new StackEffect(components, components, Set.of()))
                     .withInput(input);
@@ -270,6 +277,8 @@ final class LootNativeFunctions {
         }
         if (type == SetCustomDataFunction.class) {
             var setter = (SetCustomDataFunction) function;
+            // 此原生函数不读取 LootContext。
+            //noinspection DataFlowIssue
             return transform(gate, stack -> setter.run(stack, null))
                     .withEffect(StackEffect.update(DataComponents.CUSTOM_DATA))
                     .withInput(encode(SetCustomDataFunction.CODEC.codec(), setter));
@@ -287,6 +296,8 @@ final class LootNativeFunctions {
         if (type == SetPotionFunction.class) {
             var setter = (SetPotionFunction) function;
             var potion = setter.potion;
+            // 此原生函数不读取 LootContext。
+            //noinspection DataFlowIssue
             var transform = transform(gate, stack -> setter.run(stack, null))
                     .withEffect(StackEffect.update(DataComponents.POTION_CONTENTS));
             var key = potion.unwrapKey().orElse(null);
@@ -327,7 +338,7 @@ final class LootNativeFunctions {
         var input = new CompoundTag();
         input.putString("kind", "context_components");
         var ids = new ListTag();
-        writes.stream().map(BuiltInRegistries.DATA_COMPONENT_TYPE::getKey).sorted()
+        writes.stream().map(component -> Objects.requireNonNull(BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(component))).sorted()
                 .forEach(id -> ids.add(StringTag.valueOf(id.toString())));
         input.put("writes", ids);
         return new LootProgram.Function(gate, UNCHANGED)
@@ -389,6 +400,10 @@ final class LootNativeFunctions {
         var input = new CompoundTag();
         input.putString("kind", multiply ? COUNT_MULTIPLIER : "count");
         input.put("distribution", distributionInput(values));
+        return new LootProgram.Function(gate, bonusOutcomes(values, multiply)).withInput(input);
+    }
+
+    private static List<LootProgram.Outcome> bonusOutcomes(Map<Integer, Double> values, boolean multiply) {
         var outcomes = new ArrayList<LootProgram.Outcome>();
         for (var value : values.entrySet()) {
             int amount = value.getKey();
@@ -406,7 +421,7 @@ final class LootNativeFunctions {
             }
             outcomes.add(new LootProgram.Outcome(value.getValue(), transform, new LootProgram.CountEffect(multiply ? CountOperation.MULTIPLY : CountOperation.ADD, amount)));
         }
-        return new LootProgram.Function(gate, List.copyOf(outcomes)).withInput(input);
+        return List.copyOf(outcomes);
     }
 
     private LootProgram.Function explosionDecay(Gate gate) {
@@ -430,7 +445,7 @@ final class LootNativeFunctions {
         if (!(encoded instanceof CompoundTag fields)) return LootProgram.Function.uncertain(gate, Items.AIR);
         var input = new CompoundTag();
         input.putString("kind", COUNT_LIMIT);
-        input.put("range", fields.get("limit"));
+        input.put("range", Objects.requireNonNull(fields.get("limit")));
         if (fields.contains("limit", Tag.TAG_ANY_NUMERIC)) {
             int count = fields.getInt("limit");
             return new LootProgram.Function(gate, List.of(countLimit(1, count, count))).withInput(input);
@@ -468,25 +483,13 @@ final class LootNativeFunctions {
         if (smelting == null) smelting = LootSmelting.capture(level);
         var captured = smelting;
         if (captured.conditional().isEmpty()) {
-            var outputs = new CompoundTag();
-            int maxYield = 1;
-            for (var entry : captured.first().entrySet()) {
-                var result = entry.getValue().result();
-                Tag encoded = result.isEmpty() ? new CompoundTag() : encode(ItemStack.CODEC, result);
-                if (encoded != null) {
-                    outputs.put(BuiltInRegistries.ITEM.getKey(entry.getKey()).toString(),
-                            LootCodecCanonicalizer.stack(NbtOps.INSTANCE, encoded));
-                }
-                maxYield = Math.max(maxYield, LootSmelting.yieldPerInput(result));
-            }
             var input = new CompoundTag();
             input.putString("kind", SMELTING);
-            input.put("outputs", outputs);
-            input.putInt(SMELTING_YIELD, maxYield);
+            input.putInt(SMELTING_YIELD, captured.maxYield());
             return transform(gate, stack -> {
                 var match = captured.first().get(stack.getItem());
                 return match == null ? stack : smeltStack(stack, match.result());
-            }).withInput(outputs.size() == captured.first().size() ? input : null);
+            }).withInput(input);
         }
 
         return LootProgram.Function.dynamic(gate, 1 + captured.conditional().size(), stack -> {
@@ -586,7 +589,8 @@ final class LootNativeFunctions {
         candidates.putString("kind", "instrument");
         var members = new ListTag();
         for (var instrument : instruments) {
-            members.add(StringTag.valueOf(BuiltInRegistries.INSTRUMENT.getKey(instrument.value()).toString()));
+            members.add(StringTag.valueOf(Objects.requireNonNull(
+                    BuiltInRegistries.INSTRUMENT.getKey(instrument.value())).toString()));
         }
         candidates.put("members", members);
         var outcomes = instruments.stream().map(instrument -> new LootProgram.Outcome(1.0 / instruments.size(), stack -> {

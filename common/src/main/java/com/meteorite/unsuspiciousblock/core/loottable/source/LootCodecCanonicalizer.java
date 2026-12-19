@@ -28,19 +28,9 @@ public final class LootCodecCanonicalizer {
         return orderedJson(componentPatch(JsonOps.INSTANCE, value), false);
     }
 
-    /** 使用原编码类型规约单个组件，保留独立读取组件时的依赖语义。 */
-    public static <T> T component(DynamicOps<T> ops, String id, T value) {
-        return component(id, new Dynamic<>(ops, value)).getValue();
-    }
-
     /** 组件补丁有明确的类型键，可在原编码类型中保留不透明组件值。 */
     public static <T> T componentPatch(DynamicOps<T> ops, T value) {
         return componentPatch(new Dynamic<>(ops, value)).getValue();
-    }
-
-    /** 保留栈与补丁的外层编码，使配方产物可用于 L1 依赖摘要。 */
-    public static <T> T stack(DynamicOps<T> ops, T value) {
-        return stack(new Dynamic<>(ops, value)).getValue();
     }
 
     private static JsonElement orderedJson(JsonElement value, boolean findComponents) {

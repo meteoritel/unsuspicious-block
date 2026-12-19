@@ -16,7 +16,7 @@ import java.util.function.Supplier;
 
 /** 同一调用和场景下，黑箱证据随生效表内容变化重建。 */
 public record BlackboxProbeFingerprint(ResourceLocation table, LootCacheDigest digest) {
-    static final int FORMAT_VERSION = 13;
+    static final int FORMAT_VERSION = 14;
 
     /** 按本次实际求解的入口和透传子调用冻结输入，不依赖基础测量是否命中。 */
     public static @Nullable Inputs capture(ServerLevel level, SimulationRequest request, List<SimulationRequest> children,
