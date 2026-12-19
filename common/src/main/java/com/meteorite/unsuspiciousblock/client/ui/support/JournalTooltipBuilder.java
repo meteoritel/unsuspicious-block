@@ -65,6 +65,21 @@ public final class JournalTooltipBuilder {
         return AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), false).hasDetails();
     }
 
+    /** 提取平铺展示时归属的去重模组命名空间，统一覆盖获取路径与黑箱类似物品来源。 */
+    public static List<String> flattenedModSources(ItemGridPanel.TooltipData data) {
+        Set<String> sources = new LinkedHashSet<>();
+        for (LootAcquisitionPath path : data.acquisitionPaths()) {
+            String source = path.flattenedModSource();
+            if (source != null) {
+                sources.add(source);
+            }
+        }
+        if (data.signature() != null && data.signature().similarInjectionSource() != null) {
+            sources.add(data.signature().similarInjectionSource());
+        }
+        return sources.stream().sorted().toList();
+    }
+
     /**
      * 构建物品格图标化富文本 Tooltip 规格（含可选标本箱预览图）。
      */
@@ -91,17 +106,12 @@ public final class JournalTooltipBuilder {
             spec.line(Component.translatable(KEY_PREFIX + "target_variant", variant).withStyle(TooltipBuilder.HINT));
         }
         if (data.signature() != null && data.signature().similarInjectionSource() != null) {
-            var source = data.signature().similarInjectionSource();
-            if (!source.equals(data.activeSourceGroup())) {
-                spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
-                        LootReadableFormat.modDisplayName(source)).withStyle(TooltipBuilder.LABEL));
-            }
+            spec.line(Component.translatable(KEY_PREFIX + "item_hint.approximate").withStyle(TooltipBuilder.LABEL));
         }
-        if (Minecraft.getInstance().options.advancedItemTooltips) {
-            if (data.signature() != null && data.signature().similarInjectionSource() != null) {
-                spec.line(Component.literal(data.signature().itemId() + " · " + data.signature().similarInjectionSource())
-                        .withStyle(TooltipBuilder.HINT));
-            }
+        if (Minecraft.getInstance().options.advancedItemTooltips
+                && data.signature() != null && data.signature().similarInjectionSource() != null) {
+            spec.line(Component.literal(data.signature().itemId().toString()).withStyle(TooltipBuilder.HINT));
+            spec.line(Component.literal(data.signature().similarInjectionSource()).withStyle(TooltipBuilder.HINT));
         }
 
         List<Component> details = new ArrayList<>();
@@ -139,16 +149,15 @@ public final class JournalTooltipBuilder {
                     Component.translatable(KEY_PREFIX + "path_hint.luck_bonus_rolls", threshold).withStyle(TooltipBuilder.HINT), 0, false);
         }
 
-        List<String> sources = data.acquisitionPaths().stream().map(LootAcquisitionPath::flattenedModSource)
-                .filter(source -> source != null && !source.equals(data.activeSourceGroup()))
-                .distinct().sorted().toList();
+        List<String> sources = flattenedModSources(data).stream()
+                .filter(source -> !source.equals(data.activeSourceGroup()))
+                .toList();
         for (String source : sources) {
             spec.iconLine(UiAtlas.TT_MOD,
                     Component.translatable(KEY_PREFIX + "injected_source", LootReadableFormat.modDisplayName(source))
                             .withStyle(TooltipBuilder.ACCENT), 0, false);
         }
-        if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null
-                && (data.signature() == null || data.signature().similarInjectionSource() == null)) {
+        if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null) {
             spec.iconLine(UiAtlas.TT_MOD,
                     Component.translatable(KEY_PREFIX + "injected_loot").withStyle(TooltipBuilder.ACCENT), 0, false);
         }

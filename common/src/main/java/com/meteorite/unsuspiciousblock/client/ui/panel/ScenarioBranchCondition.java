@@ -205,8 +205,7 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         }
         if (canReset) {
             lines.add(threeState ? ScenarioLabel.rightClickResetHint()
-                    : Component.translatable("key.mouse.right").append(" · ")
-                            .append(ScenarioSession.text("scope.reset_default")).withStyle(TooltipBuilder.HINT));
+                    : ScenarioSession.text("scope.right_click_reset_default").copy().withStyle(TooltipBuilder.HINT));
         }
         if (Minecraft.getInstance().options.advancedItemTooltips) {
             lines.add(Component.literal(detail.conditionType().toString()).withStyle(TooltipBuilder.HINT));

@@ -122,10 +122,12 @@ public final class ScenarioLabel {
     public static UiRichTooltipSpec selectionTooltipSpec(SimulationOptions options, SimulationInput input) {
         UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         if (input.environment() == Environment.NATURAL) {
-            Component place = naturalLocationLabel(options, true);
-            Component name = ScenarioControlsView.environmentLabel(Environment.NATURAL);
-            Component location = place == null ? name : joined(List.of(name, place));
-            spec.iconLine(UiAtlas.TT_LOCATION, location.copy().withStyle(TooltipBuilder.BODY), 0, false);
+            spec.iconLine(UiAtlas.TT_LOCATION,
+                    ScenarioControlsView.environmentLabel(Environment.NATURAL).withStyle(TooltipBuilder.BODY), 0, false);
+            int indent = UiAtlas.ICON_SIZE + 3;
+            for (Component place : naturalLocationLines(options, true)) {
+                spec.line(place.copy().withStyle(TooltipBuilder.LABEL), indent, false);
+            }
         }
         for (var group : ScenarioControlsView.activeGroups(options, input)) {
             var option = selectedOption(group, input);
@@ -151,7 +153,7 @@ public final class ScenarioLabel {
             } else {
                 options.controls().mods().forEach((modId, modName) -> {
                     if (input.disabledMods().contains(modId)) {
-                        Component excluded = joined(List.of(modName, ScenarioSession.text("scope.state_excluded")));
+                        Component excluded = ScenarioSession.text("scope.excluded", modName);
                         spec.iconLine(UiAtlas.TT_MOD, excluded.copy().withStyle(TooltipBuilder.LABEL), 0, false);
                     }
                 });
@@ -534,8 +536,16 @@ public final class ScenarioLabel {
      * 格式化表的自然生成地点（维度与生物群系）；未签发或无可读位置信息时返回 {@code null}。
      */
     public static @Nullable Component naturalLocationLabel(SimulationOptions options, boolean compact) {
+        List<Component> lines = naturalLocationLines(options, compact);
+        if (lines.isEmpty()) return null;
+        return lines.size() == 1 ? lines.getFirst()
+                : Component.empty().append(lines.getFirst()).append(Component.literal(" · ")).append(lines.get(1));
+    }
+
+    /** 按维度与群系分行返回表的自然生成地点，供 Tooltip 逐行展示；未签发或无可读位置信息时返回空列表。 */
+    public static List<Component> naturalLocationLines(SimulationOptions options, boolean compact) {
         if (!options.naturalEnvironment()) {
-            return null;
+            return List.of();
         }
         List<ResourceLocation> dimensions = options.worldConstraints().naturalDimensions();
         List<ResourceLocation> biomes = options.worldConstraints().naturalBiomes();
@@ -545,15 +555,16 @@ public final class ScenarioLabel {
         List<Component> biomeNames = biomes.stream()
                 .map(id -> (Component) Component.literal(JournalFormatHelper.formatBiomeName(id)))
                 .toList();
+        List<Component> lines = new ArrayList<>(2);
         Component dimPart = formatLocationNames(dimNames, compact);
+        if (dimPart != null) {
+            lines.add(dimPart);
+        }
         Component biomePart = formatLocationNames(biomeNames, compact);
-        if (dimPart == null) {
-            return biomePart;
+        if (biomePart != null) {
+            lines.add(biomePart);
         }
-        if (biomePart == null) {
-            return dimPart;
-        }
-        return Component.empty().append(dimPart).append(Component.literal(" · ")).append(biomePart);
+        return List.copyOf(lines);
     }
 
     private static @Nullable Component formatLocationNames(List<Component> names, boolean compact) {

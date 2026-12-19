@@ -351,7 +351,7 @@ public final class ScenarioControlsView {
         if (conflict) {
             lines.add(ScenarioSession.text("scope.mod_conflict").copy().withStyle(TooltipBuilder.NEGATIVE));
         } else {
-            lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
+            lines.add(ScenarioSession.text(included ? "scope.state_included" : "scope.state_excluded")
                     .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL));
         }
         if (summary != null) {
@@ -360,6 +360,10 @@ public final class ScenarioControlsView {
                 lines.add(ScenarioSession.text("modifiers.dynamic_mod_hint").copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
             }
             appendRuleDetails(lines, summary, advanced);
+        }
+        if (!conflict) {
+            lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
+                    .copy().withStyle(TooltipBuilder.HINT));
         }
         return List.copyOf(lines);
     }
@@ -660,13 +664,16 @@ public final class ScenarioControlsView {
 
     /** 暗底提示保留自然生成地的完整维度与群系名称。 */
     public static List<Component> environmentTooltip(SimulationOptions options, Environment environment) {
-        Component place = environment == Environment.NATURAL ? ScenarioLabel.naturalLocationLabel(options, false) : null;
+        List<Component> places = environment == Environment.NATURAL
+                ? ScenarioLabel.naturalLocationLines(options, false) : List.of();
         List<Component> lines = new ArrayList<>();
-        if (place == null) {
+        if (places.isEmpty()) {
             lines.add(environmentLabel(environment).withStyle(TooltipBuilder.TITLE));
         } else {
-            lines.addAll(ClientTooltipBridge.splitLines(place.copy().withStyle(TooltipBuilder.BODY),
-                    TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+            for (Component place : places) {
+                lines.addAll(ClientTooltipBridge.splitLines(place.copy().withStyle(TooltipBuilder.BODY),
+                        TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+            }
         }
         if (environment == Environment.NATURAL) {
             var hint = ScenarioSession.text("environment.natural_hint").copy().withStyle(TooltipBuilder.HINT);

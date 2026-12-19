@@ -939,7 +939,8 @@ public class JournalViewModel {
                 groups.putIfAbsent(owner, Probability.Witness.INSTANCE);
                 if (!shown.contains(signature)) {
                     var placement = new Placement(false, List.of(GroupKey.source(owner)));
-                    gridItems.add(buildSimilarGridItem(signature, Probability.Witness.INSTANCE, progress, placement, null));
+                    gridItems.add(buildSimilarGridItem(signature, Probability.Witness.INSTANCE, List.of(),
+                            progress, placement, null));
                 }
             }
         }
@@ -1115,7 +1116,8 @@ public class JournalViewModel {
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
             ProgressView progress, @Nullable Probability identityProbability, Placement placement, @Nullable String excludedOwner) {
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), item.probability(), progress, placement, excludedOwner);
+            return buildSimilarGridItem(item.signature(), item.probability(), item.acquisitionPaths(),
+                    progress, placement, excludedOwner);
         }
         boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
         int count = progress.getItemCount(item.signature());
@@ -1129,7 +1131,7 @@ public class JournalViewModel {
         var name = CatalogIndexData.displayName(item.itemId(), item.customName());
         var probability = Probability.unknown(UnknownReason.NOT_SIMULATED);
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), probability, progress, placement, null);
+            return buildSimilarGridItem(item.signature(), probability, List.of(), progress, placement, null);
         }
         boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
         int count = progress.getItemCount(item.signature());
@@ -1139,6 +1141,7 @@ public class JournalViewModel {
     }
 
     private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Probability probability,
+                                                        List<LootAcquisitionPath> acquisitionPaths,
                                                         ProgressView progress, Placement placement, @Nullable String excludedOwner) {
         var itemId = signature.itemId();
         var name = BuiltInRegistries.ITEM.get(itemId).getDescription();
@@ -1147,7 +1150,8 @@ public class JournalViewModel {
         var evidence = probability instanceof Probability.Unknown || probability instanceof Probability.Excluded
                 ? Probability.Witness.INSTANCE : probability;
         return new ItemGridPanel.GridItem(itemId, name, null, evidence, null,
-                placement, count, signature, Focus.of(highlighted), List.of(), true, List.of(), List.of(), null, excludedOwner);
+                placement, count, signature, Focus.of(highlighted), acquisitionPaths, true,
+                List.of(), List.of(), null, excludedOwner);
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

@@ -145,7 +145,7 @@ GUI 内文本提示的新增 / 修改流程见「GUI 内文本规范」的「新
 - **按语义取色**：无损失标注使用 `positive`，提示使用 `hint`，转换标注使用 `accent`；书签 Tab 选中态与悬停态随 `UiTextScheme.PARCHMENT`（`title` / `body`），不使用与羊皮纸反差过大的高饱和黄色；
 - **书页结构色与显式 ARGB**。羊皮纸边框、卡片底纹、分隔线与暖色遮罩由 `JournalPalette` 维护。目录、介绍页与日志详情各自持有 `UiProgressBar` 实例，共用 `JournalPalette` 的进度条样式与完成色。传给 `GuiGraphics.fill` 或文本渲染的整数色值统一使用显式 ARGB（`0xAARRGGBB`）。
 - **暗底界面收拢到 `UiTextScheme.DARK`**：战利品管理等暗色界面统一取 `UiTextScheme.DARK` 语义槽位；
-- **悬停提示**。普通提示走原版 `renderTooltip` 或 `UiPointerHit.withTextTooltip`，笔记富提示由 `JournalRichTooltip` 接入 kit `UiRichTooltip`。暗底提示文字使用 `TooltipBuilder` 的亮色语义常量或白字。底层技术 ID（如条件注册名、子表或标签完整 ID）仅在原版高级提示（`F3+H`）开启时展示。
+- **悬停提示**。普通提示走原版 `renderTooltip` 或 `UiPointerHit.withTextTooltip`，笔记富提示由 `JournalRichTooltip` 接入 kit `UiRichTooltip`。暗底提示文字使用 `TooltipBuilder` 的亮色语义常量或白字。提示内不同信息项应分行、以冒号连接或精简表达，不使用中点（`·`）在同一行拼接多个短语。底层技术 ID（如条件注册名、子表或标签完整 ID）仅在原版高级提示（`F3+H`）开启时展示。
 - lang 值一律纯文本、样式由代码控制（同「本地化键命名规则」的约束）。
 
 ### 8.4 新增 GUI 文本的标准流程

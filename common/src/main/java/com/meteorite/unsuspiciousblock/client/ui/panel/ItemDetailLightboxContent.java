@@ -395,9 +395,9 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                     Component.translatable("screen.unsuspiciousblock.archaeology_journal.removed_by", owner),
                     JournalTextColors.COLLECTION));
         }
-        if (data.signature() != null && data.signature().similarInjectionSource() != null) {
+        for (String source : JournalTooltipBuilder.flattenedModSources(data)) {
             entries.add(new StatEntry(UiAtlas.TT_MOD,
-                    LootReadableFormat.modDisplayName(data.signature().similarInjectionSource()), JournalTextColors.COLLECTION));
+                    LootReadableFormat.modDisplayName(source), JournalTextColors.COLLECTION));
         }
         return entries;
     }

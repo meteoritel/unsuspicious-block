@@ -243,7 +243,7 @@ public final class ScenarioPanel implements UiInputContainer {
 
         if (showMods) {
             var description = new ArrayList<Component>();
-            description.add(text("mods_count", owners.size()).copy().withStyle(TooltipBuilder.TITLE));
+            description.add(text("modifiers.heading").copy().withStyle(TooltipBuilder.TITLE));
             description.add(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
             if (missingSite) description.add(text("modifiers.no_loaded_chunk").copy().withStyle(TooltipBuilder.HINT));
             var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, rowY, modsWidth);
