@@ -73,7 +73,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
 
     /** 将候选投影到本次查阅，保留已建模的终点读数和参考基线。 */
     public SimulationMeasurement apply(SimulationMeasurement base) {
-        if (batch.draws() == 0 || batch.status() == Status.UNCHANGED) return base;
+        if (batch.draws() == 0) return base;
 
         var items = new LinkedHashMap<>(base.itemProbabilities());
         var groups = new LinkedHashMap<>(base.groupProbabilities());
@@ -120,15 +120,25 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
         if (model instanceof Probability.Unknown(var reason)) {
             var composite = children.readings().get(key);
             if (composite != null) return composite;
-            if (reason != UnknownReason.STEP_ONLY && !affected.contains(key)
+            boolean sampledCandidate = reason == UnknownReason.STEP_ONLY
+                    || reason == UnknownReason.UNMODELED_MODIFIER && isBlackboxTarget(key);
+            if (!sampledCandidate && !affected.contains(key)
                     && !key.startsWith(CALL) && !key.startsWith(CHILD)) return model;
         } else {
             if (!affected.contains(key) || !(model instanceof Probability.Baseline)) return model;
         }
         var layers = experiments.get(key);
-        if (layers == null) return model;
+        if (layers == null || layers.isEmpty()) return model;
+        if (model instanceof Probability.Unknown && layers.stream().allMatch(layer -> layer.possible() == 0)) {
+            return Probability.SampleMiss.INSTANCE;
+        }
         var biome = layers.getFirst().biome();
         boolean mixed = layers.stream().anyMatch(layer -> !layer.biome().equals(biome));
         return new Probability.Joint(model, layers, mixed);
+    }
+
+    private static boolean isBlackboxTarget(String key) {
+        if (key.startsWith(GROUP)) return true;
+        return key.startsWith(ITEM) && LootResultSignature.isSimilarInjectionKey(key.substring(ITEM.length()));
     }
 }

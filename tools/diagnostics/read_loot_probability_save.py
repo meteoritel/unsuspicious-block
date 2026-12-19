@@ -102,11 +102,14 @@ class Reader:
             case 4:
                 return f"Unknown reason_id={self.varint()}"
             case 5:
-                return "Excluded"
+                owners = [self.text() for _ in range(self.count(self.varint()))]
+                return f"Excluded owners={owners}"
             case 6:
                 lower = self.number(">d")
                 upper = self.number(">d")
                 return f"Estimated [{lower:g}, {upper:g}]"
+            case 7:
+                return "SampleMiss"
             case kind:
                 raise ValueError(f"未知测量概率类型: {kind}")
 

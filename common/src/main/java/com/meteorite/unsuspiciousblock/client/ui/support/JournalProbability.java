@@ -31,11 +31,11 @@ public final class JournalProbability {
     private static final BigDecimal FULL_PERCENT = BigDecimal.valueOf(100);
     private static final MathContext DENOISE = new MathContext(10, RoundingMode.HALF_UP);
 
-    /** 按卡片数值的上界与下界排序，同为零时抽样零命中排在可证零之前。 */
+    /** 按卡片数值的上界与下界排序；无概率数值的实机发现与抽取未命中排在可证零之前。 */
     public static final Comparator<Probability> ORDER = Comparator
             .comparingDouble(JournalProbability::displayUpper)
             .thenComparingDouble(JournalProbability::displayLower)
-            .thenComparing(value -> value instanceof Probability.Witness)
+            .thenComparing(value -> value.primaryReading() instanceof Probability.Witness)
             .thenComparing(Probability::isZeroHit).reversed();
 
     /** 保留完整证据供详情展开，数值、排序与操作只读取主证据。 */
@@ -59,11 +59,13 @@ public final class JournalProbability {
 
     private static double displayUpper(Probability value) {
         var primary = value.primaryReading();
+        if (primary instanceof Probability.Witness || primary.isZeroHit()) return 0;
         return primary instanceof Probability.Baseline baseline ? baseline.upper() : primary.upperBound();
     }
 
     private static double displayLower(Probability value) {
         var primary = value.primaryReading();
+        if (primary instanceof Probability.Witness || primary.isZeroHit()) return 0;
         return primary instanceof Probability.Baseline baseline ? baseline.lower() : primary.lowerBound();
     }
 
@@ -98,6 +100,7 @@ public final class JournalProbability {
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
+            case Probability.SampleMiss ignored -> text("probability_miss");
             case Probability.Witness ignored -> text("witness");
             case Probability.Unknown(var reason) -> text(switch (reason) {
                 case NOT_SIMULATED -> "probability_waiting";
@@ -111,9 +114,10 @@ public final class JournalProbability {
         };
     }
 
-    /** 是否有可呈现的数值、区间、参考值或样本。 */
+    /** 是否有可呈现的数值、区间、参考值或非零样本。 */
     public static boolean hasNumericValue(Probability probability) {
         if (probability instanceof Probability.Joint joint) return hasNumericValue(joint.primary());
+        if (probability.isZeroHit()) return false;
         return probability.upperBound() >= 0 || probability instanceof Probability.Baseline
                 || probability instanceof Probability.Sampled;
     }
@@ -122,12 +126,13 @@ public final class JournalProbability {
     public static int color(Probability probability) {
         if (!(probability instanceof Probability.Evidence evidence)) return JournalTextColors.PROB_UNKNOWN;
         if (evidence instanceof Probability.Joint joint) return color(joint.primary());
+        if (evidence.isZeroHit()) return JournalTextColors.PROB_UNKNOWN;
         return switch (evidence.level()) {
             case IMPOSSIBLE -> JournalTextColors.PROB_IMPOSSIBLE;
             case EXACT -> evidence instanceof Probability.Baseline ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_DEFAULT;
             case BOUNDED, WITNESSED -> JournalTextColors.PROB_RUNTIME;
             case ESTIMATE -> JournalTextColors.PROB_PROBABILISTIC;
-            case UNKNOWN -> JournalTextColors.PROB_UNKNOWN;
+            case MISSED, UNKNOWN -> JournalTextColors.PROB_UNKNOWN;
         };
     }
 
@@ -140,10 +145,13 @@ public final class JournalProbability {
             case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline)).copy()
                     .withStyle(TooltipBuilder.ACCENT)
                     .withStyle(style -> style.withItalic(baseline.referenceReason() != null));
-            case Probability.Estimated estimated -> card(estimated).copy().withStyle(TooltipBuilder.ACCENT);
+            case Probability.Estimated estimated -> estimated.isZeroHit()
+                    ? card(estimated).copy().withStyle(TooltipBuilder.LABEL)
+                    : card(estimated).copy().withStyle(TooltipBuilder.ACCENT);
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
+            case Probability.SampleMiss ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.Witness witness -> card(witness).copy().withStyle(TooltipBuilder.ACCENT);
             case Probability.Unknown ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.Excluded ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
@@ -210,6 +218,7 @@ public final class JournalProbability {
             }
             case Probability.Sampled sampled -> out.add(new Detail(
                     text(sampled.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
+            case Probability.SampleMiss ignored -> out.add(new Detail(text("probability_miss_hint"), TooltipBuilder.HINT));
             case Probability.Estimated estimated -> out.add(new Detail(
                     text(estimated.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
             case Probability.Witness ignored -> out.add(new Detail(text("witness_hint"), TooltipBuilder.HINT));

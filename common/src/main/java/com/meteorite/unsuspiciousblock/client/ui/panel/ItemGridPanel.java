@@ -45,6 +45,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -195,7 +196,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         var badge = cell.badge();
         if (badge != null) {
             configureHotspot(SOURCE_ACTION + cell.key(), sourceBounds(cell), badge.label(),
-                    () -> focusModifier.accept(badge.owner()));
+                    () -> focusModifier.accept(badge.primaryOwner()));
         }
     }
 
@@ -286,24 +287,41 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     /**
      * 几何、业务身份及内容来自同一个单元投影。
      */
-    private record SourceBadge(@Nullable String owner, @Nullable ConfirmedRemoval removal) {
+    private record SourceBadge(List<String> owners, @Nullable ConfirmedRemoval removal) {
+        private static final String LIST_SEPARATOR_KEY =
+                "screen.unsuspiciousblock.archaeology_journal.function.param.list_separator";
+
         static @Nullable SourceBadge of(GridContent content) {
             return switch (content) {
-                case GridItem item when item.unavailable() -> new SourceBadge(item.sourceOwner(), item.removal());
+                case GridItem item when item.removal() != null ->
+                        new SourceBadge(List.of(item.removal().ownerModId()), item.removal());
+                case GridItem item when item.probability().primaryReading() instanceof Probability.Excluded(var owners) ->
+                        new SourceBadge(owners, null);
                 case GridGroup group when group.unlocked() && group.probability() != null
-                        && group.probability().primaryReading() instanceof Probability.Excluded ->
-                        new SourceBadge(group.id().kind() == GroupKind.SOURCE ? group.id().value() : null, null);
+                        && group.probability().primaryReading() instanceof Probability.Excluded(var owners) -> {
+                    List<String> resolved = !owners.isEmpty() ? owners
+                            : group.id().kind() == GroupKind.SOURCE ? List.of(group.id().value()) : List.of();
+                    yield new SourceBadge(resolved, null);
+                }
                 case ChildTableEntry child when child.unlocked()
-                        && child.probability().primaryReading() instanceof Probability.Excluded ->
-                        new SourceBadge(child.excludedOwner(), null);
+                        && child.probability().primaryReading() instanceof Probability.Excluded(var owners) ->
+                        new SourceBadge(owners, null);
                 default -> null;
             };
         }
 
+        @Nullable String primaryOwner() {
+            return owners.isEmpty() ? null : owners.getFirst();
+        }
+
         Component label() {
-            if (owner == null) return ScenarioSession.text("scope.excluded_overview");
-            var name = LootReadableFormat.modDisplayName(owner);
-            return ScenarioSession.text(removal == null ? "scope.locate_excluded" : "scope.locate_removal", name);
+            if (owners.isEmpty()) return ScenarioSession.text("scope.excluded_overview");
+            Component separator = Component.translatable(LIST_SEPARATOR_KEY);
+            MutableComponent names = LootReadableFormat.modDisplayName(owners.getFirst()).copy();
+            for (int index = 1; index < owners.size(); index++) {
+                names.append(separator).append(LootReadableFormat.modDisplayName(owners.get(index)));
+            }
+            return ScenarioSession.text(removal == null ? "scope.locate_excluded" : "scope.locate_removal", names);
         }
 
         void render(GuiGraphics graphics, UiRect cell) {
@@ -1053,8 +1071,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                   List<ItemStack> previewItems,
                                   boolean luckAffected,
                                   List<PathHint> adjustmentHints, List<LootInvocationRef> calls,
-                                  Map<LootInvocationAddress, Probability> callProbabilities,
-                                  @Nullable String excludedOwner) implements GridContent {
+                                  Map<LootInvocationAddress, Probability> callProbabilities) implements GridContent {
         public ChildTableEntry {
             calls = List.copyOf(calls);
             callProbabilities = Map.copyOf(callProbabilities);
@@ -1113,8 +1130,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                            List<LootAcquisitionPath> acquisitionPaths,
                            boolean injected,
                            List<DeclaredChance> declaredChances,
-                           List<PathHint> adjustmentHints, @Nullable ConfirmedRemoval removal,
-                           @Nullable String excludedOwner) implements Discovery {
+                           List<PathHint> adjustmentHints, @Nullable ConfirmedRemoval removal) implements Discovery {
 
         /** 计算状态与可获得性独立于搜索聚焦。 */
         public Availability availability() {
@@ -1130,10 +1146,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
         private boolean unavailable() {
             return availability() == Availability.EXCLUDED || availability() == Availability.REMOVED;
-        }
-
-        private @Nullable String sourceOwner() {
-            return removal != null ? removal.ownerModId() : excludedOwner;
         }
 
         /** 排序和卡片使用相同的变体口径。 */

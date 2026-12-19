@@ -209,9 +209,10 @@ public final class CatalogGeneration {
     }
 
     ScenarioMeasurementDelta delta(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
-        reading.discoveredSignatures().values().forEach(this::registerTarget);
+        var observed = withObservations(bound, input, reading);
+        observed.discoveredSignatures().values().forEach(this::registerTarget);
         return CatalogDisplayDerivation.delta(bound.staticProjection().table(), bound.planningTable(),
-                bound.constraints(), input, withObservations(bound, reading), status, signaturePreviews.ops());
+                bound.constraints(), input, observed, status, signaturePreviews.ops());
     }
 
     private void registerTarget(LootResultSignature signature) {
@@ -237,7 +238,7 @@ public final class CatalogGeneration {
         return null;
     }
 
-    private SimulationMeasurement withObservations(BoundInvocation bound, SimulationMeasurement reading) {
+    private SimulationMeasurement withObservations(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading) {
         var address = bound.ref().address();
         if (address.kind() != Kind.ENTRY) {
             return reading;
@@ -246,7 +247,16 @@ public final class CatalogGeneration {
         path.add(address.rootTable());
         address.path().forEach(call -> path.add(call.target()));
         var ref = witnessRef(path);
-        return ref != null && address.equals(ref.address()) ? observationStore().apply(path, reading) : reading;
+        if (ref == null || !address.equals(ref.address())) {
+            return reading;
+        }
+        var planning = bound.planningTable();
+        var knownStaticItems = new HashSet<LootResultSignature>(planning.items().size());
+        for (var item : planning.items()) {
+            knownStaticItems.add(item.signature());
+        }
+        return observationStore().apply(path, reading, input.disabledMods(), knownStaticItems,
+                planning.sourceGroups().keySet());
     }
 
     /** 实机账本只携带表路径。同一路径指向多个物理位点时只保留根表见证。 */
@@ -857,7 +867,7 @@ public final class CatalogGeneration {
         }
         var bound = baseline.bound();
         return CatalogDisplayDerivation.derive(bound.planningTable(), bound.constraints(), baseline.input(),
-                withObservations(bound, reading), EvaluationStatus.COMPLETE, signaturePreviews.ops());
+                withObservations(bound, baseline.input(), reading), EvaluationStatus.COMPLETE, signaturePreviews.ops());
     }
 
     /**

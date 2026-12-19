@@ -65,7 +65,7 @@ public final class JournalTooltipBuilder {
         return AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), false).hasDetails();
     }
 
-    /** 提取平铺展示时归属的去重模组命名空间，统一覆盖获取路径与黑箱类似物品来源。 */
+    /** 提取平铺展示时归属的去重模组命名空间，统一覆盖获取路径、黑箱类似物品来源与显式排除归属。 */
     public static List<String> flattenedModSources(ItemGridPanel.TooltipData data) {
         Set<String> sources = new LinkedHashSet<>();
         for (LootAcquisitionPath path : data.acquisitionPaths()) {
@@ -76,6 +76,9 @@ public final class JournalTooltipBuilder {
         }
         if (data.signature() != null && data.signature().similarInjectionSource() != null) {
             sources.add(data.signature().similarInjectionSource());
+        }
+        if (data.probability() != null && data.probability().primaryReading() instanceof Probability.Excluded(var owners)) {
+            sources.addAll(owners);
         }
         return sources.stream().sorted().toList();
     }

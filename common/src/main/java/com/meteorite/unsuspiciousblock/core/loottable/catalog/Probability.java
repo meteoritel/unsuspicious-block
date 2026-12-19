@@ -9,10 +9,10 @@ import java.util.Objects;
 /** 一次完整抽取至少产出一次的概率，以及目录中的条件提示。 */
 public sealed interface Probability {
     /** 证据强度与玩家的预览开关、调整建议正交。 */
-    enum Level { IMPOSSIBLE, EXACT, BOUNDED, ESTIMATE, WITNESSED, UNKNOWN }
+    enum Level { IMPOSSIBLE, EXACT, BOUNDED, ESTIMATE, WITNESSED, MISSED, UNKNOWN }
 
     /** 对应一次事件的求值或观测证据，实机观测只在展示时叠加。 */
-    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Witness, Estimated, Joint, Unknown {
+    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, SampleMiss, Witness, Estimated, Joint, Unknown {
         /** 只有完整终态的严格零值可以标作不可能。 */
         default Level level() {
             return switch (this) {
@@ -24,6 +24,7 @@ public sealed interface Probability {
                 }
                 case Joint joint -> joint.primary().level();
                 case Sampled ignored -> Level.ESTIMATE;
+                case SampleMiss ignored -> Level.MISSED;
                 case Witness ignored -> Level.WITNESSED;
                 case Estimated ignored -> Level.ESTIMATE;
                 case Unknown ignored -> Level.UNKNOWN;
@@ -126,10 +127,10 @@ public sealed interface Probability {
             }
         }
 
-        /** 各环境层取包络，全层未命中保留抽样零值。 */
+        /** 各环境层取包络，全层未命中记为抽取未命中且不记录概率。 */
         public Evidence primary() {
             if (layers.stream().allMatch(layer -> layer.possible() == 0)) {
-                return new Sampled(0, layers.stream().mapToInt(Layer::draws).sum(), null);
+                return SampleMiss.INSTANCE;
             }
             double lower = 1;
             double upper = 0;
@@ -141,7 +142,10 @@ public sealed interface Probability {
         }
     }
 
-    /** 终态存活的真实发现，仅表示见证，独立于概率数值。 */
+    /** 预先可知但条件无法解析、经抽样评估仍未命中的候选，不记录概率数值。 */
+    enum SampleMiss implements Evidence { INSTANCE }
+
+    /** 无法预先得知、黑盒试抽未命中且在实机解析中发现的终态产物，不记录概率数值。 */
     enum Witness implements Evidence { INSTANCE }
 
     /** 将观测所得的条件触发率代入规则后得到的最终概率。 */
@@ -167,8 +171,17 @@ public sealed interface Probability {
         }
     }
 
-    /** 从当前计算口径排除的已知来源，保留在目录中供对照。 */
-    record Excluded() implements Probability {}
+    /** 从当前计算口径排除的已知来源，保留在目录中供对照并记录停用归属。 */
+    record Excluded(List<String> owners) implements Probability {
+        public Excluded {
+            owners = owners.stream()
+                    .filter(Objects::nonNull)
+                    .filter(owner -> !owner.isBlank())
+                    .distinct()
+                    .sorted()
+                    .toList();
+        }
+    }
 
     /** 当前目标无可用数值。 */
     static Unknown unknown(UnknownReason reason) {
@@ -196,6 +209,7 @@ public sealed interface Probability {
             case Exact exact -> exact.fraction();
             case Joint joint -> joint.primary().lowerBound();
             case Sampled sampled -> sampled.fraction();
+            case SampleMiss ignored -> -1;
             case Witness ignored -> -1;
             case Estimated estimated -> estimated.lower();
             case Interval interval -> interval.lower();
@@ -218,7 +232,8 @@ public sealed interface Probability {
 
     /** 当前结果是否来自抽样且未命中。 */
     default boolean isZeroHit() {
-        return this instanceof Joint joint && joint.primary().isZeroHit()
+        return this instanceof SampleMiss
+                || this instanceof Joint joint && joint.primary().isZeroHit()
                 || this instanceof Sampled sampled && sampled.hits() == 0
                 || this instanceof Estimated estimated && estimated.upper() == 0;
     }

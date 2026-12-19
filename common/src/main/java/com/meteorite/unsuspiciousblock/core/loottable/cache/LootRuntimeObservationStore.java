@@ -24,6 +24,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -101,8 +102,11 @@ public final class LootRuntimeObservationStore {
         return added;
     }
 
-    /** 只为缺少数值证据的物品和来源补齐实机发现。 */
-    public SimulationMeasurement apply(List<ResourceLocation> path, SimulationMeasurement base) {
+    /** 只为未停用且无法预先得知的运行期发现补齐实机见证；黑盒已命中的目标保持抽样概率。 */
+    public SimulationMeasurement apply(List<ResourceLocation> path, SimulationMeasurement base,
+                                       Collection<String> disabledMods,
+                                       Set<LootResultSignature> knownStaticItems,
+                                       Set<String> knownStaticGroups) {
         var entry = entries.get(path);
         if (entry == null) {
             return base;
@@ -111,23 +115,45 @@ public final class LootRuntimeObservationStore {
         var groups = new LinkedHashMap<>(base.groupProbabilities());
         var signatures = new LinkedHashMap<>(base.discoveredSignatures());
         var inline = new LinkedHashMap<>(base.discoveredInlineSources());
+        boolean changed = false;
         for (var signature : entry.signatures()) {
             String owner = Objects.requireNonNull(signature.similarInjectionSource());
+            if (disabledMods.contains(owner) || knownStaticItems.contains(signature)) {
+                continue;
+            }
             String key = signature.toStoredKey();
-            signatures.putIfAbsent(key, signature);
+            if (signatures.putIfAbsent(key, signature) == null) {
+                changed = true;
+            }
             if (!base.discoveredChildSources().containsKey(key)) {
                 inline.putIfAbsent(key, List.of(owner));
             }
-            items.merge(key, Probability.Witness.INSTANCE, LootRuntimeObservationStore::fillUnknown);
-            groups.merge(owner, Probability.Witness.INSTANCE, LootRuntimeObservationStore::fillUnknown);
+            var previousItem = items.get(key);
+            var updatedItem = fillUnknown(previousItem);
+            if (!Objects.equals(previousItem, updatedItem)) {
+                items.put(key, updatedItem);
+                changed = true;
+            }
+            if (!knownStaticGroups.contains(owner)) {
+                var previousGroup = groups.get(owner);
+                var updatedGroup = fillUnknown(previousGroup);
+                if (!Objects.equals(previousGroup, updatedGroup)) {
+                    groups.put(owner, updatedGroup);
+                    changed = true;
+                }
+            }
+        }
+        if (!changed) {
+            return base;
         }
         return new SimulationMeasurement(items, base.childProbabilities(), groups, signatures,
                 base.discoveredDirectly(), base.discoveredChildSources(), inline, base.possibleUnlisted(),
                 base.identityProbabilities(), base.callProbabilities(), base.causes(), base.removals(), base.excludedEntries());
     }
 
-    private static Probability.Evidence fillUnknown(Probability.Evidence current, Probability.Evidence witness) {
-        return current.primaryReading() instanceof Probability.Unknown || current.isZeroHit() ? witness : current;
+    private static Probability.Evidence fillUnknown(@Nullable Probability.Evidence current) {
+        return current == null || current.primaryReading() instanceof Probability.Unknown || current.isZeroHit()
+                ? Probability.Witness.INSTANCE : current;
     }
 
     /** 目录发布时按真实入口核对结构，避免跨代次复用旧见证。 */

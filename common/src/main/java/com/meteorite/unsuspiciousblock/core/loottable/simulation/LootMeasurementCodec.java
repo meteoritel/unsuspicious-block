@@ -38,6 +38,7 @@ public final class LootMeasurementCodec {
     private static final int UNKNOWN = 4;
     private static final int EXCLUDED = 5;
     private static final int ESTIMATED = 6;
+    private static final int SAMPLE_MISS = 7;
 
     private LootMeasurementCodec() {}
 
@@ -238,7 +239,11 @@ public final class LootMeasurementCodec {
                 out.writeByte(UNKNOWN);
                 out.writeEnum(reason);
             }
-            case Probability.Excluded ignored -> out.writeByte(EXCLUDED);
+            case Probability.SampleMiss ignored -> out.writeByte(SAMPLE_MISS);
+            case Probability.Excluded(var owners) -> {
+                out.writeByte(EXCLUDED);
+                writeList(out, owners, LootMeasurementCodec::writeText);
+            }
             case Probability.Joint ignored -> throw new IllegalArgumentException("Experiments use the blackbox store");
             case Probability.Witness ignored -> throw new IllegalArgumentException("Runtime observations belong to the observation store");
             case Probability.NeedsCondition ignored -> throw new IllegalArgumentException("Display hints belong to the current catalog");
@@ -257,7 +262,8 @@ public final class LootMeasurementCodec {
             case SAMPLED -> new Probability.Sampled(in.readVarInt(), in.readVarInt(),
                     in.readNullable(buf -> new Probability.Confidence(buf.readDouble(), buf.readDouble())));
             case UNKNOWN -> new Probability.Unknown(in.readEnum(UnknownReason.class));
-            case EXCLUDED -> new Probability.Excluded();
+            case SAMPLE_MISS -> Probability.SampleMiss.INSTANCE;
+            case EXCLUDED -> new Probability.Excluded(readList(in, LootMeasurementCodec::readText));
             default -> throw new DecoderException("Invalid measured probability kind");
         };
     }

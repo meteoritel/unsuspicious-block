@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -53,6 +54,7 @@ public final class CatalogDisplayDerivation {
         var scenario = constraint.buildExecutionScenario(input, scope);
         var discovered = reading.discoveredSignatures();
         var remaining = new LinkedHashMap<>(discovered);
+        boolean candidatesComplete = scope.projectionCoverage().candidatesComplete();
         boolean pathsComplete = scope.projectionCoverage().pathsComplete();
         Map<LootResultSignature, ItemReading> items = new LinkedHashMap<>();
         for (var item : scope.items()) {
@@ -66,22 +68,24 @@ public final class CatalogDisplayDerivation {
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path -> path.active(input.disabledMods())
                             && ScenarioConditionEvaluator.isLuckSatisfied(path.luckGate(), input.params().luck()));
-            boolean inactive = !item.acquisitionPaths().isEmpty() && pathsComplete
-                    && item.acquisitionPaths().stream().noneMatch(path -> path.active(input.disabledMods()))
-                    && (evidence == null || evidence.upperBound() == 0);
-            var hints = item.signature().similarInjectionSource() != null || inactive
-                    || !shouldSuggest(pathsComplete, applicable, evidence)
-                    ? List.<PathHint>of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
+            boolean allPathsDisabled = !item.acquisitionPaths().isEmpty()
+                    && item.acquisitionPaths().stream().noneMatch(path -> path.active(input.disabledMods()));
+            boolean inactive = allPathsDisabled && isInactiveEvidence(evidence, candidatesComplete);
             String owner = item.signature().similarInjectionSource();
             boolean disabled = owner != null && input.disabledMods().contains(owner);
-            var probability = inactive || disabled ? new Probability.Excluded() : display(evidence, hints);
+            var hints = owner != null || inactive
+                    || !shouldSuggest(pathsComplete, applicable, evidence)
+                    ? List.<PathHint>of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
+            var probability = inactive || disabled
+                    ? new Probability.Excluded(disabledOwners(item, input.disabledMods()))
+                    : display(evidence, hints);
             items.put(item.signature(), itemReading(reading, key, probability, hints, null));
         }
         var published = catalog.items().stream().map(ItemDefinition::signature).collect(Collectors.toSet());
         remaining.forEach((key, signature) -> {
             String owner = signature.similarInjectionSource();
             var probability = owner != null && input.disabledMods().contains(owner)
-                    ? new Probability.Excluded() : display(reading.itemProbabilities().get(key), List.of());
+                    ? new Probability.Excluded(List.of(owner)) : display(reading.itemProbabilities().get(key), List.of());
             Discovery discovery = null;
             if (!published.contains(signature)) {
                 var item = LootTableCatalog.buildDiscoveredDefinition(signature, probability,
@@ -113,7 +117,7 @@ public final class CatalogDisplayDerivation {
             }
         }
         CatalogProjection.sourceGroups(List.copyOf(groupedCandidates.values())).keySet().forEach(source ->
-                groups.put(source, input.disabledMods().contains(source) ? new Probability.Excluded()
+                groups.put(source, input.disabledMods().contains(source) ? new Probability.Excluded(List.of(source))
                         : display(reading.groupProbabilities().get(source), List.of())));
         return new ScenarioMeasurementDelta(status, reading.possibleUnlisted() || status == EvaluationStatus.PENDING && scope.possibleUnlisted(),
                 reading.excludedEntries(), false, items, children, groups, new LinkedHashMap<>(reading.identityProbabilities()), reading.causes(), reading.removals());
@@ -218,33 +222,93 @@ public final class CatalogDisplayDerivation {
         return hints.isEmpty() ? Probability.uncovered() : Probability.needsCondition(hints);
     }
 
-    /** 保留停用来源的目录位置，向当前网格投影独占来源的排除状态。 */
+    /** 保留停用来源的目录位置，向当前网格投影独占来源的排除状态与显式停用归属。 */
     private static TableDefinition excludeSources(TableDefinition table, List<ScenarioBranch> branches,
-                                                 Collection<String> disabledMods) {
-        if (disabledMods.isEmpty() || !table.projectionCoverage().pathsComplete()) return table;
-        var excluded = new Probability.Excluded();
+                                                  Collection<String> disabledMods) {
+        if (disabledMods.isEmpty()) return table;
+        boolean candidatesComplete = table.projectionCoverage().candidatesComplete();
         List<ItemDefinition> items = table.items().stream().map(item -> {
+            String similarOwner = item.signature().similarInjectionSource();
+            boolean similarDisabled = similarOwner != null && disabledMods.contains(similarOwner);
             var paths = item.acquisitionPaths();
-            if (paths.isEmpty()) return item;
             var active = paths.stream().filter(path -> path.active(disabledMods)).toList();
-            if (active.size() == paths.size()) return item;
-            return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
-                    active.isEmpty() ? excluded : item.probability(), item.signature(), active, item.origins(),
-                    active.isEmpty() ? List.of() : item.adjustmentHints(), active.isEmpty() ? null : item.removal());
+            var owners = disabledOwners(item, disabledMods);
+            if (similarDisabled) {
+                return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
+                        new Probability.Excluded(owners), item.signature(), List.of(), item.origins(),
+                        List.of(), null);
+            }
+            if (!paths.isEmpty() && active.isEmpty()) {
+                boolean exclude = candidatesComplete
+                        || item.probability().primaryReading() instanceof Probability.Excluded
+                        || item.probability() instanceof Probability.Exact(double chance) && chance == 0;
+                return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
+                        exclude ? new Probability.Excluded(owners) : item.probability(), item.signature(), active,
+                        item.origins(), exclude ? List.of() : item.adjustmentHints(),
+                        exclude ? null : item.removal());
+            }
+            if (active.size() != paths.size()) {
+                return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
+                        item.probability(), item.signature(), active, item.origins(),
+                        item.adjustmentHints(), item.removal());
+            }
+            return item;
         }).toList();
         Map<String, Boolean> activeChildren = new LinkedHashMap<>();
+        Map<String, Set<String>> disabledChildOwners = new LinkedHashMap<>();
         for (ScenarioBranch branch : branches) {
             if (branch.kind().equals("table")) {
-                activeChildren.merge(branch.target(), !disabledMods.contains(branch.sourceKey()), Boolean::logicalOr);
+                boolean disabled = disabledMods.contains(branch.sourceKey());
+                activeChildren.merge(branch.target(), !disabled, Boolean::logicalOr);
+                if (disabled) {
+                    disabledChildOwners.computeIfAbsent(branch.target(), ignored -> new LinkedHashSet<>())
+                            .add(branch.sourceKey());
+                }
             }
         }
-        List<ChildTableProbability> children = table.childTableProbabilities().stream().map(child ->
-                Boolean.FALSE.equals(activeChildren.get(child.tableId().toString()))
-                        ? new ChildTableProbability(child.tableId(), excluded, child.conditions(), List.of()) : child).toList();
+        List<ChildTableProbability> children = table.childTableProbabilities().stream().map(child -> {
+            String key = child.tableId().toString();
+            boolean allDisabled = Boolean.FALSE.equals(activeChildren.get(key));
+            boolean exclude = allDisabled && (candidatesComplete
+                    || child.probability().primaryReading() instanceof Probability.Excluded
+                    || child.probability() instanceof Probability.Exact(double chance) && chance == 0);
+            if (!exclude) return child;
+            var owners = new LinkedHashSet<>(disabledChildOwners.getOrDefault(key, Set.of()));
+            if (child.probability().primaryReading() instanceof Probability.Excluded(var existing)) {
+                owners.addAll(existing);
+            }
+            return new ChildTableProbability(child.tableId(), new Probability.Excluded(List.copyOf(owners)),
+                    child.conditions(), List.of());
+        }).toList();
         Map<String, Probability> groups = new LinkedHashMap<>(table.sourceGroups());
-        groups.replaceAll((source, probability) -> disabledMods.contains(source) ? excluded : probability);
+        groups.replaceAll((source, probability) -> disabledMods.contains(source)
+                ? new Probability.Excluded(List.of(source)) : probability);
         return new TableDefinition(table.id(), table.displayName(), table.type(), items, table.evaluationStatus(),
                 table.childTables(), children, table.projectionCoverage(), table.possibleUnlisted(), groups, table.modifierNotices());
+    }
+
+    private static boolean isInactiveEvidence(@Nullable Probability.Evidence evidence, boolean candidatesComplete) {
+        if (evidence == null) return true;
+        if (evidence instanceof Probability.Exact(double chance) && chance == 0) return true;
+        return candidatesComplete && evidence instanceof Probability.Unknown(var reason)
+                && reason == UnknownReason.NOT_SIMULATED;
+    }
+
+    private static List<String> disabledOwners(ItemDefinition item, Collection<String> disabledMods) {
+        var owners = new LinkedHashSet<String>();
+        if (item.probability().primaryReading() instanceof Probability.Excluded(var existing)) {
+            owners.addAll(existing);
+        }
+        String similar = item.signature().similarInjectionSource();
+        if (similar != null && disabledMods.contains(similar)) {
+            owners.add(similar);
+        }
+        for (var path : item.acquisitionPaths()) {
+            if (!path.active(disabledMods) && path.modifierSource() != null) {
+                owners.add(path.modifierSource());
+            }
+        }
+        return List.copyOf(owners);
     }
 
     private static List<LootAcquisitionPath> discoveredPaths(ItemReading reading) {

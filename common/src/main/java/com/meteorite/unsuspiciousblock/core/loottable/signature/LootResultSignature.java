@@ -89,6 +89,11 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return type == SignatureType.SIMILAR_INJECTION ? data : null;
     }
 
+    /** 判断持久化键是否对应类似注入签名。 */
+    public static boolean isSimilarInjectionKey(String storedKey) {
+        return storedKey.startsWith(STORED_KEY_PREFIX + "|" + SignatureType.SIMILAR_INJECTION.name() + "|");
+    }
+
     /** 公共引用只保留注册名、身份类型和不可逆的组件身份摘要。 */
     public LootResultSignature displayReference() {
         if (type != SignatureType.COMPONENT_EXACT || isDisplayReference()) return this;

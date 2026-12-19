@@ -506,6 +506,8 @@ public final class LootCatalogProbe {
             bounds.put(key, new double[]{probability.lowerBound(), probability.upperBound()});
             evidence.put(key, switch (probability) {
                 case Probability.Sampled sampled -> Map.of("kind", "Sampled", "hits", sampled.hits(), "draws", sampled.draws());
+                case Probability.SampleMiss ignored -> Map.of("kind", "SampleMiss");
+                case Probability.Witness ignored -> Map.of("kind", "Witness");
                 case Probability.Estimated estimated -> Map.of("kind", "Estimated", "lower", estimated.lower(), "upper", estimated.upper());
                 case Probability.Exact ignored -> Map.of("kind", "Exact");
                 case Probability.Interval interval -> Map.of("kind", "Interval", "reason", interval.reason().toString());
@@ -513,6 +515,8 @@ public final class LootCatalogProbe {
                         "reason", baseline.reason().toString(), "estimated", baseline.estimated(), "excludedRules",
                         baseline.excludedRules().stream().map(Object::toString).sorted().toList());
                 case Probability.Unknown unknown -> Map.of("kind", "Unknown", "reason", unknown.reason().toString());
+                case Probability.Excluded(var owners) -> owners.isEmpty() ? Map.of("kind", "Excluded")
+                        : Map.of("kind", "Excluded", "owners", owners);
                 default -> Map.of("kind", "NeedsCondition");
             });
         }

@@ -298,12 +298,22 @@ public final class ArchaeologyJournalServerCatalog {
             logObservationSkip(generation, table, "structure", traceId);
             return;
         }
-        if (!generation.observationStore().record(path, structure, hits)) {
+        var knownStatic = new HashSet<LootResultSignature>();
+        for (var item : bound.planningTable().items()) {
+            knownStatic.add(item.signature());
+        }
+        var unpredicted = new LinkedHashSet<LootResultSignature>();
+        for (var signature : hits) {
+            if (!knownStatic.contains(signature)) {
+                unpredicted.add(signature);
+            }
+        }
+        if (unpredicted.isEmpty() || !generation.observationStore().record(path, structure, unpredicted)) {
             return;
         }
         if (Constants.LOOT_TRACE_ENABLED) {
             Constants.LOG.info("{}Runtime loot witness: trace={} path={} generation={} signatures={}",
-                    Constants.LOG_TAG, traceId, path, generation.generation(), hits);
+                    Constants.LOG_TAG, traceId, path, generation.generation(), unpredicted);
         }
         for (var watcher : generation.watchers(bound).entrySet()) {
             var input = watcher.getValue().input();

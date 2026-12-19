@@ -709,6 +709,7 @@ public final class CatalogStreamCodec {
     private static final int PROB_ESTIMATED = 7;
     private static final int PROB_WITNESS = 8;
     private static final int PROB_JOINT = 9;
+    private static final int PROB_SAMPLE_MISS = 10;
 
     private static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
         switch (probability) {
@@ -731,6 +732,7 @@ public final class CatalogStreamCodec {
                 buf.writeCollection(layers, LootMeasurementCodec::writeLayer);
                 buf.writeBoolean(mixedBiomes);
             }
+            case Probability.SampleMiss ignored -> buf.writeByte(PROB_SAMPLE_MISS);
             case Probability.Witness ignored -> buf.writeByte(PROB_WITNESS);
             case Probability.Sampled sampled -> {
                 buf.writeByte(PROB_SAMPLED);
@@ -764,7 +766,10 @@ public final class CatalogStreamCodec {
                 buf.writeByte(PROB_NEEDS_CONDITION);
                 writePathHints(buf, needsCondition.hints());
             }
-            case Probability.Excluded ignored -> buf.writeByte(PROB_EXCLUDED);
+            case Probability.Excluded(var owners) -> {
+                buf.writeByte(PROB_EXCLUDED);
+                buf.writeCollection(owners, FriendlyByteBuf::writeUtf);
+            }
         }
     }
 
@@ -785,6 +790,7 @@ public final class CatalogStreamCodec {
             case PROB_UNKNOWN -> Probability.unknown(buf.readEnum(UnknownReason.class));
             case PROB_EXACT -> new Probability.Exact(buf.readDouble());
             case PROB_ESTIMATED -> new Probability.Estimated(buf.readDouble(), buf.readDouble());
+            case PROB_SAMPLE_MISS -> Probability.SampleMiss.INSTANCE;
             case PROB_WITNESS -> Probability.Witness.INSTANCE;
             case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt(),
                     buf.readNullable(in -> new Probability.Confidence(in.readDouble(), in.readDouble())));
@@ -802,7 +808,7 @@ public final class CatalogStreamCodec {
                 yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules,
                         buf.readBoolean());
             }
-            case PROB_EXCLUDED -> new Probability.Excluded();
+            case PROB_EXCLUDED -> new Probability.Excluded(readList(buf, FriendlyByteBuf::readUtf));
             default -> throw new IllegalArgumentException("Unknown probability kind: " + kind);
         };
     }

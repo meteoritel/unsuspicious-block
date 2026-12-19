@@ -840,7 +840,7 @@
   "screen.unsuspiciousblock.archaeology_journal.removed_by": "Removed by %s in this setup",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.mod_change": "Affected by another mod",
   "screen.unsuspiciousblock.archaeology_journal.probability_miss": "No hits",
-  "screen.unsuspiciousblock.archaeology_journal.probability_miss_hint": "Not seen here; may still drop",
+  "screen.unsuspiciousblock.archaeology_journal.probability_miss_hint": "Not hit in sampling; chance unavailable",
   "screen.unsuspiciousblock.archaeology_journal.probability_needs_condition": "Unmet",
   "screen.unsuspiciousblock.archaeology_journal.probability_needs_condition_detail": "Missing: ",
   "screen.unsuspiciousblock.archaeology_journal.probability_unresolved_condition": "Uncertain",

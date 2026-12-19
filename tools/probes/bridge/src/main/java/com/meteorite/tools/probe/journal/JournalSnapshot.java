@@ -94,7 +94,10 @@ public final class JournalSnapshot {
         var kind = probability.getClass().getSimpleName();
         return switch (probability) {
             case Probability.Unknown unknown -> Map.of("kind", kind, "reason", unknown.reason().toString());
-            case Probability.Excluded ignored -> Map.of("kind", kind);
+            case Probability.Excluded(var owners) -> owners.isEmpty() ? Map.of("kind", kind)
+                    : Map.of("kind", kind, "owners", owners);
+            case Probability.SampleMiss ignored -> Map.of("kind", kind);
+            case Probability.Witness ignored -> Map.of("kind", kind);
             case Probability.NeedsCondition ignored -> Map.of("kind", kind);
             default -> Map.of("kind", kind, "lower", probability.lowerBound(), "upper", probability.upperBound());
         };

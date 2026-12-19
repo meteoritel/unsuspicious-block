@@ -23,6 +23,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.T
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
@@ -884,7 +885,6 @@ public class JournalViewModel {
                                              @Nullable ProgressView progress, @Nullable LootInvocationCatalog.Descriptor descriptor,
                                              @Nullable ScenarioTableSnapshot snapshot) {
         var measurement = snapshot == null ? null : snapshot.measurement();
-        var excludedOwners = excludedOwners(snapshot);
         ResourceLocation table = summary.id();
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
         List<ItemGridPanel.Discovery> gridItems = new ArrayList<>();
@@ -918,8 +918,7 @@ public class JournalViewModel {
                         continue;
                     }
                     var identityProbability = splitIdentities.contains(item.id()) ? null : identities.get(item.id());
-                    String excludedOwner = excludedOwners.get(item.signature());
-                    gridItems.add(buildDirectGridItem(item, progress, identityProbability, placement, excludedOwner));
+                    gridItems.add(buildDirectGridItem(item, progress, identityProbability, placement));
                 }
             }
         }
@@ -927,7 +926,10 @@ public class JournalViewModel {
         if (definition != null) {
             groups.putAll(definition.sourceGroups());
         }
-        if (progress != null && !progress.collectedSimilarItems().isEmpty()) {
+        boolean fullScope = descriptor == null || descriptor.ref().address().mode().runsModifiers();
+        boolean awaitingMeasurement = measurement == null || measurement.evaluationStatus() != EvaluationStatus.COMPLETE;
+        Set<String> disabledMods = snapshot == null ? Set.of() : Set.copyOf(snapshot.choice().disabledMods());
+        if (fullScope && awaitingMeasurement && progress != null && !progress.collectedSimilarItems().isEmpty()) {
             var shown = new HashSet<LootResultSignature>();
             for (var entry : gridItems) {
                 if (entry instanceof ItemGridPanel.GridItem item) {
@@ -936,12 +938,13 @@ public class JournalViewModel {
             }
             for (var signature : progress.collectedSimilarItems()) {
                 String owner = Objects.requireNonNull(signature.similarInjectionSource());
-                groups.putIfAbsent(owner, Probability.Witness.INSTANCE);
-                if (!shown.contains(signature)) {
-                    var placement = new Placement(false, List.of(GroupKey.source(owner)));
-                    gridItems.add(buildSimilarGridItem(signature, Probability.Witness.INSTANCE, List.of(),
-                            progress, placement, null));
+                if (disabledMods.contains(owner) || shown.contains(signature)) {
+                    continue;
                 }
+                var placement = groups.containsKey(owner)
+                        ? new Placement(false, List.of(GroupKey.source(owner)))
+                        : new Placement(true, List.of());
+                gridItems.add(buildFallbackSimilarGridItem(signature, progress, placement));
             }
         }
         gridItems.sort(Comparator.comparing(
@@ -974,7 +977,7 @@ public class JournalViewModel {
             childEntries.add(new ItemGridPanel.ChildTableEntry(child.tableId(),
                     ClientLootTableLanguageStore.displayName(child.tableId()), !preview.isEmpty(),
                     child.probability(), child.conditions(), preview, luckAffectedChildren.contains(child.tableId()),
-                    child.adjustmentHints(), calls, probabilities, excludedChildOwner(snapshot, child)));
+                    child.adjustmentHints(), calls, probabilities));
         }
         var required = ArchaeologyJournalClientState.completionSignatures(table);
         int parsedCount = progress == null ? 0 : (int) required.stream().filter(progress::isItemUnlocked).count();
@@ -1052,36 +1055,6 @@ public class JournalViewModel {
         return List.copyOf(result);
     }
 
-    private static @Nullable String excludedChildOwner(@Nullable ScenarioTableSnapshot snapshot, ChildTableProbability child) {
-        if (snapshot == null || !(child.probability().primaryReading() instanceof Probability.Excluded)) return null;
-        String id = child.tableId().toString();
-        for (var branch : snapshot.descriptor().branches()) {
-            if (branch.kind().equals("table") && branch.target().equals(id)
-                    && snapshot.choice().disabledMods().contains(branch.sourceKey())) {
-                return branch.sourceKey();
-            }
-        }
-        return null;
-    }
-
-    // 测量投影已过滤停用路径，开关归属从当前调用的静态路径读取。
-    private static Map<LootResultSignature, String> excludedOwners(@Nullable ScenarioTableSnapshot snapshot) {
-        if (snapshot == null || snapshot.choice().disabledMods().isEmpty()) {
-            return Map.of();
-        }
-        var disabled = snapshot.choice().disabledMods();
-        Map<LootResultSignature, String> owners = new HashMap<>();
-        for (var candidate : snapshot.structure().items()) {
-            for (var path : candidate.acquisitionPaths()) {
-                if (!path.active(disabled)) {
-                    owners.putIfAbsent(candidate.signature(), path.modifierSource());
-                    break;
-                }
-            }
-        }
-        return owners;
-    }
-
     private static boolean discovered(@Nullable ProgressView progress, LootResultSignature signature) {
         if (progress == null) {
             return false;
@@ -1113,45 +1086,44 @@ public class JournalViewModel {
         return new Placement(direct, List.copyOf(groups));
     }
 
-    private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
-            ProgressView progress, @Nullable Probability identityProbability, Placement placement, @Nullable String excludedOwner) {
-        if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), item.probability(), item.acquisitionPaths(),
-                    progress, placement, excludedOwner);
-        }
-        boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
-        int count = progress.getItemCount(item.signature());
-        return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
-                item.probability(), identityProbability, placement, count, item.signature(), Focus.of(highlighted),
-                item.acquisitionPaths(), item.injected(),
-                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal(), excludedOwner);
+    private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item, ProgressView progress,
+                                                       @Nullable Probability identityProbability, Placement placement) {
+        boolean similar = item.signature().similarInjectionSource() != null;
+        Component name = similar ? BuiltInRegistries.ITEM.get(item.id()).getDescription() : item.displayName();
+        Component tooltipHint = similar ? null : item.tooltipHint();
+        Probability identity = similar ? null : identityProbability;
+        boolean highlighted = currentSearch.searchesItems()
+                && currentSearch.matchesItem(item.id(), searchName(item.signature(), name));
+        int count = similar ? progress.getItemCountExact(item.signature()) : progress.getItemCount(item.signature());
+        return new ItemGridPanel.GridItem(item.id(), name, tooltipHint,
+                item.probability(), identity, placement, count, item.signature(), Focus.of(highlighted),
+                item.acquisitionPaths(), similar || item.injected(),
+                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal());
     }
 
     private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, ProgressView progress, Placement placement) {
-        var name = CatalogIndexData.displayName(item.itemId(), item.customName());
+        boolean similar = item.signature().similarInjectionSource() != null;
+        var name = similar ? BuiltInRegistries.ITEM.get(item.itemId()).getDescription()
+                : CatalogIndexData.displayName(item.itemId(), item.customName());
         var probability = Probability.unknown(UnknownReason.NOT_SIMULATED);
-        if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), probability, List.of(), progress, placement, null);
-        }
-        boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
-        int count = progress.getItemCount(item.signature());
+        boolean highlighted = currentSearch.searchesItems()
+                && currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
+        int count = similar ? progress.getItemCountExact(item.signature()) : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.itemId(), name, null, probability, null,
-                placement, count, item.signature(), Focus.of(highlighted), List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
-                List.of(), List.of(), null, null);
+                placement, count, item.signature(), Focus.of(highlighted), List.of(),
+                similar || item.origins().contains(LootOriginKind.MOD_INTEGRATION),
+                List.of(), List.of(), null);
     }
 
-    private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Probability probability,
-                                                        List<LootAcquisitionPath> acquisitionPaths,
-                                                        ProgressView progress, Placement placement, @Nullable String excludedOwner) {
+    private ItemGridPanel.GridItem buildFallbackSimilarGridItem(LootResultSignature signature,
+                                                                ProgressView progress, Placement placement) {
         var itemId = signature.itemId();
         var name = BuiltInRegistries.ITEM.get(itemId).getDescription();
         int count = progress.getItemCountExact(signature);
         boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(itemId, name.getString());
-        var evidence = probability instanceof Probability.Unknown || probability instanceof Probability.Excluded
-                ? Probability.Witness.INSTANCE : probability;
-        return new ItemGridPanel.GridItem(itemId, name, null, evidence, null,
-                placement, count, signature, Focus.of(highlighted), acquisitionPaths, true,
-                List.of(), List.of(), null, excludedOwner);
+        return new ItemGridPanel.GridItem(itemId, name, null, Probability.unknown(UnknownReason.NOT_SIMULATED), null,
+                placement, count, signature, Focus.of(highlighted), List.of(), true,
+                List.of(), List.of(), null);
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

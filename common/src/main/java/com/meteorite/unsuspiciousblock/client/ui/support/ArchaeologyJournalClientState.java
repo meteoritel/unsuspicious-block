@@ -170,7 +170,8 @@ public final class ArchaeologyJournalClientState {
                 if (progress.getCount() > 0 && BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
                     collectedIds.add(signature.itemId());
                 }
-                if (signature.similarInjectionSource() != null && BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
+                if (progress.getCount() > 0 && signature.similarInjectionSource() != null
+                        && BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
                     similarItems.add(signature);
                 }
                 if (stored == projected && (signature.type() == LootResultSignature.SignatureType.PLAIN || signature.isDisplayReference())) {
