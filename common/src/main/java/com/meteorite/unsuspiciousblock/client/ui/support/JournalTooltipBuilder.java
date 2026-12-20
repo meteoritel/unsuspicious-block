@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -31,6 +32,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 import static com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability.Scope.CHILD;
+import static com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability.Scope.SOURCE_GROUP;
 
 /**
  * 考古笔记物品、子表与标签的图标化富文本 Tooltip 构建器。
@@ -141,7 +143,12 @@ public final class JournalTooltipBuilder {
             spec.statStrip(stats, 0);
         }
 
-        if (!data.declaredChances().isEmpty()) {
+        SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), countSummarized);
+        boolean hasRules = simplified.hasDetails();
+        boolean inlineSimple = hasRules && isCompactSinglePath(simplified);
+        boolean willExpandRules = hasRules && (ClientTooltipBridge.isExpandKeyDown() || inlineSimple);
+
+        if (shouldShowDeclaredChance(data, willExpandRules)) {
             spec.iconLine(UiAtlas.TT_CHANCE, Component.translatable(KEY_PREFIX + "probability_trigger",
                     ProbabilityFormat.formatDeclaredChances(data.declaredChances())
                             .copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC))
@@ -172,16 +179,11 @@ public final class JournalTooltipBuilder {
             spec.line(data.hint().copy().withStyle(TooltipBuilder.HINT, ChatFormatting.ITALIC));
         }
 
-        SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), countSummarized);
         boolean canOpenLightbox = hasLightboxDetail(data);
         if (canOpenLightbox) {
             spec.overflowHint(omitted -> Component.translatable(KEY_PREFIX + "tooltip.overflow_lightbox", omitted)
                     .withStyle(TooltipBuilder.ACCENT));
         }
-
-        boolean hasRules = simplified.hasDetails();
-        boolean inlineSimple = hasRules && isCompactSinglePath(simplified);
-        boolean willExpandRules = hasRules && (ClientTooltipBridge.isExpandKeyDown() || inlineSimple);
 
         if (!willExpandRules) {
             appendAdjustmentHints(spec, data.adjustmentHints());
@@ -214,6 +216,13 @@ public final class JournalTooltipBuilder {
         return spec.build();
     }
 
+    /** 构建未解锁合集（子表、标签、模组来源分组）共用的防剧透锁定提示。 */
+    public static UiRichTooltipSpec buildCollectionLockedRich() {
+        return UiRichTooltipSpec.builder()
+                .line(Component.translatable(KEY_PREFIX + "collection_locked").withStyle(TooltipBuilder.LABEL))
+                .build();
+    }
+
     /**
      * 构建子表入口 Tooltip 规格（卡片已显示名称、概率与四叶草角标，仅补充 ID、图标化入口条件与操作提示）。
      */
@@ -221,77 +230,60 @@ public final class JournalTooltipBuilder {
                                                          Probability probability,
                                                          List<LootConditionInfo> conditions,
                                                          boolean luckAffected, List<PathHint> adjustmentHints) {
-        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
-        spec.line(displayName.copy().withStyle(TooltipBuilder.BODY));
-        if (Minecraft.getInstance().options.advancedItemTooltips) {
-            spec.line(Component.literal(tableId.toString()).copy().withStyle(TooltipBuilder.HINT));
-        }
-        List<Chip> stats = new ArrayList<>();
-        if (luckAffected) {
-            stats.add(new Chip(UiAtlas.TT_LUCK_UP,
-                    Component.translatable(KEY_PREFIX + "luck_chip.affected").withStyle(TooltipBuilder.ACCENT), true));
-        }
-        JournalProbability.appendSummary(spec, CHILD, probability);
-        if (!stats.isEmpty()) spec.statStrip(stats, 0);
-
-        List<DisplayCondition> visibleConditions = AcquisitionPathSimplifier.describeConditions(conditions);
-        List<PathHint> additional = visibleConditions.isEmpty() ? adjustmentHints
-                : adjustmentHints.stream().filter(PathHint.LuckThreshold.class::isInstance).toList();
-        appendAdjustmentHints(spec, additional);
-        if (!visibleConditions.isEmpty()) {
-            spec.divider();
-            spec.line(Component.translatable(KEY_PREFIX + "parent_table_conditions_header").withStyle(TooltipBuilder.TITLE));
-            for (DisplayCondition cond : visibleConditions) {
-                appendDisplayCondition(spec, cond, 0, false, 4);
+        return buildCollectionRich(displayName, tableId.toString(), KEY_PREFIX + "child_table_open", spec -> {
+            JournalProbability.appendSummary(spec, CHILD, probability);
+            if (luckAffected) {
+                spec.statStrip(List.of(new Chip(UiAtlas.TT_LUCK_UP,
+                        Component.translatable(KEY_PREFIX + "luck_chip.affected").withStyle(TooltipBuilder.ACCENT), true)), 0);
             }
-        }
-        spec.divider();
-        spec.line(Component.translatable(KEY_PREFIX + "child_table_open").withStyle(TooltipBuilder.HINT));
-        return spec.build();
+
+            List<DisplayCondition> visibleConditions = AcquisitionPathSimplifier.describeConditions(conditions);
+            List<PathHint> additional = visibleConditions.isEmpty() ? adjustmentHints
+                    : adjustmentHints.stream().filter(PathHint.LuckThreshold.class::isInstance).toList();
+            appendAdjustmentHints(spec, additional);
+            if (!visibleConditions.isEmpty()) {
+                spec.divider();
+                spec.line(Component.translatable(KEY_PREFIX + "parent_table_conditions_header").withStyle(TooltipBuilder.TITLE));
+                for (DisplayCondition cond : visibleConditions) {
+                    appendDisplayCondition(spec, cond, 0, false, 4);
+                }
+            }
+        });
     }
 
     /** 构建物品标签合集入口 Tooltip 规格。 */
     public static UiRichTooltipSpec buildTagRich(ResourceLocation tagId) {
-        return buildCollectionGroupRich(localizedTagName(tagId), "#" + tagId, null, null,
-                KEY_PREFIX + "tag_group_open");
+        return buildCollectionRich(localizedTagName(tagId), "#" + tagId, KEY_PREFIX + "tag_group_open", null);
     }
 
     /** 构建模组来源分组入口 Tooltip 规格。 */
     public static UiRichTooltipSpec buildSourceGroupRich(String sourceNamespace, Component displayName,
-                                                          @Nullable Probability probability, Component progress) {
-        return buildCollectionGroupRich(displayName, sourceNamespace, probability, progress,
-                KEY_PREFIX + "source_group_open");
+                                                          Probability probability, Component progress) {
+        return buildCollectionRich(displayName, sourceNamespace, KEY_PREFIX + "source_group_open", spec -> {
+            JournalProbability.appendSummary(spec, SOURCE_GROUP, probability);
+            spec.line(progress.copy().withStyle(TooltipBuilder.LABEL));
+        });
     }
 
     /** 构建网格合集成员页「返回」格子的共享 Tooltip 规格。 */
     public static UiRichTooltipSpec buildGroupBackRich(Component title, @Nullable String advancedId) {
-        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
-        spec.line(title.copy().withStyle(TooltipBuilder.BODY));
-        if (Minecraft.getInstance().options.advancedItemTooltips && advancedId != null && !advancedId.isBlank()) {
-            spec.line(Component.literal(advancedId).copy().withStyle(TooltipBuilder.HINT));
-        }
-        spec.line(Component.translatable(KEY_PREFIX + "tag_group_back_tooltip").withStyle(TooltipBuilder.HINT));
-        return spec.build();
+        return buildCollectionRich(title, advancedId, KEY_PREFIX + "tag_group_back_tooltip", null);
     }
 
-    private static UiRichTooltipSpec buildCollectionGroupRich(Component title, @Nullable String advancedId,
-                                                               @Nullable Probability probability,
-                                                               @Nullable Component progress, String openKey) {
+    /** 三类合集入口与组内返回格共用的 Tooltip 骨架：标题、高级 ID、专属正文与底部操作引导。 */
+    private static UiRichTooltipSpec buildCollectionRich(Component title, @Nullable String advancedId,
+                                                         String actionKey,
+                                                         @Nullable Consumer<UiRichTooltipSpec.Builder> bodyAppender) {
         UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
         if (Minecraft.getInstance().options.advancedItemTooltips && advancedId != null && !advancedId.isBlank()) {
-            spec.line(Component.literal(advancedId).copy().withStyle(TooltipBuilder.HINT));
+            spec.line(Component.literal(advancedId).withStyle(TooltipBuilder.HINT));
         }
-        if (probability != null || progress != null) {
-            if (progress != null) {
-                spec.line(progress.copy().withStyle(TooltipBuilder.LABEL));
-            }
-            if (probability != null) {
-                JournalProbability.appendSummary(spec, JournalProbability.outputScope(), probability);
-            }
+        if (bodyAppender != null) {
+            bodyAppender.accept(spec);
             spec.divider();
         }
-        spec.line(Component.translatable(openKey).withStyle(TooltipBuilder.HINT));
+        spec.line(Component.translatable(actionKey).withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 
@@ -312,6 +304,19 @@ public final class JournalTooltipBuilder {
         String key = "tag.item." + tagId.getNamespace() + "." + tagId.getPath().replace('/', '.');
         String fallback = LootReadableFormat.humanizePath(tagId.getPath());
         return Component.translatableWithFallback(key, fallback.isBlank() ? tagId.getPath() : fallback);
+    }
+
+    // 仅在缺少最终概率数值、未被排除且规则区未内联展开时补充条件触发率，避免与最终掉率矛盾或与下方条件重复。
+    private static boolean shouldShowDeclaredChance(ItemGridPanel.TooltipData data, boolean willExpandRules) {
+        if (data.declaredChances().isEmpty() || willExpandRules) {
+            return false;
+        }
+        Probability probability = data.probability();
+        if (probability == null) {
+            return true;
+        }
+        return !JournalProbability.hasNumericValue(probability)
+                && !(probability.primaryReading() instanceof Probability.Excluded);
     }
 
     private static boolean isCompactSinglePath(SimplifiedPaths simplified) {

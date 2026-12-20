@@ -246,7 +246,7 @@ public final class ScenarioPanel implements UiInputContainer {
         Component summary = switch (JournalProbability.outputScope()) {
             case WITHIN_CALL -> text("within_call").copy().append(" · ").append(selection);
             case PREVIEW -> text("preview").copy().append(" · ").append(selection);
-            case ITEM, FINAL, CHILD -> selection;
+            case ITEM, FINAL, CHILD, SOURCE_GROUP -> selection;
         };
         sceneTooltip = ScenarioLabel.selectionTooltipSpec(options, choice.input());
         scene.setTextOverflow(UiLabelPresentation.Overflow.ELLIPSIS);

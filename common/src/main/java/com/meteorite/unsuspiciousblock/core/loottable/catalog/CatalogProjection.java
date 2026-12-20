@@ -4,17 +4,17 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 
 /** 路径条件的交集与合并，统一使用条件携带的语义或出处身份。 */
 public final class CatalogProjection {
-    private static final int INLINE_GROUP_THRESHOLD = 5;
+    private static final int MIN_SOURCE_GROUP_SIZE = 2;
     private CatalogProjection() {}
 
     /** 返回每条路径均需要的条件。 */
@@ -26,28 +26,35 @@ public final class CatalogProjection {
         return List.copyOf(common.values());
     }
 
-    /** 由宿主的静态候选决定来源分组，场景变化只影响概率。 */
+    /** 由宿主的静态候选决定其他模组来源分组：同模组注入含 2 件及以上产物时成组，单件保持平铺；场景变化只影响概率。 */
     public static Map<String, Probability> sourceGroups(List<ItemDefinition> items) {
         Map<String, Set<LootResultSignature>> members = new LinkedHashMap<>();
         for (ItemDefinition item : items) {
             String injection = item.signature().similarInjectionSource();
             if (injection != null) {
-                members.computeIfAbsent(injection, ignored -> new LinkedHashSet<>()).add(item.signature());
+                addSourceMember(members, injection, item.signature());
                 continue;
             }
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 if (path.inlineSource() != null) {
-                    members.computeIfAbsent(path.inlineSource(), ignored -> new LinkedHashSet<>()).add(item.signature());
+                    addSourceMember(members, path.inlineSource(), item.signature());
                 }
             }
         }
         Map<String, Probability> result = new LinkedHashMap<>();
         members.forEach((source, signatures) -> {
-            if (signatures.size() > INLINE_GROUP_THRESHOLD) {
+            if (signatures.size() >= MIN_SOURCE_GROUP_SIZE) {
                 result.put(source, Probability.unknown(UnknownReason.NOT_SIMULATED));
             }
         });
         return Map.copyOf(result);
+    }
+
+    private static void addSourceMember(Map<String, Set<LootResultSignature>> members, String source,
+                                        LootResultSignature signature) {
+        if (CatalogTopology.modifierSource(source) != null) {
+            members.computeIfAbsent(source, ignored -> new LinkedHashSet<>()).add(signature);
+        }
     }
 
     /** 保留首次出现的条件身份，以注入边的说明为准。 */

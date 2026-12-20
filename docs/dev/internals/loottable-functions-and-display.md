@@ -17,7 +17,7 @@
 
 参考基线在卡片上以紧凑星标后缀呈现，精确基线显示 `75%*`，估算基线叠加估算标记显示 `≈25%*`，统一使用基线语义色。模组按钮显示来源摘要，场景页展示具体来源、影响与操作。物品提示保留适用的参考原因。 [提示键](../../../common/src/main/resources/assets/unsuspiciousblock/lang/en_us.json)
 
-同一宿主表内来自同一模组的独立注入条目不超过 5 个时平铺展示，达到 6 个及以上时折叠为来源分组卡片。分组卡片显示同次抽取中至少命中一件该来源产物的联合概率，形态覆盖精确、估算、抽样与估算基线；成员边际概率不参与求和。 [来源分组](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/catalog/CatalogProjection.java)
+同一宿主表内来自同一其他模组的独立注入条目仅含 1 个时平铺展示，达到 2 个及以上时折叠为来源分组卡片。分组卡片显示同次抽取中至少命中一件该来源产物的联合概率，形态覆盖精确、估算、抽样与估算基线；成员边际概率不参与求和。 [来源分组](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/catalog/CatalogProjection.java)
 
 ### 1.2 条件保真度、函数树与信息分层呈现
 

@@ -34,7 +34,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableForma
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -360,12 +359,6 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             entries.add(new StatEntry(null,
                     Component.translatable(KEY_PREFIX + "acquired_value", data.count()),
                     data.count() > 0 ? JournalTextColors.COMPLETED : TEXT_COLORS.label()));
-        }
-        if (!data.declaredChances().isEmpty()) {
-            entries.add(new StatEntry(null,
-                    Component.translatable(KEY_PREFIX + "probability_trigger",
-                            ProbabilityFormat.formatDeclaredChances(data.declaredChances())),
-                    JournalTextColors.PROB_PROBABILISTIC));
         }
         LuckGate.Trend trend = LuckGate.Trend.NONE;
         boolean luckAffected = false;

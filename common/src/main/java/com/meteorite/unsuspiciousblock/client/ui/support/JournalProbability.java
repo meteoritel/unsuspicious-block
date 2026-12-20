@@ -75,7 +75,8 @@ public final class JournalProbability {
         FINAL("probability_invocation_final"),
         WITHIN_CALL("probability_invocation_child"),
         PREVIEW("probability_invocation_preview"),
-        CHILD("probability_child_entry");
+        CHILD("probability_child_entry"),
+        SOURCE_GROUP("probability_source_group");
 
         private final String key;
 

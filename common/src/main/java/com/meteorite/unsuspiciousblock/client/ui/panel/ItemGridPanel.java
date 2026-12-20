@@ -508,24 +508,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             case "tag" -> {
                 ResourceLocation tag = ResourceLocation.tryParse(target);
                 if (tag != null) {
-                    GroupKey wanted = GroupKey.tag(tag);
-                    for (int position = 0; position < ordered.size(); position++) {
-                        if (ordered.get(position) instanceof GridGroup group && group.id().equals(wanted)) {
-                            index = position;
-                            break;
-                        }
-                    }
+                    index = findGroupIndex(ordered, GroupKey.tag(tag));
                 }
             }
-            case "source" -> {
-                GroupKey wanted = GroupKey.source(target);
-                for (int position = 0; position < ordered.size(); position++) {
-                    if (ordered.get(position) instanceof GridGroup group && group.id().equals(wanted)) {
-                        index = position;
-                        break;
-                    }
-                }
-            }
+            case "source" -> index = findGroupIndex(ordered, GroupKey.source(target));
             case "table" -> {
                 for (int position = 0; position < ordered.size(); position++) {
                     if (ordered.get(position) instanceof ChildTableEntry child
@@ -560,6 +546,15 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         if (index < 0) return false;
         showPage(null, index / JournalLayout.GRID_ITEMS_PER_PAGE);
         return true;
+    }
+
+    private static int findGroupIndex(List<GridContent> ordered, GroupKey wanted) {
+        for (int position = 0; position < ordered.size(); position++) {
+            if (ordered.get(position) instanceof GridGroup group && group.id().equals(wanted)) {
+                return position;
+            }
+        }
+        return -1;
     }
 
     public void changePage(int delta) {
@@ -691,76 +686,75 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         }
     }
 
-    private void renderGridGroupCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
-                                    GridGroup group, boolean hovered, int scrollTicks) {
-        int cellW = JournalLayout.GRID_CELL_WIDTH;
-        int cellH = JournalLayout.GRID_CELL_HEIGHT;
-        UiRect cardRect = new UiRect(cellX + 1, cellY + 1, cellW - 2, cellH - 3);
-        (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
-
-        if (!group.unlocked()) {
-            renderHidden(guiGraphics, font, cellX, cellY,
-                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"));
-            return;
-        }
-
-        if (group.probability() == null || !(group.probability().primaryReading() instanceof Probability.Excluded)) {
-            UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
-        }
-        renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
-        UiTextMetrics.Measured groupName = hovered
-                ? this.metrics.measure(font, groupTitle(group.id()).getString())
-                : this.metrics.fit(groupTitle(group.id()).getString(), cellW - 8, font);
-        TextScroll.drawWithEllipsis(guiGraphics, font, groupName.text(), groupName.width(),
-                cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
-                TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
-
-        Probability probability = group.probability();
-        if (probability == null) {
-            Component progress = groupProgress(group);
-            int progressWidth = this.metrics.measure(font, progress.getString()).width();
-            guiGraphics.drawString(font, progress, cellX + (cellW - progressWidth) / 2,
-                    cellY + PROB_Y_OFFSET, TAG_GROUP_TEXT_COLOR, false);
-        } else {
-            drawCellLabel(guiGraphics, font, probabilityText(group, probability), cellX, cellY + PROB_Y_OFFSET,
-                    JournalProbability.color(probability));
-        }
+    /** 子表、标签与模组来源分组共用的合集卡片渲染投影，隔离各自的底层数据模型。 */
+    private record CollectionCard(Object cacheKey, List<ItemStack> previewStacks, Component title,
+                                  String footerLabel, int footerColor, boolean excluded,
+                                  boolean luckAffected, boolean recommendable) {
     }
 
-    private void renderTagPreview(GuiGraphics guiGraphics, GridGroup group, int centerX, int iconY) {
-        renderPreviewStacks(guiGraphics, group.previewStacks(), centerX, iconY);
+    private void renderGridGroupCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
+                                    GridGroup group, boolean hovered, int scrollTicks) {
+        if (!group.unlocked()) {
+            renderLockedCollectionCell(guiGraphics, font, cellX, cellY, hovered);
+            return;
+        }
+        Probability probability = group.probability();
+        String footerLabel = probability == null
+                ? groupProgress(group).getString()
+                : probabilityText(group, probability);
+        int footerColor = probability == null ? TAG_GROUP_TEXT_COLOR : JournalProbability.color(probability);
+        boolean excluded = probability != null && probability.primaryReading() instanceof Probability.Excluded;
+        renderCollectionCell(guiGraphics, font, cellX, cellY, new CollectionCard(
+                group, group.previewStacks(), groupTitle(group.id()),
+                footerLabel, footerColor, excluded, false, false), hovered, scrollTicks);
     }
 
     private void renderChildTableCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
                                       ChildTableEntry child, boolean hovered, int scrollTicks) {
-        int cellW = JournalLayout.GRID_CELL_WIDTH;
-        int cellH = JournalLayout.GRID_CELL_HEIGHT;
-        UiRect cardRect = new UiRect(cellX + 1, cellY + 1, cellW - 2, cellH - 3);
-        (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
         if (!child.unlocked()) {
-            renderHidden(guiGraphics, font, cellX, cellY,
-                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"));
+            renderLockedCollectionCell(guiGraphics, font, cellX, cellY, hovered);
             return;
         }
-        if (!(child.probability().primaryReading() instanceof Probability.Excluded)) {
+        boolean excluded = child.probability().primaryReading() instanceof Probability.Excluded;
+        renderCollectionCell(guiGraphics, font, cellX, cellY, new CollectionCard(
+                child, child.previewItems(), child.displayName(),
+                probabilityText(child, child.probability()), JournalProbability.color(child.probability()),
+                excluded, child.luckAffected(), !child.adjustmentHints().isEmpty()), hovered, scrollTicks);
+    }
+
+    private void renderLockedCollectionCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY, boolean hovered) {
+        renderCollectionCardFrame(guiGraphics, cellX, cellY, hovered);
+        renderHidden(guiGraphics, font, cellX, cellY,
+                Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"));
+    }
+
+    private static UiRect renderCollectionCardFrame(GuiGraphics guiGraphics, int cellX, int cellY, boolean hovered) {
+        UiRect cardRect = new UiRect(cellX + 1, cellY + 1,
+                JournalLayout.GRID_CELL_WIDTH - 2, JournalLayout.GRID_CELL_HEIGHT - 3);
+        (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
+        return cardRect;
+    }
+
+    private void renderCollectionCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
+                                      CollectionCard card, boolean hovered, int scrollTicks) {
+        int cellW = JournalLayout.GRID_CELL_WIDTH;
+        UiRect cardRect = renderCollectionCardFrame(guiGraphics, cellX, cellY, hovered);
+        if (!card.excluded()) {
             UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
         }
-        renderPreviewStacks(guiGraphics, child.previewItems(), cellX + cellW / 2, cellY + ICON_TOP);
-        if (child.luckAffected()) {
-            UiAtlas.LUCK_ICON.render(guiGraphics, luckBadgeX(cellX, cellW, !child.adjustmentHints().isEmpty()), cellY + CORNER_BADGE_INSET + 1);
+        renderPreviewStacks(guiGraphics, card.previewStacks(), cellX + cellW / 2, cellY + ICON_TOP);
+        if (card.luckAffected()) {
+            UiAtlas.LUCK_ICON.render(guiGraphics, luckBadgeX(cellX, cellW, card.recommendable()),
+                    cellY + CORNER_BADGE_INSET + 1);
         }
-        if (!child.adjustmentHints().isEmpty()) {
+        if (card.recommendable()) {
             UiAtlas.icon(UiAtlas.Icon.RECOMMEND).render(guiGraphics, cellX + cellW - 13, cellY + 3);
         }
-        String childNameLabel = displayNameText(child, child.displayName());
-        UiTextMetrics.Measured childName = hovered
-                ? this.metrics.measure(font, childNameLabel)
-                : this.metrics.fit(childNameLabel, cellW - 8, font);
-        TextScroll.drawWithEllipsis(guiGraphics, font, childName.text(), childName.width(),
+        String titleLabel = displayNameText(card.cacheKey(), card.title());
+        drawScrollingTitle(guiGraphics, font, titleLabel,
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
-                TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
-        drawCellLabel(guiGraphics, font, probabilityText(child, child.probability()), cellX, cellY + PROB_Y_OFFSET,
-                JournalProbability.color(child.probability()));
+                TAG_GROUP_TEXT_COLOR, hovered, scrollTicks);
+        drawCellLabel(guiGraphics, font, card.footerLabel(), cellX, cellY + PROB_Y_OFFSET, card.footerColor());
     }
 
     private void renderPreviewStacks(GuiGraphics guiGraphics, List<ItemStack> stacks, int centerX, int iconY) {
@@ -817,6 +811,15 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         graphics.pose().popPose();
     }
 
+    private void drawScrollingTitle(GuiGraphics graphics, Font font, String label,
+                                    int x, int y, int maxWidth, int color, boolean hovered, int scrollTicks) {
+        UiTextMetrics.Measured measured = hovered
+                ? this.metrics.measure(font, label)
+                : this.metrics.fit(label, maxWidth, font);
+        TextScroll.drawWithEllipsis(graphics, font, measured.text(), measured.width(),
+                x, y, maxWidth, color, hovered, scrollTicks, true);
+    }
+
     private void renderGroupBackCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
                                    boolean hovered, GroupKey id, int scrollTicks) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
@@ -825,12 +828,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         (hovered ? ScenarioAtlas.CARD_HOVER : UiAtlas.STAT_PILL_SUBTLE).render(guiGraphics, cardRect);
         UiAtlas.icon(UiAtlas.Icon.BACK).render(guiGraphics,
                 cellX + (cellW - UiAtlas.ICON_SIZE) / 2, cellY + ICON_TOP + 4);
-        UiTextMetrics.Measured groupText = hovered
-                ? this.metrics.measure(font, groupTitle(id).getString())
-                : this.metrics.fit(groupTitle(id).getString(), cellW - 8, font);
-        TextScroll.drawWithEllipsis(guiGraphics, font, groupText.text(), groupText.width(),
+        drawScrollingTitle(guiGraphics, font, groupTitle(id).getString(),
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
-                NAME_COLOR, hovered, scrollTicks, true);
+                NAME_COLOR, hovered, scrollTicks);
         Component back = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.tag_group_back");
         int backWidth = this.metrics.measure(font, back.getString()).width();
@@ -885,12 +885,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         // 物品名（悬停时走马灯滚动，与 intro/Catalog 风格一致；非悬停时居中静态）
         int nameMaxWidth = cellW - 6;
         String nameLabel = displayNameText(item, item.displayName());
-        UiTextMetrics.Measured name = hovered
-                ? this.metrics.measure(font, nameLabel)
-                : this.metrics.fit(nameLabel, nameMaxWidth, font);
-        TextScroll.drawWithEllipsis(guiGraphics, font, name.text(), name.width(),
+        drawScrollingTitle(guiGraphics, font, nameLabel,
                 cellX + 3, cellY + NAME_Y_OFFSET, nameMaxWidth,
-                NAME_COLOR, hovered, scrollTicks, true);
+                NAME_COLOR, hovered, scrollTicks);
 
         String label = probabilityTextCache.computeIfAbsent(item, ignored -> item.reading().label().getString());
         drawCellLabel(guiGraphics, font, label, cellX, cellY + PROB_Y_OFFSET, JournalProbability.color(item.reading().evidence()));
@@ -947,24 +944,18 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private static UiRichTooltipSpec groupTooltip(GridGroup group) {
         if (!group.unlocked()) {
-            return UiRichTooltipSpec.builder()
-                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked")
-                            .withStyle(TooltipBuilder.LABEL))
-                    .build();
+            return JournalTooltipBuilder.buildCollectionLockedRich();
         }
         if (group.id().kind() == GroupKind.TAG) {
             return JournalTooltipBuilder.buildTagRich(ResourceLocation.parse(group.id().value()));
         }
         return JournalTooltipBuilder.buildSourceGroupRich(group.id().value(), groupTitle(group.id()),
-                group.probability(), groupProgress(group));
+                Objects.requireNonNull(group.probability()), groupProgress(group));
     }
 
     private static UiRichTooltipSpec childTableTooltipSpec(ChildTableEntry child, boolean recommendationHovered) {
         if (!child.unlocked()) {
-            return UiRichTooltipSpec.builder()
-                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked")
-                            .withStyle(TooltipBuilder.LABEL))
-                    .build();
+            return JournalTooltipBuilder.buildCollectionLockedRich();
         }
         if (recommendationHovered && !child.adjustmentHints().isEmpty()) {
             return JournalTooltipBuilder.buildRecommendRich(child.displayName());
