@@ -1,5 +1,61 @@
 # 更新日志 Change log
 
+## [1.6.2]
+
+> **联机升级提示：** 客户端和服务端均需更新至 **1.6.2**。
+
+### 新增
+
+- **咕噜荆芥：** 花枝现在可以放入堆肥桶，堆肥成功率为 **65%**；种子的提示中新增了嗅探兽挖掘的获取线索。
+
+### 变化
+
+#### 考古笔记
+
+- **欢迎页：** 更新了首页布局。
+- **搜索与浏览：** 搜索可在全部、地点和物品范围之间切换，匹配的已发现物品会高亮；物品详情、场景分支与宽屏视图也更方便浏览和操作。
+- **掉落概率：** 改进了模组掉落与子表的概率计算和来源展示，区分最终产出机会与子表内掉率；估算值、参考值、抽取未命中和实机发现会分别标明。
+- **场景与模组：** 场景页可查看模组来源对掉落的影响及移除的物品，并提供更清晰的计算状态与重试入口。
+- **战利品表管理：** 新增「待处理」筛选，方便查看未能正常收录的战利品表；详情中可复制完整表 ID。
+
+#### 铁砧
+
+- **猫之瞳：** 铁砧费用提示按实际结算展示费用明细；使用古代金币修复时，物品保留原有的铁砧惩罚值。
+- 
+### 修复
+
+- 修复部分场景下附魔、维度和群系条件影响掉落概率计算的问题。
+- 修复部分模组掉落、子表来源和概率结果显示不准确的问题。
+
+> **Multiplayer Note:** Both the client and server must be updated to **1.6.2**.
+
+### Added
+
+- **Purrmint.** Purrmint Sprigs can now be composted with a **65%** chance of success. Purrmint Seeds also show a hint that Sniffers can dig them up.
+
+### Changed
+
+#### Archaeology Journal
+
+- **Welcome Page.** A refreshed layout shows lifetime exploration totals by source, alongside shortcuts to recent records and items.
+- **Search and Browsing.** Switch search between All, Place, and Item; matching discovered items are highlighted. Item details, scenario branches, and widescreen views are also easier to browse and navigate.
+- **Drop Odds.** Improved calculations and source information for modded drops and subtables, with a clearer distinction between final drop odds and odds within a subtable. Estimates, reference values, no-hit samples, and in-game discoveries are labeled separately.
+- **Scenarios and Mods.** Review how mod sources affect drops and which items they remove, with clearer calculation status and retry controls.
+- **Loot Table Management.** A new Pending filter helps find loot tables that could not be added to the catalog; full table IDs can be copied from the details pane.
+
+#### Anvils
+
+- **Cat's Eye.** Anvil tooltips show a breakdown based on the actual cost. Repairing with Ancient Coins preserves the item's existing prior-work penalty.
+
+### Fixed
+
+- Fixed drop calculations for some enchantment, dimension, and biome conditions.
+- Fixed incorrect display of some modded drops, subtable sources, and drop odds.
+
+[完整改动 / Full diff][1.6.2-diff]
+
+[1.6.2-diff]: https://github.com/meteoritel/unsuspicious-block/compare/v1.6.1...1.21.1
+
 ## [1.6.1]
 
 > **联机升级提示：** 客户端和服务端均需更新至 **1.6.1**。
