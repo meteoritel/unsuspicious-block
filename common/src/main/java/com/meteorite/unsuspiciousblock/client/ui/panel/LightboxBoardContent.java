@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.client.ui.panel;
 import com.meteorite.meteosuikit.api.control.UiLightbox;
 import com.meteorite.meteosuikit.api.control.UiScrollView;
 import com.meteorite.meteosuikit.api.control.UiStatefulTarget;
+import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.control.UiWidgetShell;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.geometry.UiTransform;
@@ -60,7 +61,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             UiRect rect,
             @Nullable UiRichTooltipSpec tooltip,
             @Nullable UiAction action,
-            @Nullable UiAction secondaryAction
+            @Nullable UiAction secondaryAction,
+            @Nullable UiTextInput editor
     ) {
         protected Hotspot {
             Objects.requireNonNull(id);
@@ -68,7 +70,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         }
 
         boolean actionable() {
-            return action != null || secondaryAction != null;
+            return editor != null || action != null || secondaryAction != null;
         }
 
         @Nullable UiAction action(int button) {
@@ -80,26 +82,30 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     /** 每次重排只更新热点数据，让 UI Kit 跨缩放与语言切换保留同一焦点对象。 */
     private final class BoardTarget implements UiFocusTarget {
-        private final UiFocusState state = new UiFocusState();
+        private final UiFocusState state;
         private Hotspot spot;
 
         BoardTarget(Hotspot spot) {
             this.spot = spot;
+            state = spot.editor() == null ? new UiFocusState() : spot.editor().focusState();
         }
 
         @Override public UiFocusState focusState() { return state; }
         @Override public UiRect bounds() { return screenBounds(spot); }
         @Override public Component accessibleName() { return label(spot); }
         @Override public boolean canFocus() { return LightboxBoardContent.this.canFocus(); }
+        @Override public boolean acceptsTextInput() { return spot.editor() != null; }
 
         @Override
         public void focusChanged(boolean focused) {
+            if (spot.editor() != null) {
+                spot.editor().focusChanged(focused);
+            }
             if (focused) {
                 selected = this;
                 if (isFocusVisible()) reveal(this);
             } else if (selected == this) {
                 selected = null;
-                onPrimaryPress(null);
             }
         }
 
@@ -176,7 +182,12 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     /** 登记同一热点的主键动作与可选右键短按动作。 */
     protected final void registerHotspot(String id, UiRect rect, @Nullable UiRichTooltipSpec tooltip,
                                          @Nullable UiAction action, @Nullable UiAction secondaryAction) {
-        hotspots.add(new Hotspot(id, rect, tooltip, action, secondaryAction));
+        hotspots.add(new Hotspot(id, rect, tooltip, action, secondaryAction, null));
+    }
+
+    /** 编辑框与前置图标共用一个焦点位置，框内指针交由文本控件捕获。 */
+    protected final void registerTextInput(String id, UiRect rect, UiRichTooltipSpec tooltip, UiTextInput editor) {
+        hotspots.add(new Hotspot(id, rect, tooltip, null, null, editor));
     }
 
     /** 只读归因行与操作热点共享键盘导航。 */
@@ -205,7 +216,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
                 continue;
             }
             var target = targets.get(spot.id());
-            if (target == null) target = new BoardTarget(spot);
+            if (target == null || target.spot.editor() != spot.editor()) {
+                target = new BoardTarget(spot);
+            }
             target.spot = spot;
             next.put(spot.id(), target);
         }
@@ -244,18 +257,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         return Math.min(0, max - end);
     }
 
-    /** 通知子类主键按下位置，供编辑控件管理局部焦点。 */
-    protected void onPrimaryPress(@Nullable String hotspotId) {
-    }
-
-    /** 在画布导航前处理编辑控件的键盘按键。 */
-    protected boolean handleKeyPressed(int key, int scan, int modifiers) {
-        return false;
-    }
-
-    /** 在画布拥有焦点时将文本输入交给子类编辑控件。 */
-    protected boolean handleCharTyped(char value, int modifiers) {
-        return false;
+    private @Nullable UiTextInput focusedEditor() {
+        return selected == null ? null : selected.spot.editor();
     }
 
     /** 返回是否已处理当前视图的 Esc，供覆盖层决定是否退出。 */
@@ -376,7 +379,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         transform.push(graphics);
         try {
             renderBoard(graphics, font, localX, localY, inside, hoveredId, activePressed);
-            if (selected != null && (selected.isFocusVisible() || readOnlyStop(selected.spot.id()))) {
+            if (selected != null && !selected.acceptsTextInput()
+                    && (selected.isFocusVisible() || readOnlyStop(selected.spot.id()))) {
                 UiPixelShapes.drawRoundedOutline(graphics, selected.spot.rect(), UnsuspiciousUiTheme.PARCHMENT.textScheme().accent());
             }
         } finally {
@@ -505,6 +509,14 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
                 || !bounds().contains(context.pointerX(), context.pointerY())) {
             return false;
         }
+        if (primary && context.hit() != null && context.hit().focus() instanceof UiTextInput editor) {
+            stopVerticalScroll();
+            return context.scope().interaction().pressTransformed(context, transform, editor);
+        }
+        var focused = focusedEditor();
+        if (primary && focused != null) {
+            focused.focusState().clear();
+        }
         VerticalScrollbar scrollbar = verticalScrollbar(bounds());
         double y = context.pointerY();
         if (scrollbar != null && scrollbar.track().contains(context.pointerX(), y)) {
@@ -512,7 +524,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
                 return false;
             }
             stopVerticalScroll();
-            onPrimaryPress(null);
             draggingScrollbar = true;
             int thumbTop = scrollbar.renderedThumbTop();
             if (y >= thumbTop && y < thumbTop + scrollbar.thumbHeight()) {
@@ -531,9 +542,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             }
             stopVerticalScroll();
             pressedHotspotId = hit != null ? hit.id() : null;
-            if (primary) {
-                onPrimaryPress(pressedHotspotId);
-            }
         }
         pressedButton = button;
         dragged = false;
@@ -664,7 +672,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (!canFocus()) {
             return false;
         }
-        if (handleKeyPressed(key, scan, modifiers)) {
+        var editor = focusedEditor();
+        if (editor != null) {
+            editor.keyPressed(key, scan, modifiers);
             return true;
         }
         double stepY = Math.max(24.0, bounds().height() / 5.0);
@@ -693,7 +703,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     @Override
     public boolean charTyped(char value, int modifiers) {
-        return canFocus() && handleCharTyped(value, modifiers);
+        var editor = focusedEditor();
+        return canFocus() && editor != null && editor.charTyped(value, modifiers);
     }
 
     @Override
@@ -705,10 +716,15 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (scrollbar != null && scrollbar.track().contains(x, y)) {
             return UiPointerHit.leaf(this, x, y).preservingFocus();
         }
-        Hotspot hit = findHotspot(transform.toLocalX(x), transform.toLocalY(y));
+        double localX = transform.toLocalX(x);
+        double localY = transform.toLocalY(y);
+        Hotspot hit = findHotspot(localX, localY);
         BoardTarget target = hit == null ? null : targets.get(hit.id());
         UiPointerHit base;
-        if (hit != null && hit.actionable()) {
+        if (hit != null && hit.editor() != null) {
+            UiPointerHit field = hit.editor().hitTest(localX, localY);
+            base = field == null ? UiPointerHit.leaf(target, x, y).within(this) : field.within(target).within(this);
+        } else if (hit != null && hit.actionable()) {
             base = UiPointerHit.leaf(target, x, y).within(this);
         } else {
             // 只读停靠点允许键盘定位，自动点击只认有动作的叶子。
@@ -740,6 +756,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         for (Hotspot spot : hotspots) {
             UiRect screenRect = screenBounds(spot);
             var kind = spot.actionable() ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW;
+            if (spot.editor() != null) {
+                kind = UiLayoutNode.Kind.TEXT_INPUT;
+            }
             var node = new UiLayoutNode(kind, screenRect, label(spot), 0, UiLayoutNode.UNMEASURED,
                     isEnabled(), isVisible(), List.of());
             if (spot.actionable()) {

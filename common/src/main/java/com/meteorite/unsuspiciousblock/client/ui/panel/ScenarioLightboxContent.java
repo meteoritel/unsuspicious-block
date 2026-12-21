@@ -62,7 +62,6 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -159,7 +158,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private FilterBucket activeFilter = FilterBucket.ALL;
     private @Nullable String activeSource;
     private @Nullable UiTextInput search;
-    private boolean searchFocused;
     private @Nullable UiRect searchRect;
     private @Nullable MiniButton clearSearchButton;
     private String searchText = "";
@@ -275,18 +273,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 filtersChanged();
             }
         });
-        next.focusChanged(searchFocused);
+        next.setOnCommit(value -> next.focusState().clear());
         search = next;
-    }
-
-    private void setSearchFocused(boolean focused) {
-        if (searchFocused == focused) {
-            return;
-        }
-        searchFocused = focused;
-        if (search != null) {
-            search.focusChanged(focused);
-        }
     }
 
     private void clearSearchText() {
@@ -305,36 +293,11 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     }
 
     @Override
-    protected void onPrimaryPress(@Nullable String hotspotId) {
-        if (!SEARCH_FIELD_ID.equals(hotspotId) && !SEARCH_CLEAR_ID.equals(hotspotId)) {
-            setSearchFocused(false);
-        }
-    }
-
-    @Override
-    protected boolean handleCharTyped(char value, int modifiers) {
-        return searchRect != null && search != null && searchFocused && search.charTyped(value, modifiers);
-    }
-
-    @Override
-    protected boolean handleKeyPressed(int key, int scan, int modifiers) {
-        if (searchRect == null || search == null || !searchFocused) {
-            return false;
-        }
-        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
-            setSearchFocused(false);
-        } else {
-            search.keyPressed(key, scan, modifiers);
-        }
-        return true;
-    }
-
-    @Override
     protected boolean handleEscape() {
-        if (!searchFocused && searchText.isEmpty()) {
+        if (search == null || !search.isFocused() && searchText.isEmpty()) {
             return false;
         }
-        setSearchFocused(false);
+        search.focusState().clear();
         clearSearchText();
         return true;
     }
@@ -809,8 +772,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         field.setBounds(inputX, PAD, inputWidth, CONTROL_HEIGHT);
         field.setHint(Component.literal(TextScroll.trimToWidth(font,
                 lightboxText("search_placeholder").getString(), Math.max(0, inputWidth - 8), TextScroll.DEFAULT_ELLIPSIS)));
-        registerHotspot(SEARCH_FIELD_ID, new UiRect(x, PAD, inputRight - x, CONTROL_HEIGHT),
-                UiRichTooltipSpec.of(List.of(lightboxText("search_placeholder"))), () -> setSearchFocused(true));
+        registerTextInput(SEARCH_FIELD_ID, new UiRect(x, PAD, inputRight - x, CONTROL_HEIGHT),
+                UiRichTooltipSpec.of(List.of(lightboxText("search_placeholder"))), field);
         if (hasClear) {
             UiRect clearRect = new UiRect(searchRect.right() - STEP_BUTTON_WIDTH, PAD, STEP_BUTTON_WIDTH, CONTROL_HEIGHT);
             clearSearchButton = new MiniButton(SEARCH_CLEAR_ID, clearRect, UiAtlas.icon(UiAtlas.Icon.CLOSE),
@@ -1210,9 +1173,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             UiIcon icon = UiAtlas.icon(UiAtlas.Icon.SEARCH);
             icon.render(graphics, searchRect.x() + 2, searchRect.y() + (searchRect.height() - icon.height()) / 2);
             search.render(graphics, font, UiPointer.at(localMouseX, localMouseY));
-            if (searchFocused) {
-                UiPixelShapes.drawRoundedOutline(graphics, search.bounds(), JournalPalette.BORDER_WARM);
-            }
             if (clearSearchButton != null) {
                 renderMiniButton(graphics, font, clearSearchButton, hoveredId, pressedId);
             }

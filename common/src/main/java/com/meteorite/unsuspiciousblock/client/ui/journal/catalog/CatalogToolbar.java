@@ -4,8 +4,8 @@ import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
+import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
 import com.meteorite.unsuspiciousblock.client.ui.support.CatalogSorter;
@@ -44,8 +44,6 @@ public class CatalogToolbar {
     @Nullable
     private String pendingSearchText;
     private long pendingSearchChangedAt;
-    private int horizontalOffset;
-    private int expandedSearchFieldWidth = JournalLayout.SEARCH_FIELD_WIDTH;
 
     // widget 引用
     private UiControl sortButton;
@@ -270,28 +268,21 @@ public class CatalogToolbar {
         }
     }
 
-    public void setHorizontalOffset(int horizontalOffset) {
-        this.horizontalOffset = horizontalOffset;
-    }
-
-    public void setExpandedSearchFieldWidth(int expandedSearchFieldWidth) {
-        this.expandedSearchFieldWidth = Math.max(1, expandedSearchFieldWidth);
-    }
-
-    // —— Widget 创建 ——
-
-    /**
-     * 创建所有目录工具栏 widget，通过 adder 回调注册到 Screen。
-     *
-     * @param screen     ArchaeologyJournalScreen，用于通过 registerWidget 注册 widget
-     * @param bookLayout 书页布局
-     * @param font       字体
-     */
-    public void createWidgets(ArchaeologyJournalScreen screen, JournalBookBackground.BookLayout bookLayout, Font font, boolean categoryHome) {
-        int toolbarY = bookLayout.leftPageY() + JournalLayout.TOOLBAR_Y;
-        int toolbarX = bookLayout.leftPageX()
-                + (bookLayout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
-                + JournalLayout.CATALOG_X_OFFSET + this.horizontalOffset;
+    /** 按目录实际宽度排布工具栏，重排时保留搜索框的编辑状态。 */
+    public void createWidgets(ArchaeologyJournalScreen screen, CatalogPanel panel, Font font, UiAction onBack) {
+        UiRect toolbar = panel.toolbarBounds();
+        int toolbarY = toolbar.y();
+        int toolbarX = toolbar.x();
+        boolean categoryHome = panel.mode() == CatalogPanel.Mode.CATEGORIES;
+        if (!categoryHome) {
+            Component backLabel = Component.translatable(KEY_PREFIX + "category.back");
+            var back = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                    new UiRect(toolbarX, toolbarY, JournalLayout.SEARCH_ICON_SIZE, toolbar.height()),
+                    font, UiAtlas.icon(UiAtlas.Icon.BACK), List.of(backLabel.copy().withStyle(TooltipBuilder.BODY)), onBack);
+            back.setLayoutKey("journal/directory-back");
+            screen.registerWidget(back);
+            toolbarX = back.bounds().right() + JournalLayout.TOOLBAR_GAP;
+        }
 
         var searchAction = Component.translatable(KEY_PREFIX + (searchExpanded ? "search_close" : "search_tooltip"));
         UiControl searchToggleButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
@@ -303,17 +294,15 @@ public class CatalogToolbar {
         screen.registerWidget(searchToggleButton);
 
         // 排序图标按钮
-        int sortOrderX = this.searchExpanded
-                ? toolbarX + JournalLayout.SEARCH_ICON_SIZE + this.expandedSearchFieldWidth + JournalLayout.TOOLBAR_GAP
-                : toolbarX + JournalLayout.SEARCH_ICON_SIZE + JournalLayout.TOOLBAR_GAP;
+        int afterToggleX = searchToggleButton.bounds().right() + JournalLayout.TOOLBAR_GAP;
         this.sortButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
-                new UiRect(sortOrderX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
+                new UiRect(afterToggleX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
                 font, UiAtlas.icon(sortOrderIcon(this.currentSortOrder)),
                 sortOrderTooltipLines(this.currentSortOrder), this::cycleSortOrder);
         screen.registerWidget(this.sortButton);
 
         // 排序方向按钮
-        int sortDirectionX = sortOrderX + JournalLayout.SORT_ICON_SIZE + JournalLayout.TOOLBAR_GAP;
+        int sortDirectionX = sortButton.bounds().right() + JournalLayout.TOOLBAR_GAP;
         this.sortOrderButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 new UiRect(sortDirectionX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
                 font, UiAtlas.icon(sortDirectionIcon(this.sortDescending)),
@@ -322,11 +311,10 @@ public class CatalogToolbar {
 
         // 隐藏未解锁条目按钮
         int iconSize = JournalLayout.SORT_ICON_SIZE;
-        int step = iconSize + JournalLayout.TOOLBAR_GAP;
-        int searchEnd = toolbarX + JournalLayout.SEARCH_ICON_SIZE + expandedSearchFieldWidth;
-        int hideLockedX = searchExpanded ? searchEnd - iconSize
-                : categoryHome ? toolbarX + step : sortDirectionX + step;
-        int rangeX = hideLockedX - JournalLayout.TOOLBAR_GAP - RANGE_WIDTH;
+        int collapsedHideX = categoryHome ? afterToggleX : sortOrderButton.bounds().right() + JournalLayout.TOOLBAR_GAP;
+        int expandedHideX = toolbar.right() - iconSize;
+        int hideLockedX = searchExpanded ? expandedHideX : collapsedHideX;
+        int rangeX = expandedHideX - JournalLayout.TOOLBAR_GAP - RANGE_WIDTH;
         this.hideLockedButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 new UiRect(hideLockedX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
                 font, UiAtlas.icon(hideLockedIcon(this.hideLocked)),
@@ -339,8 +327,7 @@ public class CatalogToolbar {
             searchField.setOnValueChanged(() -> onSearchChanged(searchField.value()));
         }
         searchField.setVisible(searchExpanded);
-        searchField.setBounds(toolbarX + JournalLayout.SEARCH_ICON_SIZE, toolbarY,
-                Math.max(0, rangeX - toolbarX - JournalLayout.SEARCH_ICON_SIZE - JournalLayout.TOOLBAR_GAP), JournalLayout.SEARCH_BAR_HEIGHT);
+        searchField.setBounds(afterToggleX, toolbarY, rangeX - JournalLayout.TOOLBAR_GAP - afterToggleX, toolbar.height());
         searchField.setLayoutKey("journal/search");
         screen.registerWidget(searchField);
         modeButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,

@@ -124,7 +124,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private JournalBookBackground.BookLayout bookLayout;
     private CatalogPanel catalogPanel;
-    private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
     private final UiControl emptyAction;
     private UiControl managementTab;
@@ -851,48 +850,23 @@ public class ArchaeologyJournalScreen extends UiScreen {
         this.syncButtonState();
     }
 
+    private void returnToCategoryHome() {
+        ResourceLocation current = viewModel.selectedCategory();
+        for (int index = 0; index < viewModel.categoryViews().size(); index++) {
+            if (viewModel.categoryViews().get(index).id().equals(current)) {
+                categoryFocusIndex = index;
+                break;
+            }
+        }
+        viewModel.showCategoryHome();
+        catalogToolbar.clearSearch();
+    }
+
     private void positionWidgets(int previousCatalogScrollOffset, boolean updateCatalogProjection) {
         widgetLayout.clear();
 
         // 右页 chrome 由容器统一持有，根只注册实际控件。
         this.rightPage.chromeControls().forEach(this::registerWidget);
-
-        // 目录工具栏
-        boolean categoryHomeMode = this.viewModel.isCategoryHomeMode();
-        this.arrangedCatalogHome = categoryHomeMode;
-        boolean showDirectoryBack = !categoryHomeMode;
-        int toolbarOffset = categoryHomeMode ? 5 : 18;
-        int searchRightEdge = categoryHomeMode
-                ? CatalogPanel.CATEGORY_GRID_WIDTH
-                : JournalLayout.CATALOG_TEXTURE_WIDTH - toolbarOffset;
-        this.catalogToolbar.setHorizontalOffset(toolbarOffset);
-        this.catalogToolbar.setExpandedSearchFieldWidth(searchRightEdge - JournalLayout.SEARCH_ICON_SIZE);
-        this.catalogToolbar.createWidgets(this, this.bookLayout, this.font, categoryHomeMode);
-
-        if (showDirectoryBack) {
-            int backX = this.bookLayout.leftPageX()
-                    + (this.bookLayout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
-                    + JournalLayout.CATALOG_X_OFFSET;
-            int backY = this.bookLayout.leftPageY() + JournalLayout.TOOLBAR_Y;
-            Component backLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.category.back");
-            var directoryBack = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
-                    new UiRect(backX, backY, JournalLayout.SEARCH_ICON_SIZE, JournalLayout.SEARCH_ICON_SIZE),
-                    font, UiAtlas.icon(UiAtlas.Icon.BACK), List.of(backLabel.copy().withStyle(TooltipBuilder.BODY)), () -> {
-                        ResourceLocation current = this.viewModel.selectedCategory();
-                        if (current != null) {
-                            for (int index = 0; index < this.viewModel.categoryViews().size(); index++) {
-                                if (this.viewModel.categoryViews().get(index).id().equals(current)) {
-                                    this.categoryFocusIndex = index;
-                                    break;
-                                }
-                            }
-                        }
-                        this.viewModel.showCategoryHome();
-                        rebuildWidgets();
-                    });
-            directoryBack.setLayoutKey("journal/directory-back");
-            this.registerWidget(directoryBack);
-        }
 
         boolean isNewCatalogPanel = this.catalogPanel == null;
         if (isNewCatalogPanel) this.catalogPanel = new CatalogPanel(this.bookLayout);
@@ -906,6 +880,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             catalogPanel.ensureIndexVisible(viewModel.isCategoryHome() ? categoryFocusIndex : viewModel.selectedIndex());
         }
         this.restoredCatalogScrollOffset = 0;
+        catalogToolbar.createWidgets(this, catalogPanel, font, this::returnToCategoryHome);
 
         // 日志工具栏
         this.logToolbar.createWidgets(this, this.bookLayout, this.rightPage.getLogPanel(),
@@ -1033,7 +1008,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private void syncCatalogProjection(boolean revealSelection) {
         if (catalogPanel == null) return;
-        if (arrangedCatalogHome != viewModel.isCategoryHomeMode()) {
+        boolean showingCategories = catalogPanel.mode() == CatalogPanel.Mode.CATEGORIES;
+        if (showingCategories != viewModel.isCategoryHome()) {
             positionWidgets(catalogPanel.getScrollOffset(), true);
         } else {
             publishCatalogProjection(revealSelection);

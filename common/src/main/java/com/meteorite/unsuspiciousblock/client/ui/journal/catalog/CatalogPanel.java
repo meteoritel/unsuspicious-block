@@ -164,10 +164,10 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     private static final int ENTRY_ICON_GAP = 3;
     private static final int ENTRY_RIGHT_PAD = 5;
     private static final UiGridMetrics CATEGORY_METRICS = new UiGridMetrics(2, CARD_WIDTH, CARD_HEIGHT, CARD_GAP_X, CARD_GAP_Y);
-    private static final UiGridMetrics TABLE_METRICS = new UiGridMetrics(1,
-            JournalLayout.CATALOG_TEXTURE_WIDTH - SCROLLBAR_WIDTH - SCROLLBAR_GAP - 1,
+    private static final int TABLE_ROW_WIDTH = JournalLayout.CATALOG_TEXTURE_WIDTH - SCROLLBAR_WIDTH - SCROLLBAR_GAP - 1;
+    private static final UiGridMetrics TABLE_METRICS = new UiGridMetrics(1, TABLE_ROW_WIDTH,
             JournalLayout.CATALOG_ROW_HEIGHT, 0, JournalLayout.CATALOG_ROW_GAP);
-    public static final int CATEGORY_GRID_WIDTH = CARD_WIDTH * 2 + CARD_GAP_X;
+    private static final int CATEGORY_GRID_WIDTH = CARD_WIDTH * 2 + CARD_GAP_X;
 
     private JournalBookBackground.BookLayout layout;
     private final UiScrollView view = new UiScrollView();
@@ -268,6 +268,13 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         return this.mode;
     }
 
+    /** 工具栏沿用当前卡片网格或目录行的左右边界，留出滚动条。 */
+    public UiRect toolbarBounds() {
+        boolean categoriesVisible = mode == Mode.CATEGORIES;
+        return new UiRect(categoriesVisible ? categoryLeft() : buttonX(), layout.leftPageY() + JournalLayout.TOOLBAR_Y,
+                categoriesVisible ? CATEGORY_GRID_WIDTH : TABLE_ROW_WIDTH, JournalLayout.SEARCH_BAR_HEIGHT);
+    }
+
     /**
      * 使用绘制时同一视口像素区间与展示语义，未解锁表不导出真实身份。
      */
@@ -333,7 +340,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
             int index = CATEGORY_METRICS.indexAt(mouseX - categoryLeft(), y, categories.size());
             return index < 0 ? ClickResult.NONE : new ClickResult(index, false);
         }
-        if (mouseX < buttonX() || mouseX >= buttonX() + buttonWidth()) return ClickResult.NONE;
+        if (mouseX < buttonX() || mouseX >= buttonX() + TABLE_ROW_WIDTH) return ClickResult.NONE;
         int index = TABLE_METRICS.indexAt(mouseX - buttonX(), y, entries.size());
         if (index < 0) return ClickResult.NONE;
         CatalogEntryData entry = entries.get(index);
@@ -415,7 +422,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
                              int x, int y, boolean hovered, boolean selected) {
         int state = entry.unlocked() ? (selected ? 2 : hovered ? 1 : 0) : 3;
         int v = state == 3 ? LOCKED_STATE_V : UNLOCKED_STATE_V[state];
-        graphics.blit(ENTRY_TEXTURE, x, y, buttonWidth(), JournalLayout.CATALOG_ROW_HEIGHT,
+        graphics.blit(ENTRY_TEXTURE, x, y, TABLE_ROW_WIDTH, JournalLayout.CATALOG_ROW_HEIGHT,
                 0, v, JournalLayout.CATALOG_TEXTURE_WIDTH, 19,
                 JournalLayout.CATALOG_TEXTURE_WIDTH, JournalLayout.CATALOG_TEXTURE_HEIGHT);
         int indent = entry.depth() * 8;
@@ -430,7 +437,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         String text = entry.unlocked() ? entryNameText(entry) : "";
         int ticks = hovered ? this.entryScrollTicks.merge(entry.id(), 1, Integer::sum) : 0;
         if (!hovered) this.entryScrollTicks.put(entry.id(), 0);
-        int labelWidth = Math.max(8, x + buttonWidth() - rightReserve - textX);
+        int labelWidth = Math.max(8, x + TABLE_ROW_WIDTH - rightReserve - textX);
         UiTextMetrics.Measured measured = hovered
                 ? this.metrics.measure(font, text)
                 : this.metrics.fit(text, labelWidth, font);
@@ -438,7 +445,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
                 labelWidth,
                 entry.child() ? CHILD_COLOR : selected ? SELECTED_COLOR : NORMAL_COLOR,
                 hovered, ticks, false);
-        int right = x + buttonWidth() - ENTRY_RIGHT_PAD;
+        int right = x + TABLE_ROW_WIDTH - ENTRY_RIGHT_PAD;
         if (entry.favorite()) {
             right -= UiAtlas.ICON_SIZE;
             UiAtlas.icon(UiAtlas.Icon.FAVORITE_BADGE).render(graphics, right, y + 5);
@@ -499,7 +506,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
     private void syncViewport() {
         int left = Math.min(buttonX(), categoryLeft());
-        this.view.setViewport(left, listTop(), buttonX() + buttonWidth() + SCROLLBAR_GAP + SCROLLBAR_WIDTH - left, listHeight());
+        this.view.setViewport(left, listTop(), buttonX() + TABLE_ROW_WIDTH + SCROLLBAR_GAP + SCROLLBAR_WIDTH - left, listHeight());
         this.view.setScrollbarWidth(SCROLLBAR_WIDTH);
     }
 
@@ -557,10 +564,6 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     private int buttonX() {
         return this.layout.leftPageX() + (this.layout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
                 + JournalLayout.CATALOG_X_OFFSET;
-    }
-
-    private int buttonWidth() {
-        return JournalLayout.CATALOG_TEXTURE_WIDTH - SCROLLBAR_WIDTH - SCROLLBAR_GAP - 1;
     }
 
     public enum Mode {CATEGORIES, TABLES}
