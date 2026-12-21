@@ -119,6 +119,14 @@ data/unsuspiciousblock/
 
 [`AuraGroundPath`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraGroundPath.java) 按实际脚位和原版路点约定校验地面路径，导航负责进度与重算。[`AuraFlight`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraFlight.java) 保存幻翼的短期受阻状态，供盘旋重选与俯冲退出使用。推进接入处理本次 AI 贡献，惯性与外力继续参与原版物理。幻翼自然生成仍按玩家脚部位置筛选。
 
+### 猫与咕噜荆芥
+
+[`PurrmintCatGoal`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/PurrmintCatGoal.java) 随原版 `Cat.reassessTameGoals` 调整优先级，限定 `EntityType.CAT`。野猫先响应避让、引诱与捕猎，驯服猫保留坐下指令，仅在来访期间让出坐姿。服务端按脚位筛选光环，低频抽取来访机会，向覆盖该格的源旁边发起一次多目标寻路。抵达前复核落脚点，停留时持续检查选定源和猫的状态。
+
+服务端以完整呼吸周期安排休息、点头和抖耳，片段与开始时刻随实体数据同步。猫的 NBT 仅保留未到期的来访冷却，卸载时正在播放的动作按最短冷却计。重新加载后由原版 AI 接管。
+
+在 [Blockbench 工程](../../../texture_files/bbmodel/purrmint_cat.bbmodel) 中编辑动作后，将游戏使用的片段导出为原版 Java 动画类 [`PurrmintAnimations`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/model/PurrmintAnimations.java)。片段时长与 [`PurrmintPose`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/PurrmintPose.java) 的游戏刻数保持一致。客户端 [`PurrmintCatModel`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/model/PurrmintCatModel.java) 按同步的动作和起始时刻驱动毛皮与项圈。睡泡由客户端按点头时刻生成。触发条件和表现见[猫咪来访](../../wiki/zh-Purrmint.md#猫咪来访)。
+
 源方块接线见[方块与物品](blocks-items.md)的「咕噜荆芥」。空间算法、性能口径与效果扩展方式见[光环场内部机制](../internals/aura-field.md)。
 
 ## 10. 扩展点

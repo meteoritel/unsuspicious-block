@@ -10,7 +10,10 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
 import java.util.function.LongConsumer;
 
@@ -77,6 +80,31 @@ public final class BlockAuraField {
     /** 缓存有效时仅进行 section 查找与位查询，不读取世界方块。 */
     public boolean hasEffect(BlockPos pos, AuraEffect effect) {
         return effects.contains(effect) && isCovered(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /** 按距离由近到远返回实际覆盖此格的源，范围与位图相同。 */
+    List<BlockPos> sourcesAt(BlockPos pos, AuraEffect effect) {
+        Coverage coverage = coverageBySection.get(SectionPos.asLong(pos));
+        if (coverage == null || !effects.contains(effect)) {
+            return List.of();
+        }
+        List<BlockPos> sources = new ArrayList<>();
+        LongIterator iterator = coverage.sources.iterator();
+        while (iterator.hasNext()) {
+            BlockPos source = BlockPos.of(iterator.nextLong());
+            if (Math.abs(pos.getX() - source.getX()) <= radius
+                    && Math.abs(pos.getY() - source.getY()) <= radius
+                    && Math.abs(pos.getZ() - source.getZ()) <= radius) {
+                sources.add(source);
+            }
+        }
+        sources.sort(Comparator.comparingDouble(pos::distSqr));
+        return sources;
+    }
+
+    boolean hasSource(BlockPos pos) {
+        LongSet sources = sourcesByChunk.get(ChunkPos.asLong(pos));
+        return sources != null && sources.contains(pos.asLong());
     }
 
     /**

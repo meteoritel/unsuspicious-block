@@ -31,6 +31,7 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 | 模板与骨块来源 | 在结构模板成功写入骨块时记录自然来源 | [方块与物品机制细节](../internals/blocks-items-details.md) |
 | 轻步机关 | 压力板实体筛选及绊线实体判断只对持有轻步的玩家附加过滤；NeoForge 耕地采用可取消事件 | [猫族关系系统](../subsystems/cat-favor.md) |
 | 区域驱避 | 接入索敌、生成玩家筛选、路径候选、AI 推进写入和原版缓存动作 | [实体与 AI](../subsystems/entities-world.md)的「区域光环」 |
+| 猫与荆芥 | 原版猫注册来访 Goal、同步动作，客户端驱动猫模型、项圈与睡泡 | [猫与咕噜荆芥](../subsystems/entities-world.md#猫与咕噜荆芥) |
 | 客户端表现 | 读取受保护界面字段，或转交附魔预览、动态语言与淘盘动画 | [客户端与 GUI](../subsystems/client-ui.md) |
 | 铁砧 | 双平台共用的材料修复接入与原生经验等级费用采集 | [方块与物品](../subsystems/blocks-items.md) · [客户端与 GUI](../subsystems/client-ui.md) |
 | Fabric 专用补齐 | 补齐剪羊毛、耕地变化过滤、方块掉落修改与第一人称手部动画 | [实体与 AI](../subsystems/entities-world.md)、[附魔系统](../subsystems/enchantment.md)、[淘洗系统](../subsystems/panning.md)、[方块与物品](../subsystems/blocks-items.md) |

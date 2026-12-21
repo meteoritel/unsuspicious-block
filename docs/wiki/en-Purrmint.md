@@ -37,8 +37,16 @@ Mature Purrmint and Potted Purrmint provide the exact same protection (seedlings
 - **Repelling Creepers & Phantoms**: Vanilla Creepers and Phantoms avoid movement destinations and attack targets inside the protected zone, routing around it instead. If one is already chasing you when you step inside, its next pathfinding or flight update drops aggro and cancels swelling or swooping attacks aimed at you.
 - **Phantom Spawning Protection**: Natural Phantom spawning skips any player whose feet are inside a Purrmint aura (players outside the zone can still trigger Phantom spawns).
 
+## Visiting cats
+
+Leave a dry, level space beside a mature plant or a flower pot containing Purrmint. Wild cats and **tamed cats ordered to sit** within the aura may wander over. Cats set to follow stay with their owner. Wild cats give priority to avoiding players, following food and hunting. The scent travels through walls, but the cat still needs a path to the plant.
+
+Watch for two little sniffs and a cheek rub. Some cats go back for a second rub before tucking in their paws, curling their tail and dozing for **17–34 seconds**. Look closely for a flick of one ear or a little sleep bubble on a nodding nose.
+
+Wild cats resume their usual activities when they wake up. Tamed cats sit down beside the plant. Calling a cat to follow, removing the plant or hurting the cat interrupts the nap. Cats wait **2–4 minutes** before considering another visit.
+
 ## Practical Limits
 
 - Inside/outside checks use the **block at a player's or mob's feet**, and the aura remains active as long as the chunk containing the Purrmint is loaded.
 - Mobs already inside the zone can walk or fly out on their own; the aura does not push mobs out physically.
-- The aura governs active mob movement and targeting only—knockback, water currents, or falling can still carry mobs inside, and Creepers manually ignited with flint and steel continue their vanilla fuse.
+- Repulsion affects voluntary movement and targeting. Knockback, water currents or falling can still carry mobs inside, and Creepers manually ignited with flint and steel continue their vanilla fuse.

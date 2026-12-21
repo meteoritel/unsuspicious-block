@@ -1,4 +1,22 @@
 {
+  "cat_sniff": {
+    "subtitle": "sounds.unsuspiciousblock.cat_sniff",
+    "sounds": [
+      { "type": "event", "name": "minecraft:entity.fox.sniff", "pitch": 1.55 }
+    ]
+  },
+  "cat_nuzzle": {
+    "subtitle": "sounds.unsuspiciousblock.cat_nuzzle",
+    "sounds": [
+      { "type": "event", "name": "minecraft:block.grass.hit", "pitch": 1.35 }
+    ]
+  },
+  "cat_sleep_bubble": {
+    "subtitle": "sounds.unsuspiciousblock.cat_sleep_bubble",
+    "sounds": [
+      { "type": "event", "name": "minecraft:block.bubble_column.bubble_pop", "pitch": 1.6 }
+    ]
+  },
   "suspicious_reader_scan": {
     "subtitle": "sounds.unsuspiciousblock.suspicious_reader_scan",
     "sounds": [

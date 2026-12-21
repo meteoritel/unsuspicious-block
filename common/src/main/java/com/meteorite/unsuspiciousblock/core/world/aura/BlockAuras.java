@@ -10,13 +10,14 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /** 服务端世界与光环场的生命周期接入，所有查询只消费内存索引。 */
 public final class BlockAuras {
     private static final int PURRMINT_RADIUS = 8;
-    private static final Set<AuraEffect> PURRMINT_EFFECTS = Set.of(AuraEffect.MONSTER_REPULSION);
+    private static final Set<AuraEffect> PURRMINT_EFFECTS = Set.of(AuraEffect.MONSTER_REPULSION, AuraEffect.CAT_ATTRACTION);
     private static final Map<ServerLevel, BlockAuraField> FIELDS = new IdentityHashMap<>();
 
     private BlockAuras() {
@@ -38,6 +39,18 @@ public final class BlockAuras {
         }
         BlockAuraField field = FIELDS.get(serverLevel);
         return field != null && field.hasEffect(pos, effect);
+    }
+
+    /** 仅在需要向具体源寻路时枚举覆盖脚位的源。 */
+    public static List<BlockPos> sourcesAt(ServerLevel level, BlockPos pos, AuraEffect effect) {
+        BlockAuraField field = FIELDS.get(level);
+        return field == null ? List.of() : field.sourcesAt(pos, effect);
+    }
+
+    /** 复核选中的源，避免重叠覆盖掩盖目标的移除或卸载。 */
+    public static boolean hasSource(ServerLevel level, BlockPos source) {
+        BlockAuraField field = FIELDS.get(level);
+        return field != null && field.hasSource(source);
     }
 
     /** 检查主动移动是否入区，同时允许从区内自行离开。 */

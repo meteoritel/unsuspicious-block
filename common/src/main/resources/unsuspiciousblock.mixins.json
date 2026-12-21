@@ -6,6 +6,7 @@
   "refmap": "${mod_id}.refmap.json",
   "mixins": [
     "aura.CreeperFuseAuraMixin",
+    "aura.PurrmintCatMixin",
     "aura.GroundJumpAuraMixin",
     "aura.GroundMovementAuraMixin",
     "aura.GroundNavigationAuraMixin",
