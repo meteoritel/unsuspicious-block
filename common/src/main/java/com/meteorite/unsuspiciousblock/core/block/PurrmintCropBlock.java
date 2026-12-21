@@ -1,10 +1,15 @@
 package com.meteorite.unsuspiciousblock.core.block;
 
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
+import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.item.Item.TooltipContext;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.Level;
@@ -21,6 +26,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.List;
+
 /** 咕噜荆芥幼苗，在耕地上生长并于最后一次生长时替换为成熟植株。 */
 public class PurrmintCropBlock extends CropBlock {
     public static final MapCodec<PurrmintCropBlock> CODEC = simpleCodec(PurrmintCropBlock::new);
@@ -29,6 +36,7 @@ public class PurrmintCropBlock extends CropBlock {
     private static final int GROWTH_SKIP_BOUND = 3;
     private static final float GROWTH_CHANCE_SCALE = 25.0F;
     private static final int STAGE_INCREASE = 1;
+    private static final String SEED_TOOLTIP_KEY = "item.unsuspiciousblock.purrmint_seeds.tooltip.desc";
     private static final float BASE_GROWTH_SPEED = 1.0F;
     private static final float DRY_SOIL_GROWTH = 1.0F;
     private static final float WET_SOIL_GROWTH = 3.0F;
@@ -47,6 +55,13 @@ public class PurrmintCropBlock extends CropBlock {
     @Override
     public @NotNull MapCodec<PurrmintCropBlock> codec() {
         return CODEC;
+    }
+
+    @Override
+    public void appendHoverText(@NotNull ItemStack stack, @NotNull TooltipContext context,
+                                @NotNull List<Component> tooltipLines, @NotNull TooltipFlag flag) {
+        super.appendHoverText(stack, context, tooltipLines, flag);
+        new TooltipBuilder(tooltipLines).intro(SEED_TOOLTIP_KEY);
     }
 
     @Override

@@ -50,6 +50,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.fabricmc.fabric.api.object.builder.v1.trade.TradeOfferHelper;
+import net.fabricmc.fabric.api.registry.CompostingChanceRegistry;
 import net.fabricmc.fabric.api.registry.FabricBrewingRecipeRegistryBuilder;
 import net.fabricmc.fabric.api.registry.FuelRegistry;
 import net.minecraft.core.Holder;
@@ -84,6 +85,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public class UnsuspiciousBlockFabric implements ModInitializer {
+    // 咕噜荆芥花枝堆肥成功率，与原版花卉一致
+    private static final float PURRMINT_SPRIG_COMPOST_CHANCE = 0.65F;
 
     @Override
     public void onInitialize() {
@@ -127,6 +130,8 @@ public class UnsuspiciousBlockFabric implements ModInitializer {
 
         // 花火粉可作为燃料——800t 可烧炼 4 个物品（煤炭 1600t 烧 8 个）
         FuelRegistry.INSTANCE.add(ModItems.SPARK_DUST, 800);
+        // 咕噜荆芥花枝可堆肥，成功概率与 NeoForge 数据映射保持一致
+        CompostingChanceRegistry.INSTANCE.add(ModItems.PURRMINT_SPRIG, PURRMINT_SPRIG_COMPOST_CHANCE);
 
         // 刷子或考古铲右键不可疑方块时立即破坏，潜行交互同样生效
         UseBlockCallback.EVENT.register((player, level, hand, hitResult) ->

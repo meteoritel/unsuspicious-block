@@ -215,6 +215,7 @@
   "block.unsuspiciousblock.purrmint_crop": "咕噜荆芥幼苗",
   "block.unsuspiciousblock.potted_purrmint": "咕噜荆芥盆栽",
   "item.unsuspiciousblock.purrmint_seeds": "咕噜荆芥种子",
+  "item.unsuspiciousblock.purrmint_seeds.tooltip.desc": "可由嗅探兽挖出",
   "item.unsuspiciousblock.purrmint_sprig": "咕噜荆芥花枝",
   "item.unsuspiciousblock.purrmint_sprig.tooltip.desc": "从成熟咕噜荆芥上剪下的芬芳花枝。",
   "item.minecraft.potion.effect.catfooted": "灵猫药水",

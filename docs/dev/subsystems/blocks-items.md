@@ -34,7 +34,7 @@
 
 - **数据资源**：配方位于 `data/unsuspiciousblock/recipe/*.json`；模型、方块状态与语言文件位于 `assets/unsuspiciousblock/`。
 - **网络与客户端**：扫描结果同步使用 `SyncReaderScanResultPayload`（见[网络与同步](../foundation/network.md)）；GUI、HUD 与模型渲染位于 `client/`（见[客户端与 GUI](client-ui.md)）。
-- **平台差异**：花火粉燃料时间（Fabric `FuelRegistry` vs NeoForge `FurnaceFuelBurnTimeEvent`）；标本箱不死图腾代理（Fabric `ServerLivingEntityEvents.ALLOW_DEATH` vs NeoForge `LivingDeathEvent`）；雨天胡萝卜彩蛋掉落替换（Fabric `BlockDropResourcesMixin` vs NeoForge `BlockDropsEvent`）。
+- **平台差异**：花火粉燃料时间（Fabric `FuelRegistry` vs NeoForge `FurnaceFuelBurnTimeEvent`）；咕噜荆芥花枝堆肥（Fabric `CompostingChanceRegistry` vs NeoForge `neoforge:compostables` 数据映射）；标本箱不死图腾代理（Fabric `ServerLivingEntityEvents.ALLOW_DEATH` vs NeoForge `LivingDeathEvent`）；雨天胡萝卜彩蛋掉落替换（Fabric `BlockDropResourcesMixin` vs NeoForge `BlockDropsEvent`）。
 
 ## 2. 核心数据流
 
@@ -147,7 +147,7 @@ flowchart LR
 灵猫药水使用原版普通、喷溅和滞留瓶，基础、延长和强化变体保存在 `POTION_CONTENTS`。两平台在酿造注册事件中调用 `PurrmintPotionBrewing`，把粗制药水加咕噜荆芥，以及红石粉延长、萤石粉强化加入原版酿造表。换瓶、药箭、创造栏和 JEI 查表使用原版物品身份。[酿造注册](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/potion/PurrmintPotionBrewing.java)
 
 客户端按瓶型和药水变体选择专属模型。Fabric 和 NeoForge 各自加载独立模型资源，渲染时从当前烘焙结果查询。专属全彩图所在层保留其原色，普通药水及其他药水变体按各自模型绘制。[药水模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/render/PurrmintPotionModels.java)
-- **剪刀采剪花枝**：`PurrmintBlock#useItemOn` 结合原版 `Items.SHEARS`、`instanceof ShearsItem`、`#c:tools/shear`（`ModItems.COMMON_SHEAR_TOOLS`）与 `Services.PLATFORM.canShearBlock`（NeoForge 检查 `ItemAbilities.SHEARS_HARVEST` / `SHEARS_TRIM`）识别剪刀，并经目标幼苗状态（`age=1`）的 `canSurvive` 确认植株位于耕地上；满足条件时弹出 1–3 个 `ModItems.PURRMINT_SPRIG`、以 `UPDATE_ALL` 退化回 `PurrmintCropBlock(age=1)`（同步触发 `onRemove` 注销光环源）、播放 `SoundEvents.GROWING_PLANT_CROP` 并扣除 1 点耐久。`ShearsDispenseItemBehaviorMixin` 在原版发射器未命中蜂巢或实体时复用 `PurrmintBlock.tryShearByDispenser` 支持自动修剪。
+- **剪刀采剪花枝**：`PurrmintBlock#useItemOn` 结合原版 `Items.SHEARS`、`instanceof ShearsItem`、`#c:tools/shear`（`ModItems.COMMON_SHEAR_TOOLS`）与 `Services.PLATFORM.canShearBlock`（NeoForge 检查 `ItemAbilities.SHEARS_HARVEST` / `SHEARS_TRIM`）识别剪刀，并经目标幼苗状态（`age=1`）的 `canSurvive` 确认植株位于耕地上；满足条件时弹出 1–3 个 `ModItems.PURRMINT_SPRIG`、以 `UPDATE_ALL` 退化回 `PurrmintCropBlock(age=1)`（同步触发 `onRemove` 注销光环源）、播放 `SoundEvents.GROWING_PLANT_CROP` 并扣除 1 点耐久。`ShearsDispenseItemBehaviorMixin` 在原版发射器未命中蜂巢或实体时复用 `PurrmintBlock.tryShearByDispenser` 支持自动修剪。咕噜荆芥花枝两端均注册为 `65%` 堆肥概率（Fabric 通过 `CompostingChanceRegistry`，NeoForge 通过 `data/neoforge/data_maps/item/compostables.json`）。
 
 ## 10. 自定义配方序列化器 (`ModRecipeSerializers`)
 
