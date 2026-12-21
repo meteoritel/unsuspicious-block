@@ -502,7 +502,7 @@ def journal_wire_cache(case):
                dict(detailMultipart=True, invocationComplete=True))
 
     detail_hash = client_diag['detailHashes'][WIRE_STRESS_TABLE]
-    block_path = case.runtime.directory / 'client/unsuspiciousblock_cache/catalog' / f'v1-table-{detail_hash}.bin'
+    block_path = case.runtime.directory / 'client/usb_client_data/usb_cache/catalog' / f'v3-table-{detail_hash}.bin'
     original_digest = wait_for(lambda: digest(block_path) if block_path.is_file() else None, bool, timeout=20)
     case.runtime.stop('client')
     raw_bytes = block_path.read_bytes()

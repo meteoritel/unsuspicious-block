@@ -35,7 +35,7 @@ flowchart TD
 `CatalogGeneration.readSnapshot()` 是首屏目录索引冻结与摘要计算的唯一共享入口，封装当代压缩后的 `CatalogIndexData` 线路字节及未压缩规范正文的 SHA-256：
 
 - **四层读模型与确定性内容摘要**。整代首屏快照仅携带分类结构、表拓扑、轻量物品摘要（含直属与完成资格标记）、初始入口与每张表静态详情的确定性 SHA-256 摘要，索引正文摘要可跨目录代次复用。单表 `TableDetailData` 从 `rulePool().tableView(table)` 按需冻结并受 64 MiB LRU 缓存复用。概率与运行时发现沿 `ScenarioMeasurementDelta` 单独单播。
-- **流式压缩与本地缓存**。`CatalogReadSnapshot` 经 `JournalWireCompression` 边编码边计算未压缩规范正文的 SHA-256 并流式压缩；客户端按索引摘要与表详情摘要优先命中 `<gameDir>/unsuspiciousblock_cache/catalog/` 本地缓存，仅未命中或变更表向服务端分片拉取。[网络与同步](../foundation/network.md)
+- **流式压缩与本地缓存**。`CatalogReadSnapshot` 经 `JournalWireCompression` 边编码边计算未压缩规范正文的 SHA-256 并流式压缩；客户端按索引摘要与表详情摘要优先命中 `<gameDir>/usb_client_data/usb_cache/catalog/` 本地缓存，仅未命中或变更表向服务端分片拉取。[网络与同步](../foundation/network.md)
 - **目录令牌与快照摘要**。代次令牌用于校验单表模拟与详情请求，未压缩正文 SHA-256 用于校验本地与网络交付的内容完整性。
 
 数据包可在 `data/<namespace>/unsuspiciousblock/loot_invocation_entries/<path>.json` 声明独立抽取入口。文件资源 ID 标识入口，`schema_version` 为 `1`，`table` 指向生效战利品表，`host` 取 `chest`、`brush`、`fishing` 或 `panning`。可选 `tool` 引用默认工具物品。目录按玩家进度签发这些入口，收录范围取自战利品追踪设置。

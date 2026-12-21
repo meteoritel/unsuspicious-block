@@ -37,6 +37,9 @@ import java.util.regex.Pattern;
 
 /** 以规范内容摘要跨连接复用静态目录，磁盘操作与解码统一交给单个后台线程。 */
 public final class CatalogContentCache {
+    private static final String CLIENT_DATA_DIR = "usb_client_data";
+    private static final String CACHE_DIR = "usb_cache";
+    private static final String CATALOG_DIR = "catalog";
     private static final int FORMAT_VERSION = 3;
     private static final int MAGIC = 0x55424343; // UBCC
     private static final int HEADER_BYTES = 3 * Integer.BYTES + Byte.BYTES;
@@ -73,7 +76,7 @@ public final class CatalogContentCache {
     private boolean initialized;
 
     CatalogContentCache(Path gameDirectory) {
-        directory = gameDirectory.resolve("unsuspiciousblock_cache").resolve("catalog");
+        directory = gameDirectory.resolve(CLIENT_DATA_DIR).resolve(CACHE_DIR).resolve(CATALOG_DIR);
         manifest = directory.resolve("lru.txt");
     }
 

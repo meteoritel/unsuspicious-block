@@ -127,7 +127,7 @@ Screen 在目录与进度尚未完整提交时保留待恢复目标。日志页�
 本地文件按世界和玩家隔离：
 
 - `journal_ui_preferences.dat` 由偏好 store 管理阅读投影、排序、过滤、收藏和模拟偏好；格式与连续迁移见[本地持久化](../foundation/persistence.md#21-客户端笔记偏好)。
-- `CatalogContentCache` 在 `<gameDir>/unsuspiciousblock_cache/catalog/` 以未压缩规范正文的 SHA-256 跨存档/跨服缓存目录索引与单表静态详情压缩块（上限 `64 MiB`，单后台线程负责读取、解码、原子替换与 LRU 淘汰）；命中本地缓存时跳过对应网络传输，坏块自动清理并回源。
+- `CatalogContentCache` 在 `<gameDir>/usb_client_data/usb_cache/catalog/` 以未压缩规范正文的 SHA-256 跨存档/跨服缓存目录索引与单表静态详情压缩块（上限 `64 MiB`，单后台线程负责读取、解码、原子替换与 LRU 淘汰）；命中本地缓存时跳过对应网络传输，坏块自动清理并回源。
 - `JournalMirror` 从服务端日志摘要渲染统计。日志页按需取得当前表历史，备注与保留设置子页延续父页查询。旧 `journal_log_state.dat` 留在原路径。
 
 `JournalLocalPersistence` 使用同目录临时文件和原子替换，保存失败保留待写冻结 NBT，由既有 tick/退出路径重试；同路径重连优先加载待写快照。切连接先保存旧路径，再推进 epoch 并复位。偏好格式读取失败或未来版本被拒时报告原因，当前路径保持只读以保留原文件。
