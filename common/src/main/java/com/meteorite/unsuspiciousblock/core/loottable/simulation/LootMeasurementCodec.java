@@ -61,7 +61,8 @@ public final class LootMeasurementCodec {
             writeMap(out, value.causes(), LootMeasurementCodec::writeText,
                     (buf, causes) -> writeList(buf, causes, LootMeasurementCodec::writeCause));
             out.writeBoolean(value.possibleUnlisted());
-            RemovalCodec.write(out, value.itemProbabilities().keySet(), value.removals());
+            // 磁盘测量缓存保留键的字典序索引，与已落盘的同版本缓存格式一致。
+            RemovalCodec.write(out, value.itemProbabilities().keySet().stream().sorted().toList(), value.removals());
             out.writeBoolean(value.excludedEntries());
             var bytes = new byte[out.readableBytes()];
             out.readBytes(bytes);
@@ -97,7 +98,8 @@ public final class LootMeasurementCodec {
                     readMap(buf, LootInvocationCodec.ADDRESS::decode, LootMeasurementCodec::readProbability));
             var causes = readMap(in, LootMeasurementCodec::readText, buf -> readList(buf, LootMeasurementCodec::readCause));
             var reading = new SimulationMeasurement(items, children, groups, discoveries, direct, childSources, inlineSources,
-                    in.readBoolean(), identities, calls, causes, RemovalCodec.read(in, items.keySet()), in.readBoolean());
+                    in.readBoolean(), identities, calls, causes,
+                    RemovalCodec.read(in, items.keySet().stream().sorted().toList()), in.readBoolean());
             if (in.isReadable()) throw new DecoderException("Trailing measurement bytes");
             for (var key : reading.removals().keySet()) {
                 if (items.get(key).level() != Probability.Level.IMPOSSIBLE) throw new DecoderException("Invalid removal evidence");

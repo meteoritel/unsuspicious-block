@@ -385,25 +385,27 @@ public final class CatalogStreamCodec {
         buf.writeBoolean(delta.missingProbeSite());
         section(profile, Section.HEADER, start);
         start = CatalogEncodingProfile.mark(profile);
-        buf.writeVarInt(delta.items().size());
-        delta.items().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparing(LootResultSignature::toStoredKey)))
-                .forEach(entry -> {
-                    JournalTargetCodec.write(buf, entry.getKey());
-                    var reading = entry.getValue();
-                    writeProbability(buf, reading.probability());
-                    writePathHints(buf, reading.hints());
-                    buf.writeBoolean(reading.direct());
-                    buf.writeCollection(reading.childSources(), FriendlyByteBuf::writeResourceLocation);
-                    buf.writeCollection(reading.inlineSources(), FriendlyByteBuf::writeUtf);
-                    buf.writeBoolean(reading.discovery() != null);
-                    if (reading.discovery() != null) {
-                        JournalTextCodec.writeOptional(buf, reading.discovery().customName());
-                        JournalTextCodec.writeOptional(buf, reading.discovery().tooltipHint());
-                    }
-                    if (entry.getKey().similarInjectionSource() != null) {
-                        buf.writeBoolean(reading.enchanted());
-                    }
-                });
+        var orderedItems = delta.items().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(Comparator.comparing(LootResultSignature::toStoredKey)))
+                .toList();
+        buf.writeVarInt(orderedItems.size());
+        for (var entry : orderedItems) {
+            JournalTargetCodec.write(buf, entry.getKey());
+            var reading = entry.getValue();
+            writeProbability(buf, reading.probability());
+            writePathHints(buf, reading.hints());
+            buf.writeBoolean(reading.direct());
+            buf.writeCollection(reading.childSources(), FriendlyByteBuf::writeResourceLocation);
+            buf.writeCollection(reading.inlineSources(), FriendlyByteBuf::writeUtf);
+            buf.writeBoolean(reading.discovery() != null);
+            if (reading.discovery() != null) {
+                JournalTextCodec.writeOptional(buf, reading.discovery().customName());
+                JournalTextCodec.writeOptional(buf, reading.discovery().tooltipHint());
+            }
+            if (entry.getKey().similarInjectionSource() != null) {
+                buf.writeBoolean(reading.enchanted());
+            }
+        }
         section(profile, Section.ITEMS, start);
         start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(delta.children().size());
@@ -443,7 +445,8 @@ public final class CatalogStreamCodec {
                 buf.writeUtf(JournalTextCodec.plain(cause.operation()));
             }
         });
-        RemovalCodec.write(buf, delta.items().keySet().stream().map(LootResultSignature::toStoredKey).toList(), delta.removals());
+        // 与上方物品的线路顺序保持一致，避免客户端仅持展示摘要时重排导致索引错位。
+        RemovalCodec.write(buf, orderedItems.stream().map(entry -> entry.getKey().toStoredKey()).toList(), delta.removals());
         section(profile, Section.MEASUREMENTS, start);
         if (profile != null) profile.log("measurement", address);
     }
@@ -484,8 +487,10 @@ public final class CatalogStreamCodec {
         var identities = new LinkedHashMap<ResourceLocation, Probability>();
         count = readCount(buf);
         for (int i = 0; i < count; i++) identities.put(buf.readResourceLocation(), readProbability(buf));
+        // items 为 LinkedHashMap，直接按收到的线路顺序解释移除索引。
+        var itemKeys = items.keySet().stream().map(LootResultSignature::toStoredKey).toList();
         return new ScenarioMeasurementDelta(status, possibleUnlisted, excludedEntries, missingProbeSite, items, children, groups, identities,
-                readObservationCauses(buf), RemovalCodec.read(buf, items.keySet().stream().map(LootResultSignature::toStoredKey).toList()));
+                readObservationCauses(buf), RemovalCodec.read(buf, itemKeys));
     }
 
     /** 线上摘要为定长 SHA-256，Java 接口使用十六进制内容键。 */

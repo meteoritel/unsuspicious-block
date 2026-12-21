@@ -126,6 +126,7 @@ import org.jetbrains.annotations.Nullable;
 public final class ArchaeologyJournalServerCatalog {
     private static final int DYNAMIC_STATE_CHECK_TICKS = 20;
     private static final int SMELTING_CHECK_TICKS = 100;
+    private static final int MAX_AUTO_REFRESH_BACKOFF_TICKS = 1200;
     // 逐条下发的上限；超出部分只保留总数，提示行不随表数量无限膨胀。
     private static final int UNTRACKED_NOTICE_LIMIT = 64;
 
@@ -373,20 +374,38 @@ public final class ArchaeologyJournalServerCatalog {
     /** 标准配置在收到事件后刷新。外部动态输入由捕获器在有界检查点核对。 */
     public static void refreshLootConfiguration(MinecraftServer server) {
         var resources = resourceAnalysis;
-        if (resources == null || resources.registries() != server.reloadableRegistries()) return;
-        boolean requested = CONFIGURATION_REFRESH_REQUESTED.getAndSet(false);
+        if (resources == null || resources.registries() != server.reloadableRegistries()) {
+            return;
+        }
+
+        boolean eventRequested = CONFIGURATION_REFRESH_REQUESTED.getAndSet(false);
         int tick = server.getTickCount();
-        if (requested || tick % DYNAMIC_STATE_CHECK_TICKS == 0) {
+        boolean retryingFailure = resources.inAutoRefreshBackoff();
+        if (retryingFailure && !eventRequested && !resources.readyForAutoRefreshRetry(tick)) {
+            return;
+        }
+
+        boolean driftRequested = resources.consumeDriftRefresh();
+        boolean immediate = eventRequested || retryingFailure || driftRequested;
+        if (immediate || tick % DYNAMIC_STATE_CHECK_TICKS == 0) {
             var captures = resources.rules().refreshConfiguration(activeAnalysisTables());
             if (captures != resources.captures()) {
                 if (!rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures)) {
-                    requestConfigurationRefresh();
+                    resources.recordAutoRefreshFailure(tick);
                 }
                 return;
             }
         }
-        if ((requested || tick % SMELTING_CHECK_TICKS == 0) && applied != null && applied.preview().smeltingChanged()) {
-            rebuild(server, ServerLootTableConfigManager.snapshot(), false);
+
+        if ((immediate || tick % SMELTING_CHECK_TICKS == 0) && applied != null && applied.preview().smeltingChanged()) {
+            if (!rebuild(server, ServerLootTableConfigManager.snapshot(), false)) {
+                resources.recordAutoRefreshFailure(tick);
+            }
+            return;
+        }
+
+        if (retryingFailure) {
+            resources.clearAutoRefreshBackoff();
         }
     }
 
@@ -437,6 +456,9 @@ public final class ArchaeologyJournalServerCatalog {
         applied = new Applied(settings, signatureExclusions, generation, preview);
         generation.observationStore().revalidate(generation::observationStructure);
         rebuildFailed = false;
+        if (resourceAnalysis != null) {
+            resourceAnalysis.clearAutoRefreshBackoff();
+        }
         var identity = generation.readSnapshot().identity();
         Constants.LOG.info("{}Server catalog published: generation={} revision={} tables={} hash={}",
                 Constants.LOG_TAG, identity.generation(), identity.revision(), generation.staticTables().size(),
@@ -488,7 +510,8 @@ public final class ArchaeologyJournalServerCatalog {
         var resources = Objects.requireNonNull(resourceAnalysis);
         if (CONFIGURATION_REFRESH_REQUESTED.get() || resources.captures().inputsChanged(activeAnalysisTables())
                 || applied.preview().smeltingChanged()) {
-            requestConfigurationRefresh();
+            // 仅通知主线程核对输入漂移，不覆写外部配置事件标记，避免打断同一失败的自动重试退避。
+            resources.requestDriftRefresh();
             return true;
         }
         return false;
@@ -546,6 +569,9 @@ public final class ArchaeologyJournalServerCatalog {
         private final JournalCategoryLoader.CategorySet categories;
         private final DiscoveredLootEdges discoveries;
         private int nextPublication;
+        private boolean driftRefreshPending;
+        private int autoRefreshBackoffTicks;
+        private int nextAutoRefreshTick;
         private final Set<ResourceLocation> encountered = new HashSet<>();
         private final ArrayDeque<ResourceLocation> pendingEncounters = new ArrayDeque<>();
         private @Nullable Map<ResourceLocation, LootEntryFacts.Entry> entries;
@@ -586,6 +612,37 @@ public final class ArchaeologyJournalServerCatalog {
 
         JournalCategoryLoader.CategorySet categories() {
             return categories;
+        }
+
+        private void requestDriftRefresh() {
+            driftRefreshPending = true;
+        }
+
+        private boolean consumeDriftRefresh() {
+            boolean pending = driftRefreshPending;
+            driftRefreshPending = false;
+            return pending;
+        }
+
+        private boolean inAutoRefreshBackoff() {
+            return autoRefreshBackoffTicks > 0;
+        }
+
+        private boolean readyForAutoRefreshRetry(int tick) {
+            return tick >= nextAutoRefreshTick;
+        }
+
+        private void recordAutoRefreshFailure(int tick) {
+            autoRefreshBackoffTicks = autoRefreshBackoffTicks == 0
+                    ? DYNAMIC_STATE_CHECK_TICKS
+                    : Math.min(MAX_AUTO_REFRESH_BACKOFF_TICKS, autoRefreshBackoffTicks * 2);
+            nextAutoRefreshTick = tick + autoRefreshBackoffTicks;
+        }
+
+        private void clearAutoRefreshBackoff() {
+            driftRefreshPending = false;
+            autoRefreshBackoffTicks = 0;
+            nextAutoRefreshTick = 0;
         }
 
         private void recordEncounter(ResourceLocation table) {
@@ -924,6 +981,14 @@ public final class ArchaeologyJournalServerCatalog {
         var generation = currentGeneration();
         if (generation != null && ref.generation() == generation.generation()) {
             generation.syncPosition(player.getUUID(), ref, input, requestPosition(player));
+        }
+    }
+
+    /** 玩家断开连接时清理当代的观察订阅与已同步位置，避免重连沿用旧连接坐标。 */
+    public static void forgetPlayer(UUID playerId) {
+        var generation = currentGeneration();
+        if (generation != null) {
+            generation.forgetWatcher(playerId);
         }
     }
 

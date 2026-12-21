@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.PersonalLootSessions;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalDataMigrationManager;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalLogState;
@@ -77,9 +78,10 @@ public final class JournalPlayerDataService {
         ArchaeologyJournalNetwork.syncPreparedPlayerOnJoin(player);
     }
 
-    // 玩家退出：刷新并卸载该玩家的日志缓存；进度仍由原版玩家保存流程负责
+    // 玩家退出：清理个人会话、目录观察与位置，并刷新卸载该玩家的日志缓存；进度仍由原版玩家保存流程负责
     public static void onPlayerLeft(ServerPlayer player) {
         PersonalLootSessions.forget(player);
+        ArchaeologyJournalServerCatalog.forgetPlayer(player.getUUID());
         MinecraftServer server = player.getServer();
         if (server != null) {
             JournalLogStorage.unloadPlayer(server, player.getUUID());

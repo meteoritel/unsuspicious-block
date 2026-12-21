@@ -2,7 +2,10 @@
 
 ## [1.6.2]
 
-> **联机升级提示：** 客户端和服务端均需更新至 **1.6.2**。
+### 升级说明
+
+- **多人联机：** 客户端和服务端均需更新至 **1.6.2**。
+- **旧存档实机发现记录：** 由于掉落规则与结构校验口径调整，旧存档中世界共享的「实机发现」模组掉落补充会在首次重建目录后失效，需要重新实际获得对应掉落以再次积累；玩家的个人笔记解锁、物品收集进度与考古日志完整保留。
 
 ### 新增
 
@@ -21,13 +24,16 @@
 #### 铁砧
 
 - **猫之瞳：** 铁砧费用提示按实际结算展示费用明细；使用古代金币修复时，物品保留原有的铁砧惩罚值。
-- 
+
 ### 修复
 
 - 修复部分场景下附魔、维度和群系条件影响掉落概率计算的问题。
 - 修复部分模组掉落、子表来源和概率结果显示不准确的问题。
 
-> **Multiplayer Note:** Both the client and server must be updated to **1.6.2**.
+### Upgrading
+
+- **Multiplayer:** Both the client and server must be updated to **1.6.2**.
+- **Existing World Discoveries:** Due to updated loot rule and structure checks, world-shared in-game modded drop discoveries from earlier saves expire on the first full catalog rebuild and will need to be earned again through gameplay. Personal journal unlocks, item progress, and excavation logs are preserved.
 
 ### Added
 
