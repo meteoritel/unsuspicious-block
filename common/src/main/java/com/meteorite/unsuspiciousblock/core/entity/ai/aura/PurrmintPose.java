@@ -11,14 +11,25 @@ public enum PurrmintPose {
     IDLE(0),
     SCENT_ENTER(14),
     SCENT_LOOP(56),
-    SCENT_TO_LOAF(24),
+    SCENT_EXIT(13),
+    LOAF_ENTER(24),
     LOAF_LOOP(68),
     LOAF_NOD(68),
     LOAF_EAR(68),
-    LOAF_EXIT(20);
+    LOAF_EXIT(20),
+    REST_ENTER(36),
+    REST_LOOP(168),
+    REST_BLINK(84),
+    REST_EXIT(34),
+    LOUNGE_ENTER(54),
+    LOUNGE_LOOP(176),
+    LOUNGE_STRETCH(88),
+    LOUNGE_EXIT(53);
 
     /** 点头最低处的气泡破裂时刻。 */
     public static final int BUBBLE_POP_TICK = 40;
+    /** 垫爪慢眨眼时鼻尖上耸的时刻。 */
+    public static final int REST_SNIFF_TICK = 31;
     private static final int SNIFF_TICK = 2;
     private static final int NUZZLE_TICK = 28;
     private static final int PURR_TICK = 15;
@@ -34,6 +45,11 @@ public enum PurrmintPose {
         return ticks;
     }
 
+    /** 起身片段结束后将尾巴和行为控制交还原版。 */
+    public boolean isRestExit() {
+        return this == LOAF_EXIT || this == REST_EXIT || this == LOUNGE_EXIT;
+    }
+
     void playCues(ServerLevel level, Cat cat, int tick) {
         switch (this) {
             case SCENT_LOOP -> {
@@ -47,9 +63,15 @@ public enum PurrmintPose {
                     }
                 }
             }
-            case SCENT_TO_LOAF, LOAF_LOOP, LOAF_EAR -> {
-                if (tick == PURR_TICK && (this == SCENT_TO_LOAF || cat.getRandom().nextBoolean())) {
+            case LOAF_ENTER, REST_ENTER, LOUNGE_ENTER, LOAF_LOOP, LOAF_EAR, REST_LOOP, LOUNGE_LOOP, LOUNGE_STRETCH -> {
+                boolean settling = this == LOAF_ENTER || this == REST_ENTER || this == LOUNGE_ENTER;
+                if (tick == PURR_TICK && (settling || cat.getRandom().nextBoolean())) {
                     cat.playSound(SoundEvents.CAT_PURR, 0.32F, 0.9F + cat.getRandom().nextFloat() * 0.2F);
+                }
+            }
+            case REST_BLINK -> {
+                if (tick == REST_SNIFF_TICK) {
+                    cat.playSound(ModSounds.CAT_SNIFF.value(), 0.13F, 1.05F);
                 }
             }
             case LOAF_NOD -> {
@@ -57,7 +79,7 @@ public enum PurrmintPose {
                     cat.playSound(ModSounds.CAT_SLEEP_BUBBLE.value(), 0.17F, 1.0F);
                 }
             }
-            case LOAF_EXIT -> {
+            case LOAF_EXIT, REST_EXIT, LOUNGE_EXIT -> {
                 if (tick == WAKE_TICK) {
                     cat.playSound(SoundEvents.CAT_PURREOW, 0.38F, 1.08F);
                 }

@@ -85,11 +85,12 @@ public final class PurrmintCatModel extends HierarchicalModel<Cat> {
         float partialTick = ageInTicks - cat.tickCount;
         float tick = Mth.clamp(cat.level().getGameTime() - animation.unsuspiciousblock$poseStart() + partialTick,
                 0, pose.ticks());
-        float blend = switch (pose) {
-            case SCENT_ENTER -> Math.min(1, tick / TAIL_BLEND_TICKS);
-            case LOAF_EXIT -> Math.min(1, (pose.ticks() - tick) / TAIL_BLEND_TICKS);
-            default -> 1;
-        };
+        float blend = 1;
+        if (pose == PurrmintPose.SCENT_ENTER) {
+            blend = Math.min(1, tick / TAIL_BLEND_TICKS);
+        } else if (pose.isRestExit()) {
+            blend = Math.min(1, (pose.ticks() - tick) / TAIL_BLEND_TICKS);
+        }
 
         ModelPart base = root.getChild("tail");
         ModelPart tip = root.getChild("tail2");
@@ -113,11 +114,20 @@ public final class PurrmintCatModel extends HierarchicalModel<Cat> {
         return switch (pose) {
             case SCENT_ENTER -> PurrmintAnimations.SCENT_ENTER;
             case SCENT_LOOP -> PurrmintAnimations.SCENT_LOOP;
-            case SCENT_TO_LOAF -> PurrmintAnimations.SCENT_TO_LOAF;
+            case SCENT_EXIT -> PurrmintAnimations.SCENT_EXIT;
+            case LOAF_ENTER -> PurrmintAnimations.LOAF_ENTER;
             case LOAF_LOOP -> PurrmintAnimations.LOAF_LOOP;
             case LOAF_NOD -> PurrmintAnimations.LOAF_NOD;
             case LOAF_EAR -> PurrmintAnimations.LOAF_EAR;
             case LOAF_EXIT -> PurrmintAnimations.LOAF_EXIT;
+            case REST_ENTER -> PurrmintAnimations.REST_ENTER;
+            case REST_LOOP -> PurrmintAnimations.REST_LOOP;
+            case REST_BLINK -> PurrmintAnimations.REST_BLINK;
+            case REST_EXIT -> PurrmintAnimations.REST_EXIT;
+            case LOUNGE_ENTER -> PurrmintAnimations.LOUNGE_ENTER;
+            case LOUNGE_LOOP -> PurrmintAnimations.LOUNGE_LOOP;
+            case LOUNGE_STRETCH -> PurrmintAnimations.LOUNGE_STRETCH;
+            case LOUNGE_EXIT -> PurrmintAnimations.LOUNGE_EXIT;
             case IDLE -> throw new IllegalArgumentException("空闲姿态由原版猫模型处理");
         };
     }

@@ -18,7 +18,9 @@ public final class ModParticleProviders {
     }
 
     public static final List<Entry<?>> MANIFEST = List.of(
-            new Entry<>(() -> ModParticles.PURRMINT_BUBBLE.get(), PurrmintBubble::provider)
+            new Entry<>(() -> ModParticles.PURRMINT_BUBBLE.get(), PurrmintBubble::provider),
+            new Entry<>(() -> ModParticles.PURRMINT_LEAF, PurrmintMote::provider),
+            new Entry<>(() -> ModParticles.PURRMINT_SLEEP, PurrmintMote::provider)
     );
 
     private ModParticleProviders() {

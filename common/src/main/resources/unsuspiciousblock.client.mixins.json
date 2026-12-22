@@ -7,8 +7,8 @@
   "mixins": [],
   "client": [
     "AbstractContainerScreenAccessor",
-    "CatBubbleMixin",
     "CatModelMixin",
+    "CatRestParticleMixin",
     "ClientLanguageMixin",
     "EnchantmentScreenMixin",
     "HumanoidPanningMixin",

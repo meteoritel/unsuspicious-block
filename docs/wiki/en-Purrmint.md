@@ -41,7 +41,11 @@ Mature Purrmint and Potted Purrmint provide the exact same protection (seedlings
 
 Leave a dry, level space beside a mature plant or a flower pot containing Purrmint. Wild cats and **tamed cats ordered to sit** within the aura may wander over. Cats set to follow stay with their owner. Wild cats give priority to avoiding players, following food and hunting. The scent travels through walls, but the cat still needs a path to the plant.
 
-Watch for two little sniffs and a cheek rub. Some cats go back for a second rub before tucking in their paws, curling their tail and dozing for **17–34 seconds**. Look closely for a flick of one ear or a little sleep bubble on a nodding nose.
+Watch for two little sniffs and a cheek rub. Some cats go back for a second rub. Each cat then picks a pose at random and dozes for **17–34 seconds**.
+
+- **Loafing** cats sometimes flick an ear or nod off with a little sleep bubble on their nose.
+- Cats **resting their chin on their paws** sweep the ground with the tip of their tail. A tiny leaf floats up when they sniff during a slow blink.
+- **Side sleepers** have a lilac Z drifting up beside their ears. Sometimes they stretch their front paws out, hold for a moment, then curl them back in.
 
 Wild cats resume their usual activities when they wake up. Tamed cats sit down beside the plant. Calling a cat to follow, removing the plant or hurting the cat interrupts the nap. Cats wait **2–4 minutes** before considering another visit.
 

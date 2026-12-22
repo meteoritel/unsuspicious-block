@@ -123,9 +123,9 @@ data/unsuspiciousblock/
 
 [`PurrmintCatGoal`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/PurrmintCatGoal.java) 随原版 `Cat.reassessTameGoals` 调整优先级，限定 `EntityType.CAT`。野猫先响应避让、引诱与捕猎，驯服猫保留坐下指令，仅在来访期间让出坐姿。服务端按脚位筛选光环，低频抽取来访机会，向覆盖该格的源旁边发起一次多目标寻路。抵达前复核落脚点，停留时持续检查选定源和猫的状态。
 
-服务端以完整呼吸周期安排休息、点头和抖耳，片段与开始时刻随实体数据同步。猫的 NBT 仅保留未到期的来访冷却，卸载时正在播放的动作按最短冷却计。重新加载后由原版 AI 接管。
+闻香结束后，服务端在揣手、垫爪趴卧和舒展侧卧中等概率选择一种姿势。每次来访只选一次，入卧、呼吸、间歇动作和起身均取自同组。服务端随机安排唤醒时刻，为最后一个完整片段预留时间，在片段结束时起身。片段与开始时刻随实体数据同步。猫的 NBT 仅保留未到期的来访冷却，卸载时正在播放的动作按最短冷却计。重新加载后由原版 AI 接管。
 
-在 [Blockbench 工程](../../../texture_files/bbmodel/purrmint_cat.bbmodel) 中编辑动作后，将游戏使用的片段导出为原版 Java 动画类 [`PurrmintAnimations`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/model/PurrmintAnimations.java)。片段时长与 [`PurrmintPose`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/PurrmintPose.java) 的游戏刻数保持一致。客户端 [`PurrmintCatModel`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/model/PurrmintCatModel.java) 按同步的动作和起始时刻驱动毛皮与项圈。睡泡由客户端按点头时刻生成。触发条件和表现见[猫咪来访](../../wiki/zh-Purrmint.md#猫咪来访)。
+在 [Blockbench 工程](../../../texture_files/bbmodel/purrmint_cat.bbmodel) 中编辑动作后，将游戏使用的片段导出为原版 Java 动画类 [`PurrmintAnimations`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/model/PurrmintAnimations.java)。片段时长与 [`PurrmintPose`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/PurrmintPose.java) 的游戏刻数保持一致。客户端 [`PurrmintCatModel`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/model/PurrmintCatModel.java) 按同步的动作和起始时刻驱动毛皮与项圈。睡泡、叶片和睡意符号由客户端在猫的实体刻按动作时钟生成。[粒子原稿](../../../texture_files/aseprite/particle/purrmint_rest.aseprite) 使用同名切片导出叶片和睡意符号。触发条件和表现见[猫咪来访](../../wiki/zh-Purrmint.md#猫咪来访)。
 
 源方块接线见[方块与物品](blocks-items.md)的「咕噜荆芥」。空间算法、性能口径与效果扩展方式见[光环场内部机制](../internals/aura-field.md)。
 

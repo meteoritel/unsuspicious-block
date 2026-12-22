@@ -36,8 +36,8 @@ public final class PurrmintBubble extends TextureSheetParticle {
     }
 
     /** 每次点头只在起始刻生成一次，渲染帧率与项圈层均不参与计时。 */
-    public static void spawn(ClientLevel level, Cat cat) {
-        if (canFollow(cat) && level.getGameTime() - PurrmintPose.of(cat).unsuspiciousblock$poseStart() == START_TICK) {
+    public static void spawn(ClientLevel level, Cat cat, long tick) {
+        if (tick == START_TICK) {
             level.addParticle(new PurrmintBubbleOptions(cat.getId()),
                     cat.getX(), cat.getY(), cat.getZ(), 0.0, 0.0, 0.0);
         }
