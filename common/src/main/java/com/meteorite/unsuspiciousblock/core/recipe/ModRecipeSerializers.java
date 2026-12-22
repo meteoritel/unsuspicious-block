@@ -20,7 +20,6 @@ import java.util.function.Supplier;
  * 模组配方序列化器清单，由各平台分别完成注册。
  */
 public final class ModRecipeSerializers {
-    public static Supplier<RecipeSerializer<?>> UNFIRED_DECORATED_SHERD_SMELTING;
     public static Supplier<RecipeSerializer<?>> UNFIRED_DECORATED_POT_SMELTING;
 
     private ModRecipeSerializers() {
@@ -44,10 +43,6 @@ public final class ModRecipeSerializers {
             crafting("unsuspicious_gravel_sealing", UnsuspiciousCarrier.GRAVEL, CraftingKind.SEALING),
             crafting("unsuspicious_sand_creation", UnsuspiciousCarrier.SAND, CraftingKind.CREATION),
             crafting("unsuspicious_gravel_creation", UnsuspiciousCarrier.GRAVEL, CraftingKind.CREATION),
-            new SerializerEntry("unfired_decorated_sherd_smelting",
-                    () -> new SimpleCookingSerializer<>(
-                            UnfiredDecoratedSherdSmeltingRecipe::new, 200),
-                    serializer -> UNFIRED_DECORATED_SHERD_SMELTING = serializer, null),
             new SerializerEntry("unfired_decorated_pot_smelting",
                     () -> new SimpleCookingSerializer<>(
                             UnfiredDecoratedPotSmeltingRecipe::new, 200),

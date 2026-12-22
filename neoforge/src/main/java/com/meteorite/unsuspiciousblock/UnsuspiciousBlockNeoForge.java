@@ -36,6 +36,7 @@ import com.meteorite.unsuspiciousblock.platform.NeoForgePanningConfig;
 import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxTotemProxy;
 import com.meteorite.unsuspiciousblock.core.network.ModPayloads;
 import com.meteorite.unsuspiciousblock.platform.OptionalModIntegration;
+import com.meteorite.unsuspiciousblock.platform.recipe.BlankSherdIngredient;
 import com.meteorite.unsuspiciousblock.core.potion.PurrmintPotionBrewing;
 import com.meteorite.unsuspiciousblock.platform.enchantment.NeoForgeEnchantmentEventAdapter;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -79,6 +80,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.BasicItemListing;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.EffectCures;
+import net.neoforged.neoforge.common.crafting.IngredientType;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.bus.api.EventPriority;
@@ -108,9 +110,9 @@ import java.util.function.Supplier;
 public class UnsuspiciousBlockNeoForge {
 
     private static final String MEKANISM_MOD_ID = "mekanism";
-    private static final String MEKANISM_POTTERY_SERIALIZER = "mekanism_pottery_smelting";
-    private static final String MEKANISM_POTTERY_RECIPE_CLASS =
-            "com.meteorite.unsuspiciousblock.platform.plugin.mekanism.MekanismPotterySmeltingRecipe";
+    private static final String MEKANISM_POT_SERIALIZER = "mekanism_pot_smelting";
+    private static final String MEKANISM_POT_RECIPE_CLASS =
+            "com.meteorite.unsuspiciousblock.platform.plugin.mekanism.MekanismPotSmeltingRecipe";
 
     private static final DeferredRegister.Blocks BLOCKS =
             DeferredRegister.createBlocks(Constants.MOD_ID);
@@ -133,6 +135,8 @@ public class UnsuspiciousBlockNeoForge {
 
     private static final DeferredRegister<RecipeSerializer<?>> RECIPE_SERIALIZERS =
             DeferredRegister.create(Registries.RECIPE_SERIALIZER, Constants.MOD_ID);
+    private static final DeferredRegister<IngredientType<?>> INGREDIENT_TYPES =
+            DeferredRegister.create(NeoForgeRegistries.Keys.INGREDIENT_TYPES, Constants.MOD_ID);
     private static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITY_TYPES =
             DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, Constants.MOD_ID);
 
@@ -266,10 +270,12 @@ public class UnsuspiciousBlockNeoForge {
         MENUS.register(modEventBus);
         ENTITY_TYPES.register(modEventBus);
         FEATURES.register(modEventBus);
+        INGREDIENT_TYPES.register("blank_sherd", () -> BlankSherdIngredient.TYPE);
+        INGREDIENT_TYPES.register(modEventBus);
         if (Services.PLATFORM.isModLoaded(MEKANISM_MOD_ID)) {
-            RECIPE_SERIALIZERS.register(MEKANISM_POTTERY_SERIALIZER,
+            RECIPE_SERIALIZERS.register(MEKANISM_POT_SERIALIZER,
                     () -> OptionalModIntegration.invokeFactory(
-                            MEKANISM_POTTERY_RECIPE_CLASS, "createSerializer", RecipeSerializer.class));
+                            MEKANISM_POT_RECIPE_CLASS, "createSerializer", RecipeSerializer.class));
         }
         RECIPE_SERIALIZERS.register(modEventBus);
         BLOCK_ENTITY_TYPES.register(modEventBus);

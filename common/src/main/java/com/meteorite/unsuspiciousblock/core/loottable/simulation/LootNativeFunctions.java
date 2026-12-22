@@ -487,14 +487,14 @@ final class LootNativeFunctions {
             input.putString("kind", SMELTING);
             input.putInt(SMELTING_YIELD, captured.maxYield());
             return transform(gate, stack -> {
-                var match = captured.first().get(stack.getItem());
+                var match = captured.firstMatch(stack);
                 return match == null ? stack : smeltStack(stack, match.result());
             }).withInput(input);
         }
 
         return LootProgram.Function.dynamic(gate, 1 + captured.conditional().size(), stack -> {
             if (stack.isEmpty()) return UNCHANGED;
-            return captured.results(stack.getItem()).stream().map(result ->
+            return captured.results(stack).stream().map(result ->
                     new LootProgram.Outcome(1, input -> smeltStack(input, result))).toList();
         }).withUncertainty(UnknownReason.UNSUPPORTED_EXECUTION);
     }

@@ -5,6 +5,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.block.entity.PotDecorations;
 import org.jetbrains.annotations.NotNull;
@@ -15,6 +16,23 @@ import java.util.List;
 public class UnfiredDecoratedSherdItem extends Item {
     public UnfiredDecoratedSherdItem(Properties properties) {
         super(properties);
+    }
+
+    /** 原版将砖块编码为空面，不能用它表示压印纹饰。 */
+    public static boolean isPattern(Item item) {
+        return item != Items.AIR && item != Items.BRICK;
+    }
+
+    /** 陶片只有一种纹饰，四面写入相同的物品以便按完整组件匹配。 */
+    public static PotDecorations decorations(Item pattern) {
+        return new PotDecorations(pattern, pattern, pattern, pattern);
+    }
+
+    /** 陶轮加工与预览共用的压印坯件。 */
+    public ItemStack imprint(Item pattern, int count) {
+        var sherd = new ItemStack(this, count);
+        sherd.set(DataComponents.POT_DECORATIONS, decorations(pattern));
+        return sherd;
     }
 
     @Override

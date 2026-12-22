@@ -78,6 +78,7 @@ Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 
 - **发现入口**：[`JeiPlugin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/plugin/jei/JeiPlugin.java) 位于 `common/client/`（Fabric 由 `fabric.mod.json` 声明，NeoForge 由 `@JeiPlugin` 注解自动发现）。
 - **集成能力**：
   - `PotteryWheelJeiCategory` / `PotteryWheelJeiRecipe`：注册纹饰陶轮台配方类别（背景、进度与模型预览复用 UI Kit 绘制，原料槽位与焦点链接交由 JEI 管理）。
+  - JEI 按 `POT_DECORATIONS` 区分陶片坯件，物品列表收录陶轮的压印产物。熔炉分类直接读取服务端同步的陶片配方，插件只为动态陶罐补充展示配方。[配方与熔炼](../subsystems/blocks-items.md#10-配方与熔炼)
   - `JournalJeiGuiHandler`：将考古笔记网格与介绍页中的已解锁物品暴露为 JEI 可点击原料，支持 `U` / `R` 键跳转并沿 Screen 返回链回到笔记；浮层或输入捕获激活时不暴露底层物品。
   - JEI 运行时悬停原料查询配合 `ArchaeologyJournalKeyHandler`，支持在 JEI 列表上按笔记快捷键按注册名搜索。
 
@@ -107,11 +108,11 @@ Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 
 
 NeoForge 使用 Mekanism 报告的模组版本校验最低要求，由 `mekanism_neoforge_version_range` 声明。[Gradle 属性](../../../gradle.properties)
 
-加载 Mekanism 时注册 `unsuspiciousblock:mekanism_pottery_smelting` 序列化器，内置配方使用 `neoforge:mod_loaded` 启用。配方以 `input` 声明坯件食材，以 `product` 选择 `pot` 或 `sherd`。机器使用原生 `TYPE_SMELTING` 查询并按实际输入烧制，陶片取组件中的纹饰物品，陶罐保留四面纹饰。Mekanism 的配方查看器展示普通陶罐及当前陶片标签中的可用纹样。[机器配方适配](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/mekanism/MekanismPotterySmeltingRecipe.java)
+Mekanism 自动将陶片的标准熔炼配方及其组件原料导入 `TYPE_SMELTING`。陶罐通过 `neoforge:mod_loaded` 启用 `unsuspiciousblock:mekanism_pot_smelting` 配方，`input` 指定坯件。机器按实际输入保留四面纹饰，配方查看器以普通陶罐展示。[机器配方适配](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/mekanism/MekanismPotSmeltingRecipe.java)
 
 ### 4.7 Create 鼓风机批量熔炼
 
-NeoForge 通过 `requiredMods` 启用 Create 的独立 Mixin 配置，配置插件用早期模组列表筛选版本。Create 负责配方选择、加工计时以及掉落物和传送带的交付。选中制陶配方时，适配器用 `assemble` 计算当前坯件的产物，调用 Create 的拆栈方法保留数量和组件。空产物以 `null` 保留输入，其他配方委托原调用。[版本筛选](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/create/CreateFanMixinPlugin.java) · [产物接入](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/compat/create/BlastingTypeMixin.java)
+NeoForge 通过 `requiredMods` 启用 Create 的独立 Mixin 配置，配置插件用早期模组列表筛选版本。Create 负责配方选择、加工计时以及掉落物和传送带的交付。选中陶罐配方时，适配器用 `assemble` 计算当前坯件的产物，调用 Create 的拆栈方法保留数量和组件。空产物以 `null` 保留输入，其他配方委托原调用。[版本筛选](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/create/CreateFanMixinPlugin.java) · [产物接入](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/compat/create/BlastingTypeMixin.java)
 
 ## 5. 扩展点
 

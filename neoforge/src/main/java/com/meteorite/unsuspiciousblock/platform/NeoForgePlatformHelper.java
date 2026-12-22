@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform;
 
+import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import java.util.function.Function;
 import java.util.Optional;
@@ -10,20 +11,24 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootConditionSemantics;
 import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootProbabilityRules;
+import com.meteorite.unsuspiciousblock.platform.recipe.BlankSherdIngredient;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.level.block.entity.PotDecorations;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.ItemAbilities;
 import net.neoforged.neoforge.common.ItemAbility;
+import net.neoforged.neoforge.common.crafting.DataComponentIngredient;
 import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -32,6 +37,15 @@ import java.util.List;
 
 /** NeoForge 平台实现 */
 public class NeoForgePlatformHelper implements IPlatformHelper {
+
+    @Override
+    public Ingredient sherdIngredient(@Nullable PotDecorations decorations) {
+        if (decorations == null) {
+            return BlankSherdIngredient.INSTANCE.toVanilla();
+        }
+        return DataComponentIngredient.of(false, DataComponents.POT_DECORATIONS, decorations,
+                ModItems.UNFIRED_DECORATED_SHERD);
+    }
 
     @Override
     public boolean ingredientMatchesByItem(Ingredient ingredient) {

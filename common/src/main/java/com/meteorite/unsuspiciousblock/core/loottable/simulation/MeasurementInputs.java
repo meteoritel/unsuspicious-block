@@ -722,7 +722,12 @@ public final class MeasurementInputs {
         while (!pending.isEmpty()) {
             var input = pending.pollFirst();
             if (outputs.containsKey(input)) continue;
-            var result = matches.results(BuiltInRegistries.ITEM.get(input)).getFirst();
+            var item = BuiltInRegistries.ITEM.get(input);
+            if (matches.requiresComponents(item)) {
+                throw new UncapturedInput();
+            }
+            var match = matches.first().get(item);
+            var result = match == null ? ItemStack.EMPTY : match.result();
             outputs.put(input, result);
             if (!result.isEmpty()) pending.add(BuiltInRegistries.ITEM.getKey(result.getItem()));
         }

@@ -17,6 +17,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.level.block.entity.PotDecorations;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
@@ -73,6 +74,9 @@ public interface IPlatformHelper {
     default boolean canPerformLootAbility(ItemStack stack, String ability) {
         return false;
     }
+
+    /** 仅匹配陶片坯件的指定纹饰，null 要求组件缺失，其他组件不参与匹配。 */
+    Ingredient sherdIngredient(@Nullable PotDecorations decorations);
 
     /** 原料的物品列表是否完整描述匹配条件。 */
     default boolean ingredientMatchesByItem(Ingredient ingredient) {

@@ -21,7 +21,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -168,11 +167,7 @@ public final class PotteryWheelJeiCategory extends AbstractRecipeCategory<Potter
         }
 
         int count = clay.get().is(Blocks.CLAY.asItem()) ? 4 : 1;
-        Item source = pattern.get().getItem();
-        ItemStack result = new ItemStack(ModItems.UNFIRED_DECORATED_SHERD, count);
-        result.set(DataComponents.POT_DECORATIONS,
-                new PotDecorations(source, source, source, source));
-        return result;
+        return ModItems.UNFIRED_DECORATED_SHERD.imprint(pattern.get().getItem(), count);
     }
 
     // 使用输出组件还原陶轮台 GUI 中的放大纹饰预览

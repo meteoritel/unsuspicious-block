@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.achievement.AchievementManager;
 import com.meteorite.unsuspiciousblock.core.achievement.ModAchievements;
 import com.meteorite.unsuspiciousblock.core.block.PotteryWheelBlock;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
+import com.meteorite.unsuspiciousblock.core.item.UnfiredDecoratedSherdItem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -23,7 +24,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -433,18 +433,13 @@ public class PotteryWheelBlockEntity extends BlockEntity implements WorldlyConta
 
     // 查找第一个可复制陶片，并按指定数量构造预览或实际结果
     private static ItemStack createSherdResult(Container container, int count) {
-        Item source = null;
         for (int i = TOP; i <= BOTTOM; i++) {
             ItemStack stack = container.getItem(i);
-            if (!stack.isEmpty() && stack.is(ItemTags.DECORATED_POT_SHERDS)) {
-                source = stack.getItem();
-                break;
+            if (stack.is(ItemTags.DECORATED_POT_SHERDS) && UnfiredDecoratedSherdItem.isPattern(stack.getItem())) {
+                return ModItems.UNFIRED_DECORATED_SHERD.imprint(stack.getItem(), count);
             }
         }
-        if (source == null) return ItemStack.EMPTY;
-        ItemStack result = new ItemStack(ModItems.UNFIRED_DECORATED_SHERD, count);
-        result.set(DataComponents.POT_DECORATIONS, new PotDecorations(source, source, source, source));
-        return result;
+        return ItemStack.EMPTY;
     }
 
     // 精确识别原版水瓶，排除其他药水和压印后返还的玻璃瓶

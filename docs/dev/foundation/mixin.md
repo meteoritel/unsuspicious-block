@@ -9,7 +9,7 @@ Mixin 仅用于补充原版事件缺口、向原版类附加持久化/瞬态状�
 | [common 公共配置](../../../common/src/main/resources/unsuspiciousblock.mixins.json) | 双端共用的状态附加、战利品追踪、模板写入标记及精准到原版机关的轻步过滤 |
 | [Fabric 配置](../../../fabric/src/main/resources/unsuspiciousblock.fabric.mixins.json) | 补齐 Fabric 原生事件缺失的平台接入及耕地变化过滤 |
 | [NeoForge 配置](../../../neoforge/src/main/resources/unsuspiciousblock.neoforge.mixins.json) | 补齐 NeoForge 扩展液体跳跃的主动推进接入、活跃 Global Loot Modifier 与外层条件访问，以及 GLM 调度与完整子表追踪 |
-| [Create 兼容配置](../../../neoforge/src/main/resources/unsuspiciousblock.create.mixins.json) | 为 NeoForge 的 Create 批量熔炼接入制陶动态产物 |
+| [Create 兼容配置](../../../neoforge/src/main/resources/unsuspiciousblock.create.mixins.json) | 为 NeoForge 的 Create 批量熔炼接入陶罐动态产物 |
 | [Lootr 共用配置](../../../common/src/main/resources/unsuspiciousblock.lootr.mixins.json) · [NeoForge 接线](../../../neoforge/src/main/resources/unsuspiciousblock.lootr-neoforge.mixins.json) | 共用注入清单供 Fabric 接线和 NeoForge 构建使用。NeoForge 启动时按 Lootr 版本选择整套适配。 |
 | [common 客户端配置](../../../common/src/main/resources/unsuspiciousblock.client.mixins.json) | `client.mixin` 包下的跨平台客户端注入 |
 | [Fabric 客户端配置](../../../fabric/src/main/resources/unsuspiciousblock.fabric.client.mixins.json) | `client.mixin.fabric` 包下的 Fabric 专用客户端接入 |

@@ -19,12 +19,15 @@ import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.fabricmc.fabric.api.item.v1.EnchantingContext;
+import net.fabricmc.fabric.api.recipe.v1.ingredient.DefaultCustomIngredients;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.level.block.entity.PotDecorations;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.SemanticVersion;
@@ -69,6 +72,15 @@ public class FabricPlatformHelper implements IPlatformHelper {
     @Override
     public String getPlatformName() {
         return "Fabric";
+    }
+
+    @Override
+    public Ingredient sherdIngredient(@Nullable PotDecorations decorations) {
+        var base = Ingredient.of(ModItems.UNFIRED_DECORATED_SHERD);
+        if (decorations == null) {
+            return DefaultCustomIngredients.components(base, patch -> patch.remove(DataComponents.POT_DECORATIONS));
+        }
+        return DefaultCustomIngredients.components(base, patch -> patch.set(DataComponents.POT_DECORATIONS, decorations));
     }
 
     @Override

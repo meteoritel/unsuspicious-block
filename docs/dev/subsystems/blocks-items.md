@@ -91,7 +91,7 @@ flowchart LR
 ### 4.2 纹饰陶轮台与半成品
 
 - **纹饰陶轮台**：`PotteryWheelBlock` 与 `PotteryWheelBlockEntity` 实现制陶工作站及漏斗自动化，由 `PotteryWheelMenu` / `PotteryWheelScreen` 提供界面与预览。服务端复用同一加工判定确定产物和材料成本，输入或资源代次变化时重算。材料齐备时，菜单预览实际产物。`PotteryWheelRenderer` 根据方块状态渲染转盘、湿黏土和槽内水面。水瓶槽持有原版水瓶时，凹槽内显示使用原版静水动画与群系水色的水面。
-- **未烧制陶罐与陶片**：`UnfiredDecoratedPotBlock`（配 `UnfiredDecoratedPotItem` 与方块实体）及 `UnfiredDecoratedSherdItem` 承载四面纹饰数据，烧制后经 `UnfiredDecoratedPotSmeltingRecipe` / `UnfiredDecoratedSherdSmeltingRecipe` 转为成品。
+- **未烧制陶罐与陶片**均通过 `POT_DECORATIONS` 保存纹饰。陶罐的各面独立，陶片压印时由 `UnfiredDecoratedSherdItem` 将同一纹饰写入四面。两种坯件的烧制入口见[配方与熔炼](#10-配方与熔炼)。
 
 ## 5. 可疑解析仪与考古铲
 
@@ -149,12 +149,13 @@ flowchart LR
 客户端按瓶型和药水变体选择专属模型。Fabric 和 NeoForge 各自加载独立模型资源，渲染时从当前烘焙结果查询。专属全彩图所在层保留其原色，普通药水及其他药水变体按各自模型绘制。[药水模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/render/PurrmintPotionModels.java)
 - **剪刀采剪花枝**：`PurrmintBlock#useItemOn` 结合原版 `Items.SHEARS`、`instanceof ShearsItem`、`#c:tools/shear`（`ModItems.COMMON_SHEAR_TOOLS`）与 `Services.PLATFORM.canShearBlock`（NeoForge 检查 `ItemAbilities.SHEARS_HARVEST` / `SHEARS_TRIM`）识别剪刀，并经目标幼苗状态（`age=1`）的 `canSurvive` 确认植株位于耕地上；满足条件时弹出 1–3 个 `ModItems.PURRMINT_SPRIG`、以 `UPDATE_ALL` 退化回 `PurrmintCropBlock(age=1)`（同步触发 `onRemove` 注销光环源）、播放 `SoundEvents.GROWING_PLANT_CROP` 并扣除 1 点耐久。`ShearsDispenseItemBehaviorMixin` 在原版发射器未命中蜂巢或实体时复用 `PurrmintBlock.tryShearByDispenser` 支持自动修剪。咕噜荆芥花枝两端均注册为 `65%` 堆肥概率（Fabric 通过 `CompostingChanceRegistry`，NeoForge 通过 `data/neoforge/data_maps/item/compostables.json`）。
 
-## 10. 自定义配方序列化器 (`ModRecipeSerializers`)
+## 10. 配方与熔炼
 
 [`ModRecipeSerializers`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/ModRecipeSerializers.java) 沿用「清单 + 回调」注册自定义合成与熔炼序列化器。
 
 - **不可疑方块合成**：`UnsuspiciousCarrier`（`SAND` / `GRAVEL`）作为空方块制作（`UnsuspiciousCreationRecipe`）与封存（`UnsuspiciousSealingRecipe`）的共用载体；序列化器清单以 `(UnsuspiciousCarrier, CraftingKind)` 为键建立映射，初始化时校验重复与缺失组合，配方直接从同一映射获取对应序列化器。
-- **制陶熔炼**由 `PotterySmeltingRecipe` 实现原版 `SmeltingRecipe` 类型契约，陶罐和陶片各用独立序列化器。`assemble` 委托 `PotteryFiring` 按输入的 `POT_DECORATIONS` 计算实际产物。NeoForge 熔炉直接调用 `assemble`，Fabric 熔炉在输出槽检查和烧制时经 Mixin 调用同一方法。第三方熔炉可通过 `SMELTING` 查找配方，按当前输入执行 `assemble`，并使用完整产物栈检查合并和写入。Create 的批量熔炼接入同一配方入口，Mekanism 的机器配方直接复用 `PotteryFiring`。`isSpecial` 和空的 `getResultItem` 为固定产物导入提供跳过信号。原版配方书隐藏动态熔炼，JEI 根据已同步的制陶配方生成熔炉展示条目。[Fabric 熔炉 Mixin](../../../fabric/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/container/AbstractFurnaceBlockEntityMixin.java) · [第三方联动](../foundation/config-and-integrations.md)
+- **陶片熔炼**由 [`ReloadableServerResourcesMixin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/recipe/ReloadableServerResourcesMixin.java) 在服务端绑定标签后调用 [`SherdSmeltingRecipes`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/SherdSmeltingRecipes.java)。每次加载按 `#minecraft:decorated_pot_sherds` 生成原版 `SmeltingRecipe`，配方 ID 包含纹饰的命名空间和路径，同名数据包配方优先。两平台的 `sherdIngredient` 只比较完整的 `POT_DECORATIONS` 值。仅缺少该组件时烧成红砖，组件存在但纹饰不在标签内、各面不同或全为空时均保留坯件。互斥条件也适用于熔炉优先重试上次配方的情形。
+- **陶罐熔炼**由 [`UnfiredDecoratedPotSmeltingRecipe`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/UnfiredDecoratedPotSmeltingRecipe.java) 在 `assemble` 时按输入栈保留四面纹饰。NeoForge 熔炉直接调用 `assemble`，[Fabric 熔炉 Mixin](../../../fabric/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/container/AbstractFurnaceBlockEntityMixin.java) 在校验输出槽和烧制时调用同一方法。`isSpecial` 与空的 `getResultItem` 让固定产物导入器跳过动态陶罐。查看器与机器的适配见[第三方联动](../foundation/config-and-integrations.md)。
 - **失落书页锻造**：不走此清单，由数据配方 `enchant_book_smithing.json` 与 `SmithingMenuMixin` 协同触发（见[附魔系统](enchantment.md)）。
 
 ## 11. 扩展点
