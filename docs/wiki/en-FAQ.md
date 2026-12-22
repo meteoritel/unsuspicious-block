@@ -31,7 +31,7 @@ Scan ownership is tracked per player. Each player must scan a suspicious block w
 | **Eye of Cat** | Buried Treasure chests (100% chance for 1) |
 | **Specimen Box** | Village Weaponsmith chests (30% chance) |
 | **Purrmint Seeds** | 50% bonus drop whenever a Sniffer digs up ancient seeds |
-| **Purrmint Sprig** | Shear mature Purrmint growing on farmland (1–3 per harvest; works with Dispensers) |
+| **Purrmint Sprig** | Shear mature Purrmint on farmland for 1–3 sprigs by hand or with a Dispenser. [Visiting cats](en-Purrmint#visiting-cats) occasionally rub one sprig loose from these plants. |
 | **Potion of the Spirit Cat** | Brew mature Purrmint with an Awkward Potion (supports Redstone, Glowstone, Splash, Lingering, and tipped arrows) |
 | **Half Carrots / Barely Glued Carrot** | Hidden rainy-day carrot brick surprise drops two carrot halves, which craft with a Honey Bottle |
 

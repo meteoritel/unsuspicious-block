@@ -1,24 +1,46 @@
 package com.meteorite.unsuspiciousblock.platform.cat;
 
-import com.meteorite.unsuspiciousblock.core.cat.CatPassiveAbilities;
-
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.cat.CatFavorManager;
-
+import com.meteorite.unsuspiciousblock.core.cat.CatPassiveAbilities;
+import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintAnimation;
 import com.meteorite.unsuspiciousblock.platform.services.ICatEventAdapter;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.Cat;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent.FarmlandTrampleEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
-/**
- * NeoForge 平台猫族关系事件适配器——将猫伤害、猫死亡、登录与玩家 tick 路由到公共逻辑。
- */
+/** 接入 NeoForge 猫族关系事件和 Data Attachments 的实体追踪同步。 */
 public class NeoForgeCatEventAdapter implements ICatEventAdapter {
+    public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =
+            DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, Constants.MOD_ID);
+    private static final DeferredHolder<AttachmentType<?>, AttachmentType<PurrmintAnimation>> PURRMINT_ANIMATION =
+            ATTACHMENT_TYPES.register(PurrmintAnimation.ID.getPath(), () ->
+                    AttachmentType.builder(() -> PurrmintAnimation.IDLE).sync(PurrmintAnimation.STREAM_CODEC).build());
+
+    @Override
+    public PurrmintAnimation purrmintAnimation(Cat cat) {
+        return cat.getExistingData(PURRMINT_ANIMATION).orElse(PurrmintAnimation.IDLE);
+    }
+
+    @Override
+    public void setPurrmintAnimation(Cat cat, PurrmintAnimation animation) {
+        cat.setData(PURRMINT_ANIMATION, animation);
+    }
+
+    @Override
+    public void clearPurrmintAnimation(Cat cat) {
+        cat.removeData(PURRMINT_ANIMATION);
+    }
 
     @Override
     public void registerListeners() {

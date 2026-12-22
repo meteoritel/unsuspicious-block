@@ -41,13 +41,17 @@ Mature Purrmint and Potted Purrmint provide the exact same protection (seedlings
 
 Leave a dry, level space beside a mature plant or a flower pot containing Purrmint. Wild cats and **tamed cats ordered to sit** within the aura may wander over. Cats set to follow stay with their owner. Wild cats give priority to avoiding players, following food and hunting. The scent travels through walls, but the cat still needs a path to the plant.
 
-Watch for two little sniffs and a cheek rub. Some cats go back for a second rub. Each cat then picks a pose at random and dozes for **17–34 seconds**.
+Watch for two little sniffs and a cheek rub. Some cats go back for a second rub. Each completed rub against **mature Purrmint on farmland** has a **5%** chance to knock loose **1 Purrmint Sprig**. The plant stays fully grown.
 
-- **Loafing** cats sometimes flick an ear or nod off with a little sleep bubble on their nose.
-- Cats **resting their chin on their paws** sweep the ground with the tip of their tail. A tiny leaf floats up when they sniff during a slow blink.
-- **Side sleepers** have a lilac Z drifting up beside their ears. Sometimes they stretch their front paws out, hold for a moment, then curl them back in.
+The cat then picks a sleeping pose at random. During a thunderstorm, cats only settle down under cover. A glass roof works too.
 
-Wild cats resume their usual activities when they wake up. Tamed cats sit down beside the plant. Calling a cat to follow, removing the plant or hurting the cat interrupts the nap. Cats wait **2–4 minutes** before considering another visit.
+- **Loafing (25–45 seconds)** cats sometimes flick an ear or nod off with a little sleep bubble on their nose.
+- Cats **resting their chin on their paws (40–65 seconds)** sweep the ground with the tip of their tail. A tiny leaf floats up when they sniff during a slow blink.
+- **Side sleepers (50–85 seconds)** have a lilac Z drifting up beside their ears. Sometimes they stretch their front paws out, hold for a moment, then curl them back in.
+
+A resting wild cat lets you approach. Feed it one raw cod or raw salmon for a **100% chance of taming it**. Taming ends the nap.
+
+Calling a cat to follow, removing the plant or hurting the cat also interrupts the nap. Cats that finish their nap and get up on their own **recover all their health**. Wild cats resume their usual activities, and tamed cats sit down beside the plant. Cats wait **2–4 minutes** before considering another visit.
 
 ## Practical Limits
 

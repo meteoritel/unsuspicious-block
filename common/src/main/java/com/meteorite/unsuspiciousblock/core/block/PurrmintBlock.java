@@ -36,6 +36,7 @@ public class PurrmintBlock extends BushBlock {
     private static final int MIN_SPRIG_DROP = 1;
     private static final int MAX_SPRIG_DROP = 3;
     private static final int SPRIG_DROP_RANGE = MAX_SPRIG_DROP - MIN_SPRIG_DROP + 1;
+    private static final float RUB_SPRIG_CHANCE = 0.05F;
     private static final float SHEAR_SOUND_VOLUME = 1.0F;
     private static final float SHEAR_SOUND_PITCH = 1.0F;
     private static final VoxelShape SHAPE = Block.box(1.0, 0.0, 1.0, 15.0, 15.0, 15.0);
@@ -89,6 +90,15 @@ public class PurrmintBlock extends BushBlock {
         }
         shearMaturePlant(level, pos, null, revertedState);
         return true;
+    }
+
+    /** 每轮蹭叶结束时仅对耕地上的成熟植株掷一次掉落，保留植株与光环。 */
+    public static void tryDropSprigAfterRub(ServerLevel level, BlockPos pos) {
+        if (level.getBlockState(pos).is(ModBlocks.PURRMINT.get())
+                && createRevertedCropState().canSurvive(level, pos)
+                && level.random.nextFloat() < RUB_SPRIG_CHANCE) {
+            popResource(level, pos, new ItemStack(ModItems.PURRMINT_SPRIG));
+        }
     }
 
     /**

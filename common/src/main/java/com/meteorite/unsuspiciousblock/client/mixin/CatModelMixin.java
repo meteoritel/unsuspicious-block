@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.client.mixin;
 
 import com.meteorite.unsuspiciousblock.client.model.PurrmintCatModel;
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintPose;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.model.CatModel;
 import net.minecraft.client.model.OcelotModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -39,7 +40,7 @@ public abstract class CatModelMixin extends OcelotModel<Cat> {
     @Inject(method = "setupAnim(Lnet/minecraft/world/entity/animal/Cat;FFFFF)V", at = @At("TAIL"))
     private void unsuspiciousblock$animate(Cat cat, float swing, float amount, float age, float yaw, float pitch,
                                          CallbackInfo ci) {
-        if (PurrmintPose.of(cat).unsuspiciousblock$pose() != PurrmintPose.IDLE) {
+        if (Services.CAT.purrmintAnimation(cat).pose() != PurrmintPose.IDLE) {
             unsuspiciousblock$animating = true;
             unsuspiciousblock$purrmint.setupAnim(cat, swing, amount, age, yaw, pitch);
         }

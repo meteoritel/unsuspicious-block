@@ -1,8 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.entity.ai.aura;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.block.PurrmintBlock;
 import com.meteorite.unsuspiciousblock.core.world.aura.AuraEffect;
 import com.meteorite.unsuspiciousblock.core.world.aura.BlockAuras;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -10,9 +12,12 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.util.TimeUtil;
 import net.minecraft.util.valueproviders.UniformInt;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.animal.Cat;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
@@ -41,25 +46,28 @@ public final class PurrmintCatGoal extends Goal {
     private static final double ARRIVAL_DISTANCE = 0.16;
     private static final double REST_DISTANCE = 0.42;
     private static final float CHEEK_ANGLE = 18.0F;
-    private static final int MIN_REST_TICKS = 17 * TICKS_PER_SECOND;
-    private static final int MAX_REST_TICKS = 34 * TICKS_PER_SECOND;
     private static final UniformInt LOOPS_BEFORE_GESTURE = UniformInt.of(1, 2);
 
-    private record RestStyle(PurrmintPose enter, PurrmintPose loop, PurrmintPose exit, List<PurrmintPose> gestures) {
+    private record RestStyle(PurrmintPose enter, PurrmintPose loop, PurrmintPose exit,
+                             UniformInt duration, List<PurrmintPose> gestures) {
+        int sampleWakeDelay(RandomSource random) {
+            // 总时长包括入卧和起身，唤醒点向后对齐到完整片段的末尾。
+            int latest = duration.getMaxValue() - loop.ticks() + 1;
+            return random.nextIntBetweenInclusive(duration.getMinValue(), latest) - exit.ticks();
+        }
     }
 
     private static final List<RestStyle> REST_STYLES = List.of(
             new RestStyle(PurrmintPose.LOAF_ENTER, PurrmintPose.LOAF_LOOP, PurrmintPose.LOAF_EXIT,
-                    List.of(PurrmintPose.LOAF_NOD, PurrmintPose.LOAF_EAR)),
+                    TimeUtil.rangeOfSeconds(25, 45), List.of(PurrmintPose.LOAF_NOD, PurrmintPose.LOAF_EAR)),
             new RestStyle(PurrmintPose.REST_ENTER, PurrmintPose.REST_LOOP, PurrmintPose.REST_EXIT,
-                    List.of(PurrmintPose.REST_BLINK)),
+                    TimeUtil.rangeOfSeconds(40, 65), List.of(PurrmintPose.REST_BLINK)),
             new RestStyle(PurrmintPose.LOUNGE_ENTER, PurrmintPose.LOUNGE_LOOP, PurrmintPose.LOUNGE_EXIT,
-                    List.of(PurrmintPose.LOUNGE_STRETCH))
+                    TimeUtil.rangeOfSeconds(50, 85), List.of(PurrmintPose.LOUNGE_STRETCH))
     );
 
     private final ServerLevel level;
     private final Cat cat;
-    private final PurrmintPose.Access animation;
     private long nextCheck;
     private long cooldownUntil;
     private long approachDeadline;
@@ -75,7 +83,6 @@ public final class PurrmintCatGoal extends Goal {
     public PurrmintCatGoal(ServerLevel level, Cat cat) {
         this.level = level;
         this.cat = cat;
-        animation = PurrmintPose.of(cat);
         nextCheck = level.getGameTime() + CHECK_DELAY.sample(cat.getRandom());
         setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK, Flag.JUMP));
     }
@@ -85,10 +92,21 @@ public final class PurrmintCatGoal extends Goal {
         return cat.isTame() ? TAME_PRIORITY : WILD_PRIORITY;
     }
 
+    /** 从入卧到起身结束均可安静接近野猫，闻香期间仍按原版规则交互。 */
+    public boolean isResting() {
+        return rest != null && canContinueToUse();
+    }
+
+    @Override
+    public boolean isInterruptable() {
+        // 避人和食物引诱都会抢占野猫的移动目标，受伤等中断由持续条件处理。
+        return cat.isTame() || rest == null;
+    }
+
     /** 只保存尚未到期的冷却。途中卸载的猫重新交给原版 AI，避免恢复已失效的目标。 */
     public void saveCooldown(CompoundTag tag) {
         long now = level.getGameTime();
-        long until = animation.unsuspiciousblock$pose() == PurrmintPose.IDLE
+        long until = Services.CAT.purrmintAnimation(cat).pose() == PurrmintPose.IDLE
                 ? cooldownUntil : now + COOLDOWN.getMinValue();
         if (until > now) {
             var visit = new CompoundTag();
@@ -164,13 +182,19 @@ public final class PurrmintCatGoal extends Goal {
         int chunkX = SectionPos.blockToSectionCoord(spot.getX());
         int chunkZ = SectionPos.blockToSectionCoord(spot.getZ());
         if (!level.getChunkSource().hasChunk(chunkX, chunkZ) || !cat.isWithinRestriction(spot)
-                || BlockAuras.hasSource(level, spot)) {
+                || BlockAuras.hasSource(level, spot) || exposedToThunder(spot)) {
             return false;
         }
         var state = level.getBlockState(spot);
         return state.isPathfindable(PathComputationType.LAND) && state.getFluidState().isEmpty()
                 && WalkNodeEvaluator.getFloorLevel(level, spot) >= spot.getY() - ARRIVAL_DISTANCE
                 && level.getEntitiesOfClass(Cat.class, new AABB(spot), other -> other != cat).isEmpty();
+    }
+
+    private boolean exposedToThunder(BlockPos spot) {
+        // 按挡雨高度判断，玻璃屋顶下仍可休息。
+        return level.isThundering()
+                && level.getHeight(Heightmap.Types.MOTION_BLOCKING, spot.getX(), spot.getZ()) <= spot.getY();
     }
 
     @Override
@@ -182,15 +206,13 @@ public final class PurrmintCatGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
-        if (isBusy() || !BlockAuras.hasSource(level, plant)) {
+        if (path == null || isBusy() || !BlockAuras.hasSource(level, plant)) {
             return false;
         }
-        PurrmintPose pose = animation.unsuspiciousblock$pose();
-        if (pose == PurrmintPose.IDLE) {
+        if (Services.CAT.purrmintAnimation(cat).pose() == PurrmintPose.IDLE) {
             return level.getGameTime() < approachDeadline;
         }
-        return cat.onGround() && cat.position().closerThan(destination, REST_DISTANCE)
-                && (!pose.isRestExit() || elapsed() < pose.ticks());
+        return cat.onGround() && cat.position().closerThan(destination, REST_DISTANCE);
     }
 
     @Override
@@ -200,20 +222,24 @@ public final class PurrmintCatGoal extends Goal {
 
     @Override
     public void tick() {
-        PurrmintPose pose = animation.unsuspiciousblock$pose();
+        var animation = Services.CAT.purrmintAnimation(cat);
+        PurrmintPose pose = animation.pose();
         if (pose == PurrmintPose.IDLE) {
             approach();
             return;
         }
         facePlant();
-        if (elapsed() >= pose.ticks()) {
+        int elapsed = (int) (level.getGameTime() - animation.startedAt());
+        if (elapsed < pose.ticks()) {
+            pose.playCues(level, cat, elapsed);
+        } else if (canContinueToUse()) {
+            // 仅推进运行中目标的游戏刻也会到达片段边界，结算前复核中断条件。
             advance(pose);
         }
-        animation.unsuspiciousblock$pose().playCues(level, cat, elapsed());
     }
 
     private void approach() {
-        if (!cat.getNavigation().isDone()) {
+        if (path == null || !cat.getNavigation().isDone()) {
             return;
         }
         if (!cat.position().closerThan(destination, ARRIVAL_DISTANCE)) {
@@ -230,7 +256,7 @@ public final class PurrmintCatGoal extends Goal {
         }
         facePlant();
         sniffs = cat.getRandom().nextIntBetweenInclusive(1, 2);
-        animation.unsuspiciousblock$play(PurrmintPose.SCENT_ENTER);
+        play(PurrmintPose.SCENT_ENTER);
     }
 
     private void facePlant() {
@@ -242,37 +268,47 @@ public final class PurrmintCatGoal extends Goal {
         cat.setYBodyRot(cat.getYRot());
     }
 
-    private int elapsed() {
-        return (int) (level.getGameTime() - animation.unsuspiciousblock$poseStart());
+    private void play(PurrmintPose pose) {
+        Services.CAT.setPurrmintAnimation(cat, new PurrmintAnimation(pose, level.getGameTime()));
     }
 
     private void advance(PurrmintPose pose) {
         switch (pose) {
-            case SCENT_ENTER -> animation.unsuspiciousblock$play(PurrmintPose.SCENT_LOOP);
+            case SCENT_ENTER -> play(PurrmintPose.SCENT_LOOP);
             case SCENT_LOOP -> {
+                PurrmintBlock.tryDropSprigAfterRub(level, plant);
                 sniffs--;
-                animation.unsuspiciousblock$play(sniffs > 0 ? PurrmintPose.SCENT_LOOP : PurrmintPose.SCENT_EXIT);
+                play(sniffs > 0 ? PurrmintPose.SCENT_LOOP : PurrmintPose.SCENT_EXIT);
             }
             case SCENT_EXIT -> {
+                if (exposedToThunder(path.getTarget())) {
+                    endVisit();
+                    return;
+                }
                 rest = Util.getRandom(REST_STYLES, cat.getRandom());
-                animation.unsuspiciousblock$play(rest.enter());
+                wakeAt = level.getGameTime() + rest.sampleWakeDelay(cat.getRandom());
+                play(rest.enter());
             }
             case LOAF_ENTER, REST_ENTER, LOUNGE_ENTER -> {
-                // 只在片段边界醒来，给最后一次完整呼吸预留时间。
-                int latestWakeTick = MAX_REST_TICKS - rest.loop().ticks() + 1;
-                wakeAt = level.getGameTime() + cat.getRandom().nextIntBetweenInclusive(MIN_REST_TICKS, latestWakeTick);
                 loopsBeforeGesture = LOOPS_BEFORE_GESTURE.sample(cat.getRandom());
-                animation.unsuspiciousblock$play(rest.loop());
+                play(rest.loop());
             }
             case LOAF_LOOP, LOAF_NOD, LOAF_EAR, REST_LOOP, REST_BLINK, LOUNGE_LOOP, LOUNGE_STRETCH ->
                     nextRestClip(pose);
-            case LOAF_EXIT, REST_EXIT, LOUNGE_EXIT, IDLE -> { }
+            case LOAF_EXIT, REST_EXIT, LOUNGE_EXIT -> {
+                float missingHealth = cat.getMaxHealth() - cat.getHealth();
+                if (missingHealth > 0) {
+                    cat.heal(missingHealth);
+                }
+                endVisit();
+            }
+            case IDLE -> { }
         }
     }
 
     private void nextRestClip(PurrmintPose finished) {
         if (level.getGameTime() >= wakeAt) {
-            animation.unsuspiciousblock$play(rest.exit());
+            play(rest.exit());
             return;
         }
         if (finished == rest.loop()) {
@@ -280,19 +316,26 @@ public final class PurrmintCatGoal extends Goal {
         }
         if (loopsBeforeGesture == 0) {
             loopsBeforeGesture = LOOPS_BEFORE_GESTURE.sample(cat.getRandom());
-            animation.unsuspiciousblock$play(Util.getRandom(rest.gestures(), cat.getRandom()));
+            play(Util.getRandom(rest.gestures(), cat.getRandom()));
         } else {
-            animation.unsuspiciousblock$play(rest.loop());
+            play(rest.loop());
         }
     }
 
     @Override
     public void stop() {
         cat.getNavigation().stop();
-        if (animation.unsuspiciousblock$pose() != PurrmintPose.IDLE) {
-            animation.unsuspiciousblock$play(PurrmintPose.IDLE);
+        if (path != null) {
+            endVisit();
+        }
+    }
+
+    private void endVisit() {
+        if (Services.CAT.purrmintAnimation(cat).pose() != PurrmintPose.IDLE) {
+            Services.CAT.clearPurrmintAnimation(cat);
             cooldownUntil = level.getGameTime() + COOLDOWN.sample(cat.getRandom());
         }
+        rest = null;
         path = null;
     }
 }

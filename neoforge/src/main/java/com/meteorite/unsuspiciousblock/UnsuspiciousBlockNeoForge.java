@@ -21,6 +21,7 @@ import com.meteorite.unsuspiciousblock.core.entity.EntityRegistrar;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import com.meteorite.unsuspiciousblock.core.world.NaturalBoneBlockTracker;
 import com.meteorite.unsuspiciousblock.core.journal.JournalPlayerDataService;
+import com.meteorite.unsuspiciousblock.platform.cat.NeoForgeCatEventAdapter;
 import com.meteorite.unsuspiciousblock.platform.world.NeoForgeBoneBlockTracker;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.platform.loot.AddItemLootModifier;
@@ -274,6 +275,7 @@ public class UnsuspiciousBlockNeoForge {
         BLOCK_ENTITY_TYPES.register(modEventBus);
         CREATIVE_MODE_TABS.register(modEventBus);
         NeoForgeBoneBlockTracker.ATTACHMENT_TYPES.register(modEventBus);
+        NeoForgeCatEventAdapter.ATTACHMENT_TYPES.register(modEventBus);
         LOOT_MODIFIERS.register(modEventBus);
         LOOT_CONDITIONS.register(modEventBus);
 

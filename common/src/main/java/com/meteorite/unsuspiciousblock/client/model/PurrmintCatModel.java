@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.model;
 
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintPose;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.animation.AnimationDefinition;
 import net.minecraft.client.animation.KeyframeAnimations;
 import net.minecraft.client.model.HierarchicalModel;
@@ -80,10 +81,10 @@ public final class PurrmintCatModel extends HierarchicalModel<Cat> {
 
     @Override
     public void setupAnim(@NotNull Cat cat, float limbSwing, float limbSwingAmount, float ageInTicks, float yaw, float pitch) {
-        var animation = PurrmintPose.of(cat);
-        PurrmintPose pose = animation.unsuspiciousblock$pose();
+        var animation = Services.CAT.purrmintAnimation(cat);
+        PurrmintPose pose = animation.pose();
         float partialTick = ageInTicks - cat.tickCount;
-        float tick = Mth.clamp(cat.level().getGameTime() - animation.unsuspiciousblock$poseStart() + partialTick,
+        float tick = Mth.clamp(cat.level().getGameTime() - animation.startedAt() + partialTick,
                 0, pose.ticks());
         float blend = 1;
         if (pose == PurrmintPose.SCENT_ENTER) {

@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.client.mixin;
 import com.meteorite.unsuspiciousblock.client.render.PurrmintBubble;
 import com.meteorite.unsuspiciousblock.client.render.PurrmintMote;
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintPose;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.animal.Cat;
 import org.spongepowered.asm.mixin.Mixin;
@@ -19,12 +20,12 @@ public abstract class CatRestParticleMixin {
         if (!(cat.level() instanceof ClientLevel level)) {
             return;
         }
-        var animation = PurrmintPose.of(cat);
-        PurrmintPose pose = animation.unsuspiciousblock$pose();
+        var animation = Services.CAT.purrmintAnimation(cat);
+        PurrmintPose pose = animation.pose();
         if (pose == PurrmintPose.IDLE || !cat.isAlive() || cat.isInvisible()) {
             return;
         }
-        long tick = level.getGameTime() - animation.unsuspiciousblock$poseStart();
+        long tick = level.getGameTime() - animation.startedAt();
         if (pose == PurrmintPose.LOAF_NOD) {
             PurrmintBubble.spawn(level, cat, tick);
         } else {

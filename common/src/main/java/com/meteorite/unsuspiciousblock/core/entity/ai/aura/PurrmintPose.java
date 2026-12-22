@@ -86,21 +86,4 @@ public enum PurrmintPose {
             }
         }
     }
-
-    /** 获取原版猫与其模型共享的动作状态。 */
-    public static Access of(Cat cat) {
-        return (Access) cat;
-    }
-
-    /** 猫实体的瞬态动画数据，进入追踪范围时随原版实体数据一同下发。 */
-    public interface Access {
-        /** 开始一段动作，重复同一片段时也重置起点。 */
-        void unsuspiciousblock$play(PurrmintPose pose);
-
-        /** 当前播放的动作。 */
-        PurrmintPose unsuspiciousblock$pose();
-
-        /** 片段起始的世界游戏时间。 */
-        long unsuspiciousblock$poseStart();
-    }
 }

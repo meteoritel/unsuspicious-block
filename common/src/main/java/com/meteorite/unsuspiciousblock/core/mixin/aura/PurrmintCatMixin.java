@@ -1,11 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.mixin.aura;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintCatGoal;
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintPose;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.syncher.EntityDataAccessor;
-import net.minecraft.network.syncher.EntityDataSerializers;
-import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.EntityType;
@@ -19,31 +18,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** 原版猫在驯服状态变化时重新排定荆芥行为，动作通过原版实体追踪同步。 */
+/** 接入原版猫的目标调度、来访冷却与驯服判定。 */
 @Mixin(Cat.class)
-public abstract class PurrmintCatMixin extends TamableAnimal implements PurrmintPose.Access {
-    // Mixin 将这两个字段合入 Cat，数据槽位按目标实体类分配。
-    @Unique
-    @SuppressWarnings("WrongEntityDataParameterClass")
-    private static final EntityDataAccessor<Integer> PURRMINT_POSE =
-            SynchedEntityData.defineId(Cat.class, EntityDataSerializers.INT);
-    @Unique
-    @SuppressWarnings("WrongEntityDataParameterClass")
-    private static final EntityDataAccessor<Long> PURRMINT_START =
-            SynchedEntityData.defineId(Cat.class, EntityDataSerializers.LONG);
-    @Unique
-    private static final PurrmintPose[] PURRMINT_POSES = PurrmintPose.values();
+public abstract class PurrmintCatMixin extends TamableAnimal {
     @Unique
     private PurrmintCatGoal unsuspiciousblock$purrmintGoal;
 
     protected PurrmintCatMixin(EntityType<? extends TamableAnimal> type, Level level) {
         super(type, level);
-    }
-
-    @Inject(method = "defineSynchedData", at = @At("TAIL"))
-    private void unsuspiciousblock$definePose(SynchedEntityData.Builder builder, CallbackInfo ci) {
-        builder.define(PURRMINT_POSE, PurrmintPose.IDLE.ordinal());
-        builder.define(PURRMINT_START, 0L);
     }
 
     @Inject(method = "reassessTameGoals", at = @At("TAIL"))
@@ -74,26 +56,16 @@ public abstract class PurrmintCatMixin extends TamableAnimal implements Purrmint
         }
     }
 
-    @Override
-    public void unsuspiciousblock$play(PurrmintPose pose) {
-        entityData.set(PURRMINT_POSE, pose.ordinal());
-        entityData.set(PURRMINT_START, level().getGameTime());
+    @ModifyExpressionValue(method = "tryToTame", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/util/RandomSource;nextInt(I)I"))
+    private int unsuspiciousblock$restingTameRoll(int roll) {
+        return unsuspiciousblock$purrmintGoal != null && unsuspiciousblock$purrmintGoal.isResting() ? 0 : roll;
     }
 
     @Inject(method = "getAmbientSound", at = @At("HEAD"), cancellable = true)
     private void unsuspiciousblock$quietVisit(CallbackInfoReturnable<SoundEvent> cir) {
-        if (unsuspiciousblock$pose() != PurrmintPose.IDLE) {
+        if (Services.CAT.purrmintAnimation((Cat) (Object) this).pose() != PurrmintPose.IDLE) {
             cir.setReturnValue(null);
         }
-    }
-
-    @Override
-    public PurrmintPose unsuspiciousblock$pose() {
-        return PURRMINT_POSES[entityData.get(PURRMINT_POSE)];
-    }
-
-    @Override
-    public long unsuspiciousblock$poseStart() {
-        return entityData.get(PURRMINT_START);
     }
 }

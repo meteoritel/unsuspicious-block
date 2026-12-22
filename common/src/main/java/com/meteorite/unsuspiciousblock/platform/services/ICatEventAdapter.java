@@ -1,10 +1,19 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
-/**
- * 猫之手平台事件适配器——由各平台实现，注册玩家死亡、杀猫、登录等事件，
- * 抹平平台差异后路由到 CatFavorManager。
- */
+import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintAnimation;
+import net.minecraft.world.entity.animal.Cat;
+
+/** 对接猫族关系事件与原版猫的荆芥动作同步。 */
 public interface ICatEventAdapter {
-    // 注册平台事件监听
+    /** 将平台事件路由到猫族关系逻辑。 */
     void registerListeners();
+
+    /** 读取当前动作，没有附件时返回空闲状态。 */
+    PurrmintAnimation purrmintAnimation(Cat cat);
+
+    /** 服务端切换片段时一并同步动作与起点。 */
+    void setPurrmintAnimation(Cat cat, PurrmintAnimation animation);
+
+    /** 来访结束时移除附件，追踪者交还原版动画控制。 */
+    void clearPurrmintAnimation(Cat cat);
 }

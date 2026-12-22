@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.client.render;
 
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintPose;
 import com.meteorite.unsuspiciousblock.core.particle.PurrmintBubbleOptions;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.ParticleProvider;
 import net.minecraft.client.particle.ParticleRenderType;
@@ -44,7 +45,7 @@ public final class PurrmintBubble extends TextureSheetParticle {
     }
 
     private static boolean canFollow(Cat cat) {
-        return PurrmintPose.of(cat).unsuspiciousblock$pose() == PurrmintPose.LOAF_NOD
+        return Services.CAT.purrmintAnimation(cat).pose() == PurrmintPose.LOAF_NOD
                 && cat.isAlive() && !cat.isInvisible();
     }
 
