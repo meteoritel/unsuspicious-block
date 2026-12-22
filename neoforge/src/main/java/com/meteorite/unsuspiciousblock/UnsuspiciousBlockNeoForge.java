@@ -40,6 +40,7 @@ import com.meteorite.unsuspiciousblock.platform.enchantment.NeoForgeEnchantmentE
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.Holder;
+import net.minecraft.core.particles.ParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -120,6 +121,8 @@ public class UnsuspiciousBlockNeoForge {
             DeferredRegister.create(Registries.POTION, Constants.MOD_ID);
     private static final DeferredRegister<SoundEvent> SOUND_EVENTS =
             DeferredRegister.create(Registries.SOUND_EVENT, Constants.MOD_ID);
+    private static final DeferredRegister<ParticleType<?>> PARTICLE_TYPES =
+            DeferredRegister.create(Registries.PARTICLE_TYPE, Constants.MOD_ID);
     private static final DeferredRegister<MenuType<?>> MENUS =
             DeferredRegister.create(Registries.MENU, Constants.MOD_ID);
     private static final DeferredRegister<EntityType<?>> ENTITY_TYPES =
@@ -228,6 +231,7 @@ public class UnsuspiciousBlockNeoForge {
                     Holder<SoundEvent> holder = SOUND_EVENTS.register(name, factory);
                     setter.accept(holder);
                 },
+                PARTICLE_TYPES::register,
                 FEATURES::register,
                 new ModContent.MenuRegistrar() {
                     @Override
@@ -257,6 +261,7 @@ public class UnsuspiciousBlockNeoForge {
         EFFECTS.register(modEventBus);
         POTIONS.register(modEventBus);
         SOUND_EVENTS.register(modEventBus);
+        PARTICLE_TYPES.register(modEventBus);
         MENUS.register(modEventBus);
         ENTITY_TYPES.register(modEventBus);
         FEATURES.register(modEventBus);

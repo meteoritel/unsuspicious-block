@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.client;
 
 import com.meteorite.unsuspiciousblock.Constants;
 
+import com.meteorite.unsuspiciousblock.client.render.ModParticleProviders;
 import com.meteorite.unsuspiciousblock.client.render.PurrmintPotionModels;
 import com.meteorite.unsuspiciousblock.client.tooltip.BreakdownPreview;
 import com.meteorite.unsuspiciousblock.client.tooltip.PurrmintPotionTooltip;
@@ -23,6 +24,7 @@ import com.meteorite.unsuspiciousblock.core.network.ModPayloads;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.particles.ParticleOptions;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.client.event.RegisterClientTooltipComponentFactoriesEvent;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -37,6 +39,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
@@ -154,6 +157,17 @@ public final class UnsuspiciousBlockNeoForgeClient {
         // 实体类型 Supplier 已在 mod 构造器静态块中回写，此处直接遍历渲染器清单注册
         ModEntityRenderers.forEach(event::registerEntityRenderer);
         ModBlockEntityRenderers.forEach(event::registerBlockEntityRenderer, model -> model.getParticleIcon(ModelData.EMPTY));
+    }
+
+    /** 在粒子引擎加载资源前绑定共享清单中的精灵集工厂。 */
+    @SubscribeEvent
+    public static void registerParticleProviders(RegisterParticleProvidersEvent event) {
+        ModParticleProviders.MANIFEST.forEach(entry -> registerParticleProvider(event, entry));
+    }
+
+    private static <T extends ParticleOptions> void registerParticleProvider(
+            RegisterParticleProvidersEvent event, ModParticleProviders.Entry<T> entry) {
+        event.registerSpriteSet(entry.type().get(), entry.factory()::apply);
     }
 
     @SubscribeEvent

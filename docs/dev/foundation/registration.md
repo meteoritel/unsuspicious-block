@@ -37,6 +37,7 @@ private void syncCommonItemRefs(FMLCommonSetupEvent event) {
 |---|---|---|
 | `ModPayloads` | 网络 Payload 声明（C2S / S2C） | 平台遍历 `C2S_PAYLOADS` / `S2C_PAYLOADS`；客户端遍历 `ClientPayloadBindings`（见[网络与同步](network.md)） |
 | `ModEntityRenderers` | 实体渲染器注册清单 | `forEach(EntityRendererRegistrar)`（见[客户端与 GUI](../subsystems/client-ui.md)） |
+| `ModParticleProviders` | 粒子类型与客户端工厂绑定 | 两平台遍历 `MANIFEST`，把引擎提供的 `SpriteSet` 传给工厂 |
 | `ModModelLayers` | 模型层注册清单 | `forEach(LayerRegistrar)` |
 | `ModBlockEntityRenderers` | 方块实体渲染器清单 | `forEach` 接收注册器和平台提供的模型粒子纹理读取函数 |
 | `ModMenuScreens` | 菜单与 Screen 绑定清单 | `forEach(ScreenRegistrar)` |
@@ -67,6 +68,8 @@ private void syncCommonItemRefs(FMLCommonSetupEvent event) {
 5. **无需改动任何平台代码**，`fabric` 与 `neoforge` 会自动遍历清单完成注册。
 
 新增方块、方块实体、实体、配方序列化器或状态效果流程相同，只需按对应 `ModXxx` 的清单记录格式追加一行；若涉及新玩法逻辑，需同步更新对应子系统文档的「代码地图」与「扩展点」。
+
+新增使用粒子图集的粒子时，在 [`ModParticles`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/particle/ModParticles.java) 登记类型，在 [`ModParticleProviders`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/render/ModParticleProviders.java) 绑定客户端工厂。资源包通过 `assets/unsuspiciousblock/particles/<注册名>.json` 声明纹理。Fabric 使用 `ParticleFactoryRegistry` 的延迟工厂，NeoForge 使用 `RegisterParticleProvidersEvent.registerSpriteSet`，由原版粒子引擎在资源重载时重新绑定精灵集。
 
 ## 6. 约束与陷阱
 

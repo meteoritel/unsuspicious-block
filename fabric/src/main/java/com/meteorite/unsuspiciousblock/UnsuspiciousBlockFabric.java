@@ -55,6 +55,8 @@ import net.fabricmc.fabric.api.registry.FabricBrewingRecipeRegistryBuilder;
 import net.fabricmc.fabric.api.registry.FuelRegistry;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -266,6 +268,7 @@ public class UnsuspiciousBlockFabric implements ModInitializer {
                             ResourceKey.create(Registries.SOUND_EVENT, rl)).orElseThrow();
                     setter.accept(holder);
                 },
+                UnsuspiciousBlockFabric::registerParticleType,
                 (name, factory) -> Registry.register(BuiltInRegistries.FEATURE,
                         ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, name), factory.get()),
                 new ModContent.MenuRegistrar() {
@@ -282,6 +285,13 @@ public class UnsuspiciousBlockFabric implements ModInitializer {
                 (name, factory) -> Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB,
                         ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, name), factory.get()),
                 FabricItemGroup::builder));
+    }
+
+    private static <T extends ParticleOptions> Supplier<ParticleType<T>> registerParticleType(
+            String name, Supplier<ParticleType<T>> factory) {
+        var type = Registry.register(BuiltInRegistries.PARTICLE_TYPE,
+                ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, name), factory.get());
+        return () -> type;
     }
 
     // 注册实体默认属性——非生物实体没有属性，因此仅在 attributes 非空时调用；

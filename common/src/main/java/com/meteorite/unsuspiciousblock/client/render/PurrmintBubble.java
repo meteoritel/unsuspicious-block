@@ -1,48 +1,56 @@
 package com.meteorite.unsuspiciousblock.client.render;
 
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.PurrmintPose;
-import net.minecraft.client.Minecraft;
+import com.meteorite.unsuspiciousblock.core.particle.PurrmintBubbleOptions;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.ParticleProvider;
 import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.particle.TextureSheetParticle;
-import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.animal.Cat;
 import org.jetbrains.annotations.NotNull;
 
-/** 鼻尖的睡泡沿用原版泡泡纹理，在空气中随点头慢慢鼓起，破裂时接原版粒子。 */
+/** 鼻尖的睡泡随点头慢慢鼓起，破裂时接原版粒子。 */
 public final class PurrmintBubble extends TextureSheetParticle {
-    private static final ResourceLocation BUBBLE = ResourceLocation.withDefaultNamespace("bubble");
     private static final int START_TICK = 9;
     private final Cat cat;
     private final float size;
 
-    private PurrmintBubble(ClientLevel level, Cat cat) {
+    private PurrmintBubble(ClientLevel level, Cat cat, SpriteSet sprites) {
         super(level, cat.getX(), cat.getY(), cat.getZ());
         this.cat = cat;
         size = cat.isBaby() ? 0.65F : 1.0F;
         lifetime = PurrmintPose.BUBBLE_POP_TICK - START_TICK;
-        var atlas = (TextureAtlas) Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES);
-        setSprite(atlas.getSprite(BUBBLE));
+        pickSprite(sprites);
         setColor(0.88F, 0.83F, 1.0F);
         setAlpha(0.85F);
         followNose();
     }
 
+    static ParticleProvider<PurrmintBubbleOptions> provider(SpriteSet sprites) {
+        return (options, level, x, y, z, xd, yd, zd) ->
+                level.getEntity(options.catId()) instanceof Cat cat && canFollow(cat)
+                        ? new PurrmintBubble(level, cat, sprites) : null;
+    }
+
     /** 每次点头只在起始刻生成一次，渲染帧率与项圈层均不参与计时。 */
     public static void spawn(ClientLevel level, Cat cat) {
-        var pose = PurrmintPose.of(cat);
-        if (pose.unsuspiciousblock$pose() == PurrmintPose.LOAF_NOD
-                && level.getGameTime() - pose.unsuspiciousblock$poseStart() == START_TICK && !cat.isInvisible()) {
-            Minecraft.getInstance().particleEngine.add(new PurrmintBubble(level, cat));
+        if (canFollow(cat) && level.getGameTime() - PurrmintPose.of(cat).unsuspiciousblock$poseStart() == START_TICK) {
+            level.addParticle(new PurrmintBubbleOptions(cat.getId()),
+                    cat.getX(), cat.getY(), cat.getZ(), 0.0, 0.0, 0.0);
         }
+    }
+
+    private static boolean canFollow(Cat cat) {
+        return PurrmintPose.of(cat).unsuspiciousblock$pose() == PurrmintPose.LOAF_NOD
+                && cat.isAlive() && !cat.isInvisible();
     }
 
     @Override
     public void tick() {
-        if (!cat.isAlive() || cat.isInvisible() || PurrmintPose.of(cat).unsuspiciousblock$pose() != PurrmintPose.LOAF_NOD) {
+        if (!canFollow(cat)) {
             remove();
             return;
         }

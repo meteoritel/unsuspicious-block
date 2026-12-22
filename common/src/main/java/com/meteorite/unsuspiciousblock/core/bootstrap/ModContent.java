@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.effect.ModEffects;
 import com.meteorite.unsuspiciousblock.core.entity.EntityRegistrar;
 import com.meteorite.unsuspiciousblock.core.entity.ModEntities;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
+import com.meteorite.unsuspiciousblock.core.particle.ModParticles;
 import com.meteorite.unsuspiciousblock.core.potion.ModPotions;
 import com.meteorite.unsuspiciousblock.core.pottery.PotteryWheelMenu;
 import com.meteorite.unsuspiciousblock.core.recipe.ModRecipeSerializers;
@@ -61,6 +62,7 @@ public final class ModContent {
             Registrar<MobEffect, Holder<MobEffect>> effects,
             Registrar<Potion, Holder<Potion>> potions,
             Registrar<SoundEvent, Holder<SoundEvent>> sounds,
+            ModParticles.ParticleRegistrar particles,
             ModFeatures.FeatureRegistrar features,
             MenuRegistrar menus,
             CreativeTabRegistrar creativeTabs,
@@ -78,6 +80,7 @@ public final class ModContent {
         ModEffects.forEach(registrars.effects());
         ModPotions.forEach(registrars.potions());
         ModSounds.forEach(registrars.sounds());
+        ModParticles.register(registrars.particles());
         registrars.menus().register(SpecimenBoxMenu.ID.getPath(),
                 SpecimenBoxMenu::new, type -> specimenBox = type);
         registrars.menus().register(PotteryWheelMenu.ID.getPath(),

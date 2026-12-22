@@ -64,6 +64,7 @@ flowchart TD
 
 - 按键：`ModKeyBindings.MANIFEST`
 - 渲染与模型：`ModEntityRenderers`、`ModBlockEntityRenderers`、`ModModelLayers`
+- 粒子工厂：`ModParticleProviders`
 - 界面与提示组件：`ModMenuScreens`、`ModTooltipComponents`
 - HUD 与世界叠加层：`ModHudRenderers`、`ModWorldRenderers`
 - S2C 接收器：`ClientPayloadBindings`

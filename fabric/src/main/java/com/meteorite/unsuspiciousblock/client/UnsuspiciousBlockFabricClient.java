@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.client;
 
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
 
+import com.meteorite.unsuspiciousblock.client.render.ModParticleProviders;
 import com.meteorite.unsuspiciousblock.client.render.PurrmintPotionModels;
 import com.meteorite.unsuspiciousblock.client.tooltip.BreakdownPreview;
 import com.meteorite.unsuspiciousblock.client.tooltip.PurrmintPotionTooltip;
@@ -27,6 +28,7 @@ import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
@@ -38,6 +40,7 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
@@ -45,6 +48,10 @@ import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.client.resources.model.ModelManager;
 
 public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
+    private static <T extends ParticleOptions> void registerParticleProvider(ModParticleProviders.Entry<T> entry) {
+        ParticleFactoryRegistry.getInstance().register(entry.type().get(), entry.factory()::apply);
+    }
+
     @Override
     public void onInitializeClient() {
         ModelLoadingPlugin.register(context -> context.addModels(PurrmintPotionModels.modelIds()));
@@ -65,6 +72,7 @@ public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
         // 遍历渲染器清单，统一注册实体渲染器
         ModEntityRenderers.forEach(EntityRendererRegistry::register);
         ModBlockEntityRenderers.forEach(BlockEntityRenderers::register, BakedModel::getParticleIcon);
+        ModParticleProviders.MANIFEST.forEach(UnsuspiciousBlockFabricClient::registerParticleProvider);
 
         // 遍历模型层清单，统一注册 LayerDefinition
         // fabric 用 TexturedModelDataProvider 函数式接口，通过 supplier::get 桥接
