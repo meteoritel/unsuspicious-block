@@ -109,11 +109,6 @@ import java.util.function.Supplier;
 @Mod(Constants.MOD_ID)
 public class UnsuspiciousBlockNeoForge {
 
-    private static final String MEKANISM_MOD_ID = "mekanism";
-    private static final String MEKANISM_POT_SERIALIZER = "mekanism_pot_smelting";
-    private static final String MEKANISM_POT_RECIPE_CLASS =
-            "com.meteorite.unsuspiciousblock.platform.plugin.mekanism.MekanismPotSmeltingRecipe";
-
     private static final DeferredRegister.Blocks BLOCKS =
             DeferredRegister.createBlocks(Constants.MOD_ID);
     private static final DeferredRegister.Items ITEMS =
@@ -272,11 +267,6 @@ public class UnsuspiciousBlockNeoForge {
         FEATURES.register(modEventBus);
         INGREDIENT_TYPES.register("blank_sherd", () -> BlankSherdIngredient.TYPE);
         INGREDIENT_TYPES.register(modEventBus);
-        if (Services.PLATFORM.isModLoaded(MEKANISM_MOD_ID)) {
-            RECIPE_SERIALIZERS.register(MEKANISM_POT_SERIALIZER,
-                    () -> OptionalModIntegration.invokeFactory(
-                            MEKANISM_POT_RECIPE_CLASS, "createSerializer", RecipeSerializer.class));
-        }
         RECIPE_SERIALIZERS.register(modEventBus);
         BLOCK_ENTITY_TYPES.register(modEventBus);
         CREATIVE_MODE_TABS.register(modEventBus);

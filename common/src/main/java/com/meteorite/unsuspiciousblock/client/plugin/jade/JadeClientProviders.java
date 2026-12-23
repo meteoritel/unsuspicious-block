@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.plugin.jade;
 
 import com.meteorite.unsuspiciousblock.core.block.SealedContentsDisplay;
+import com.meteorite.unsuspiciousblock.core.block.UnfiredDecoratedPotBlock;
 import com.meteorite.unsuspiciousblock.core.block.UnsuspiciousBlock;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
 import com.meteorite.unsuspiciousblock.core.entity.ShimmerEntity;
@@ -24,10 +25,13 @@ import snownee.jade.api.IWailaClientRegistration;
 import snownee.jade.api.config.IPluginConfig;
 import snownee.jade.api.ui.IElementHelper;
 
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.POT_FIRING_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.SCANNED_LOOT_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.SEALED_CONTENTS_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.SHIMMER_STATUS_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_CRAFTER_NAME;
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_FIRING_PROGRESS;
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_FIRING_STATE;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SEALED_ITEM;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SHIMMER_DEADLINE;
 
@@ -40,7 +44,28 @@ public final class JadeClientProviders {
     public static void register(IWailaClientRegistration registration) {
         registration.registerBlockComponent(ScannedLootProvider.INSTANCE, BrushableBlock.class);
         registration.registerBlockComponent(SealedContentsProvider.INSTANCE, UnsuspiciousBlock.class);
+        registration.registerBlockComponent(PotFiringProvider.INSTANCE, UnfiredDecoratedPotBlock.class);
         registration.registerEntityComponent(ShimmerStatusProvider.INSTANCE, ShimmerEntity.class);
+    }
+
+    enum PotFiringProvider implements IBlockComponentProvider {
+        INSTANCE;
+
+        @Override
+        public void appendTooltip(ITooltip tooltip, BlockAccessor accessor, IPluginConfig config) {
+            CompoundTag data = accessor.getServerData();
+            if (!data.contains(TAG_FIRING_STATE, Tag.TAG_STRING)) return;
+            tooltip.add(Component.translatable("jade.unsuspiciousblock.pot_firing." + data.getString(TAG_FIRING_STATE))
+                    .withStyle(TooltipBuilder.LABEL));
+            if (data.contains(TAG_FIRING_PROGRESS, Tag.TAG_FLOAT)) {
+                tooltip.add(IElementHelper.get().progress(data.getFloat(TAG_FIRING_PROGRESS)));
+            }
+        }
+
+        @Override
+        public ResourceLocation getUid() {
+            return POT_FIRING_ID;
+        }
     }
 
     enum ShimmerStatusProvider implements IEntityComponentProvider {

@@ -11,7 +11,7 @@
 |---|---|---|
 | 不可疑的沙子 / 沙砾 | `core/block/UnsuspiciousBlock` + `core/blockentity/UnsuspiciousBlockEntity` | 可放置的伪装可疑方块，封存玩家放入的物品，具重力与碎裂掉落 |
 | 纹饰陶轮台 | `core/block/PotteryWheelBlock` + `core/blockentity/PotteryWheelBlockEntity` + `core/pottery/PotteryWheelMenu` | 制陶工作站，支持漏斗自动化 |
-| 未烧制陶罐 | `core/block/UnfiredDecoratedPotBlock` + `core/blockentity/UnfiredDecoratedPotBlockEntity` | 携带四面纹饰数据的半成品方块 |
+| 未烧制陶罐 | `core/block/UnfiredDecoratedPotBlock` + `core/blockentity/UnfiredDecoratedPotBlockEntity` | 在热源上方烧制，按原朝向与四面纹饰成型 |
 | 咕噜荆芥 | `core/block/PurrmintCropBlock`、`PurrmintBlock`、`PottedPurrmintBlock` | 耕地幼苗、独立成熟植株及沿用原版花盆交互的光环盆栽 |
 | 扫描与容器状态注入 | `ScanStateHost`、`BrushableBlockEntityScanState`、`TrackedContainerLootState`、`ContainerLootTracking`、`DecoratedPotLootState` | 注入原版方块实体与容器的鸭子接口及持久状态（见[Mixin 边界与接线](../foundation/mixin.md)） |
 
@@ -151,11 +151,13 @@ flowchart LR
 
 ## 10. 配方与熔炼
 
-[`ModRecipeSerializers`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/ModRecipeSerializers.java) 沿用「清单 + 回调」注册自定义合成与熔炼序列化器。
+[`ModRecipeSerializers`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/ModRecipeSerializers.java) 沿用「清单 + 回调」注册自定义合成序列化器。
 
 - **不可疑方块合成**：`UnsuspiciousCarrier`（`SAND` / `GRAVEL`）作为空方块制作（`UnsuspiciousCreationRecipe`）与封存（`UnsuspiciousSealingRecipe`）的共用载体；序列化器清单以 `(UnsuspiciousCarrier, CraftingKind)` 为键建立映射，初始化时校验重复与缺失组合，配方直接从同一映射获取对应序列化器。
 - **陶片熔炼**由 [`ReloadableServerResourcesMixin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/recipe/ReloadableServerResourcesMixin.java) 在服务端绑定标签后调用 [`SherdSmeltingRecipes`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/SherdSmeltingRecipes.java)。每次加载按 `#minecraft:decorated_pot_sherds` 生成原版 `SmeltingRecipe`，配方 ID 包含纹饰的命名空间和路径，同名数据包配方优先。两平台的 `sherdIngredient` 只比较完整的 `POT_DECORATIONS` 值。仅缺少该组件时烧成红砖，组件存在但纹饰不在标签内、各面不同或全为空时均保留坯件。互斥条件也适用于熔炉优先重试上次配方的情形。
-- **陶罐熔炼**由 [`UnfiredDecoratedPotSmeltingRecipe`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/recipe/UnfiredDecoratedPotSmeltingRecipe.java) 在 `assemble` 时按输入栈保留四面纹饰。NeoForge 熔炉直接调用 `assemble`，[Fabric 熔炉 Mixin](../../../fabric/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/container/AbstractFurnaceBlockEntityMixin.java) 在校验输出槽和烧制时调用同一方法。`isSpecial` 与空的 `getResultItem` 让固定产物导入器跳过动态陶罐。查看器与机器的适配见[第三方联动](../foundation/config-and-integrations.md)。
+- **陶罐烧制**由 [`UnfiredDecoratedPotBlockEntity`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/blockentity/UnfiredDecoratedPotBlockEntity.java) 在服务端推进。正下方方块须属于 [`#unsuspiciousblock:pottery_heat_sources`](../../../common/src/main/resources/data/unsuspiciousblock/tags/block/pottery_heat_sources.json)，带 `lit` 属性的热源须点燃。每半秒采样环境，成型前复核。干燥且有热源时累计 30 秒成型，失去热源时暂停。露天淋雨、坯体含水或六面邻水时优先以升温一半的速率冷却。
+  - 区块保存 `Decorations` 与 `FiringProgress`。取回坯件仅保留纹饰。成型时原位替换为原版陶罐，继承水平朝向与含水状态，通过 `DecoratedPotBlockEntity#setFromItem` 传递四面纹饰。
+  - [`UnfiredDecoratedPotBlock`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/block/UnfiredDecoratedPotBlock.java) 在进度跨越 33% 和 66% 时切换 `firing_stage`。客户端按阶段显示材质和光照，随机动画复用环境判定。准星状态和热源展示见[第三方联动](../foundation/config-and-integrations.md)。
 - **失落书页锻造**：不走此清单，由数据配方 `enchant_book_smithing.json` 与 `SmithingMenuMixin` 协同触发（见[附魔系统](enchantment.md)）。
 
 ## 11. 扩展点

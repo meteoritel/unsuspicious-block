@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.plugin.jade;
 
 import com.meteorite.unsuspiciousblock.core.block.SealedContentsDisplay;
+import com.meteorite.unsuspiciousblock.core.blockentity.UnfiredDecoratedPotBlockEntity;
+import com.meteorite.unsuspiciousblock.core.blockentity.UnfiredDecoratedPotBlockEntity.FiringState;
 import com.meteorite.unsuspiciousblock.core.blockentity.UnsuspiciousBlockEntity;
 import com.meteorite.unsuspiciousblock.core.entity.ShimmerEntity;
 import net.minecraft.nbt.CompoundTag;
@@ -11,13 +13,18 @@ import snownee.jade.api.EntityAccessor;
 import snownee.jade.api.IServerDataProvider;
 import snownee.jade.api.IWailaCommonRegistration;
 
+import java.util.Locale;
+
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.POT_FIRING_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.SEALED_CONTENTS_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.SHIMMER_STATUS_ID;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_CRAFTER_NAME;
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_FIRING_PROGRESS;
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_FIRING_STATE;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SEALED_ITEM;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SHIMMER_DEADLINE;
 
-/** Jade 服务端数据提供者，按请求读取封存内容和淘洗点状态截止时间。 */
+/** Jade 服务端按准星目标提供封存内容、陶罐烧制状态与淘洗点计时。 */
 public final class JadeServerProviders {
     private JadeServerProviders() {
     }
@@ -25,7 +32,26 @@ public final class JadeServerProviders {
     /** 在 Jade 公共注册相位安装数据提供者。 */
     public static void register(IWailaCommonRegistration registration) {
         registration.registerBlockDataProvider(SealedContentsServerDataProvider.INSTANCE, UnsuspiciousBlockEntity.class);
+        registration.registerBlockDataProvider(PotFiringProvider.INSTANCE, UnfiredDecoratedPotBlockEntity.class);
         registration.registerEntityDataProvider(ShimmerStatusServerProvider.INSTANCE, ShimmerEntity.class);
+    }
+
+    enum PotFiringProvider implements IServerDataProvider<BlockAccessor> {
+        INSTANCE;
+
+        @Override
+        public void appendServerData(CompoundTag data, BlockAccessor accessor) {
+            if (!(accessor.getBlockEntity() instanceof UnfiredDecoratedPotBlockEntity pot)) return;
+            data.putString(TAG_FIRING_STATE, pot.firingState().name().toLowerCase(Locale.ROOT));
+            if (pot.firingState() == FiringState.FIRING) {
+                data.putFloat(TAG_FIRING_PROGRESS, pot.firingProgress());
+            }
+        }
+
+        @Override
+        public ResourceLocation getUid() {
+            return POT_FIRING_ID;
+        }
     }
 
     enum ShimmerStatusServerProvider implements IServerDataProvider<EntityAccessor> {

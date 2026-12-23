@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.recipe.SherdSmeltingRecipes;
 import com.meteorite.unsuspiciousblock.core.recipe.SherdSmeltingRecipes.SherdInput;
-import com.meteorite.unsuspiciousblock.core.recipe.UnfiredDecoratedPotSmeltingRecipe;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
@@ -77,7 +76,7 @@ public final class LootSmelting {
     }
 
     private static @Nullable Ingredient fixedIngredient(SmeltingRecipe recipe) {
-        if (recipe.getClass() != SmeltingRecipe.class && !(recipe instanceof UnfiredDecoratedPotSmeltingRecipe)) {
+        if (recipe.getClass() != SmeltingRecipe.class) {
             return null;
         }
         var ingredient = recipe.getIngredients().getFirst();

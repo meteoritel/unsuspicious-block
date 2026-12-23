@@ -71,14 +71,15 @@ Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 
 
 - **发现入口**：[`JadePlugin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/jade/JadePlugin.java) 与 [`JadeClientPlugin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/plugin/jade/JadeClientPlugin.java) 位于 `common`，由 Fabric `jade` entrypoint 与 NeoForge `@WailaPlugin` 扫描装配。插件构造期不接触客户端类，客户端 Provider 仅在物理客户端调用 `registerClient` 时注册。
 - **服务端/客户端分离**：`core.plugin.jade.JadeServerProviders` 注册服务端数据提供器，`client.plugin.jade.JadeClientProviders` 注册显示组件，共享字段声明在 `JadeData`。
-- **提供信息**：展示当前玩家已解析的可疑方块战利品、封存内容和[淘洗点状态](../internals/panning-details.md#32-粒子音效与摇洗动画)。
+- **提供信息**：展示当前玩家已解析的可疑方块战利品、封存内容和[淘洗点状态](../internals/panning-details.md#32-粒子音效与摇洗动画)。准星指向陶罐坯体时，服务端按需返回烧制状态，升温时附带进度比例供 Jade 绘制进度条。
 
 ### 4.2 JEI（配方与物品查询）
 
 - **发现入口**：[`JeiPlugin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/plugin/jei/JeiPlugin.java) 位于 `common/client/`（Fabric 由 `fabric.mod.json` 声明，NeoForge 由 `@JeiPlugin` 注解自动发现）。
 - **集成能力**：
   - `PotteryWheelJeiCategory` / `PotteryWheelJeiRecipe`：注册纹饰陶轮台配方类别（背景、进度与模型预览复用 UI Kit 绘制，原料槽位与焦点链接交由 JEI 管理）。
-  - JEI 按 `POT_DECORATIONS` 区分陶片坯件，物品列表收录陶轮的压印产物。熔炉分类直接读取服务端同步的陶片配方，插件只为动态陶罐补充展示配方。[配方与熔炼](../subsystems/blocks-items.md#10-配方与熔炼)
+  - JEI 按 `POT_DECORATIONS` 区分陶片坯件，物品列表收录陶轮的压印产物。熔炉分类直接读取服务端同步的陶片配方。[配方与熔炼](../subsystems/blocks-items.md#10-配方与熔炼)
+  - [`PotFiringJeiCategory`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/plugin/jei/PotFiringJeiCategory.java) 按世界中的上下位置排列坯件和热源。热源槽读取烧制使用的方块标签，有物品形态的热源供 JEI 查询，其余热源展示方块纹理。
   - `JournalJeiGuiHandler`：将考古笔记网格与介绍页中的已解锁物品暴露为 JEI 可点击原料，支持 `U` / `R` 键跳转并沿 Screen 返回链回到笔记；浮层或输入捕获激活时不暴露底层物品。
   - JEI 运行时悬停原料查询配合 `ArchaeologyJournalKeyHandler`，支持在 JEI 列表上按笔记快捷键按注册名搜索。
 
@@ -103,16 +104,6 @@ Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 
 ### 4.5 Artifacts（饰品效果代理）
 
 `fabric/platform/plugin/artifacts/` 与 `neoforge/platform/plugin/artifacts/` 各自实现 `ArtifactsSpecimenBoxSlotProvider`，使标本箱放在背包或饰品栏时能代理箱内兼容 Artifacts 饰品的装备效果。
-
-### 4.6 Mekanism（制陶熔炼）
-
-NeoForge 使用 Mekanism 报告的模组版本校验最低要求，由 `mekanism_neoforge_version_range` 声明。[Gradle 属性](../../../gradle.properties)
-
-Mekanism 自动将陶片的标准熔炼配方及其组件原料导入 `TYPE_SMELTING`。陶罐通过 `neoforge:mod_loaded` 启用 `unsuspiciousblock:mekanism_pot_smelting` 配方，`input` 指定坯件。机器按实际输入保留四面纹饰，配方查看器以普通陶罐展示。[机器配方适配](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/mekanism/MekanismPotSmeltingRecipe.java)
-
-### 4.7 Create 鼓风机批量熔炼
-
-NeoForge 通过 `requiredMods` 启用 Create 的独立 Mixin 配置，配置插件用早期模组列表筛选版本。Create 负责配方选择、加工计时以及掉落物和传送带的交付。选中陶罐配方时，适配器用 `assemble` 计算当前坯件的产物，调用 Create 的拆栈方法保留数量和组件。空产物以 `null` 保留输入，其他配方委托原调用。[版本筛选](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/plugin/create/CreateFanMixinPlugin.java) · [产物接入](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/compat/create/BlastingTypeMixin.java)
 
 ## 5. 扩展点
 

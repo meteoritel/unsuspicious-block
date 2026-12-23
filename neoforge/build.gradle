@@ -15,13 +15,6 @@ repositories {
         name = "Curios"
         url = "https://maven.theillusivec4.top/"
     }
-    exclusiveContent {
-        forRepository { maven {
-            name = 'ModMaven'
-            url = 'https://modmaven.dev/'
-        } }
-        filter { includeModule('mekanism', 'Mekanism') }
-    }
 }
 
 dependencies {
@@ -43,9 +36,6 @@ dependencies {
 
     // Artifacts：仅编译其装备 provider API，运行时仍保持可选联动
     compileOnly "maven.modrinth:artifacts:${artifacts_version}"
-
-    compileOnly "mekanism:Mekanism:${mekanism_version}:api"
-    compileOnly "maven.modrinth:create:${create_version}"
 
     // Lootr：neoforge 端 compileOnly 引用 API，runtimeOnly 供本地运行测试
     if (lootrCompatEnabled) {
@@ -136,7 +126,6 @@ requiredMods = ["lootr"]
     def neoForgeMetadata = modMetadata + [
             neoforge_loader_version_range: neoforge_loader_version_range,
             neoforge_version: neoforge_version,
-            mekanism_neoforge_version_range: mekanism_neoforge_version_range,
             lootr_neoforge_dependency: lootrDependencyMetadata,
             lootr_neoforge_mixin: lootrMixinMetadata
     ]

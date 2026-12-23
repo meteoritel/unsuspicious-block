@@ -1,5 +1,7 @@
 {
   "variants": {
-    "": { "model": "unsuspiciousblock:block/unfired_decorated_pot" }
+    "firing_stage=0": { "model": "unsuspiciousblock:block/unfired_decorated_pot" },
+    "firing_stage=1": { "model": "unsuspiciousblock:block/unfired_decorated_pot_dry" },
+    "firing_stage=2": { "model": "unsuspiciousblock:block/unfired_decorated_pot_hot" }
   }
 }

@@ -55,13 +55,6 @@ description = '''${description}'''
     ordering = "NONE"
     side = "BOTH"
 
-[[dependencies.${mod_id}]]
-    modId = "mekanism"
-    type = "optional"
-    versionRange = "${mekanism_neoforge_version_range}"
-    ordering = "NONE"
-    side = "BOTH"
-
 ${lootr_neoforge_dependency}
 
 [[mixins]]
@@ -72,9 +65,5 @@ config = "${mod_id}.client.mixins.json"
 
 [[mixins]]
 config = "${mod_id}.neoforge.mixins.json"
-
-[[mixins]]
-config = "${mod_id}.create.mixins.json"
-requiredMods = ["create"]
 
 ${lootr_neoforge_mixin}

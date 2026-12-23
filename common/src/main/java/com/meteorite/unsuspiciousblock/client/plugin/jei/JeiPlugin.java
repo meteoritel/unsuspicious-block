@@ -5,10 +5,8 @@ import com.meteorite.unsuspiciousblock.client.ui.screen.PotteryWheelScreen;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
 import com.meteorite.unsuspiciousblock.client.state.ArchaeologyJournalKeyHandler;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
-import com.meteorite.unsuspiciousblock.core.recipe.UnfiredDecoratedPotSmeltingRecipe;
 import com.meteorite.unsuspiciousblock.core.recipe.UnsuspiciousCreationRecipe;
 import mezz.jei.api.IModPlugin;
-import mezz.jei.api.constants.RecipeTypes;
 import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.handlers.IGuiProperties;
@@ -28,23 +26,17 @@ import mezz.jei.api.runtime.IClickableIngredient;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
-import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.crafting.SingleRecipeInput;
-import net.minecraft.world.item.crafting.SmeltingRecipe;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Optional;
 
-/** JEI 联动入口，将模组配方接入原版工作台与熔炉分类。 */
+/** JEI 联动入口，注册合成扩展、陶轮台和世界内陶罐烧制指引。 */
 @mezz.jei.api.JeiPlugin
 public class JeiPlugin implements IModPlugin {
     private static final ResourceLocation PLUGIN_UID =
@@ -63,7 +55,9 @@ public class JeiPlugin implements IModPlugin {
                 return stack.get(DataComponents.POT_DECORATIONS);
             }
 
+            // JEI 19 的子类型接口要求实现旧配置读取方法，陶片没有旧版字符串标识。
             @Override
+            @SuppressWarnings({"deprecation", "RedundantSuppression"})
             public @NotNull String getLegacyStringSubtypeInfo(@NotNull ItemStack stack, @NotNull UidContext context) {
                 return "";
             }
@@ -77,8 +71,8 @@ public class JeiPlugin implements IModPlugin {
 
     @Override
     public void registerCategories(IRecipeCategoryRegistration registration) {
-        registration.addRecipeCategories(
-                new PotteryWheelJeiCategory(registration.getJeiHelpers().getGuiHelper()));
+        var gui = registration.getJeiHelpers().getGuiHelper();
+        registration.addRecipeCategories(new PotteryWheelJeiCategory(gui), new PotFiringJeiCategory(gui));
     }
 
     @Override
@@ -90,14 +84,9 @@ public class JeiPlugin implements IModPlugin {
 
     @Override
     public void registerRecipes(@NotNull IRecipeRegistration registration) {
-        ClientPacketListener connection = Minecraft.getInstance().getConnection();
-        if (connection != null) {
-            registration.addRecipes(RecipeTypes.SMELTING, connection.getRecipeManager()
-                    .getAllRecipesFor(RecipeType.SMELTING).stream()
-                    .filter(holder -> holder.value() instanceof UnfiredDecoratedPotSmeltingRecipe
-                            && !holder.value().isIncomplete())
-                    .map(holder -> createPotPreview(holder, connection.registryAccess()))
-                    .toList());
+        var heat = PotFiringJeiCategory.HeatSources.fromTag();
+        if (!heat.items().isEmpty() || !heat.itemless().isEmpty()) {
+            registration.addRecipes(PotFiringJeiCategory.TYPE, List.of(heat));
         }
         registration.addRecipes(PotteryWheelJeiCategory.TYPE, List.of(
                 PotteryWheelJeiRecipe.createPotRecipe(),
@@ -187,15 +176,6 @@ public class JeiPlugin implements IModPlugin {
     @Override
     public void onRuntimeUnavailable() {
         ArchaeologyJournalKeyHandler.clearHoveredItemProvider();
-    }
-
-    private static RecipeHolder<SmeltingRecipe> createPotPreview(
-            RecipeHolder<SmeltingRecipe> holder, HolderLookup.Provider registries) {
-        SmeltingRecipe recipe = holder.value();
-        Ingredient ingredient = recipe.getIngredients().getFirst();
-        ItemStack output = recipe.assemble(new SingleRecipeInput(ingredient.getItems()[0]), registries);
-        return new RecipeHolder<>(holder.id().withPrefix("jei/"), new SmeltingRecipe(
-                recipe.getGroup(), recipe.category(), ingredient, output, recipe.getExperience(), recipe.getCookingTime()));
     }
 
     /** 为不可疑方块特殊配方提供原版工作台布局。 */

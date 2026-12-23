@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.recipe;
 
 import com.meteorite.unsuspiciousblock.core.bootstrap.Registrar;
 
-import net.minecraft.world.item.crafting.SimpleCookingSerializer;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
@@ -12,7 +11,6 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
-import org.jetbrains.annotations.Nullable;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -20,8 +18,6 @@ import java.util.function.Supplier;
  * 模组配方序列化器清单，由各平台分别完成注册。
  */
 public final class ModRecipeSerializers {
-    public static Supplier<RecipeSerializer<?>> UNFIRED_DECORATED_POT_SMELTING;
-
     private ModRecipeSerializers() {
     }
 
@@ -31,10 +27,10 @@ public final class ModRecipeSerializers {
     /** 一个载体与合成种类唯一对应一个 serializer。 */
     public record CraftingKey(UnsuspiciousCarrier carrier, CraftingKind kind) {}
 
-    /** 烧制项不带合成键，保留各自的注册回写。 */
+    /** 按载体和合成种类登记配方序列化器。 */
     public record SerializerEntry(String name, Supplier<RecipeSerializer<?>> factory,
                                   Consumer<Supplier<RecipeSerializer<?>>> setter,
-                                  @Nullable CraftingKey craftingKey) {}
+                                  CraftingKey craftingKey) {}
 
     private static final Map<CraftingKey, Supplier<RecipeSerializer<?>>> CRAFTING = new HashMap<>();
 
@@ -42,17 +38,13 @@ public final class ModRecipeSerializers {
             crafting("unsuspicious_sand_sealing", UnsuspiciousCarrier.SAND, CraftingKind.SEALING),
             crafting("unsuspicious_gravel_sealing", UnsuspiciousCarrier.GRAVEL, CraftingKind.SEALING),
             crafting("unsuspicious_sand_creation", UnsuspiciousCarrier.SAND, CraftingKind.CREATION),
-            crafting("unsuspicious_gravel_creation", UnsuspiciousCarrier.GRAVEL, CraftingKind.CREATION),
-            new SerializerEntry("unfired_decorated_pot_smelting",
-                    () -> new SimpleCookingSerializer<>(
-                            UnfiredDecoratedPotSmeltingRecipe::new, 200),
-                    serializer -> UNFIRED_DECORATED_POT_SMELTING = serializer, null)
+            crafting("unsuspicious_gravel_creation", UnsuspiciousCarrier.GRAVEL, CraftingKind.CREATION)
     );
 
     static {
         Set<CraftingKey> declared = new HashSet<>();
         for (SerializerEntry entry : REGISTRY_MANIFEST) {
-            if (entry.craftingKey() != null && !declared.add(entry.craftingKey())) {
+            if (!declared.add(entry.craftingKey())) {
                 throw new IllegalStateException("Duplicate carrier recipe: " + entry.craftingKey());
             }
         }

@@ -51,15 +51,16 @@ Place the sherd you want to copy into any single pattern slot and **leave the ot
 
 ## Firing Finished Pottery
 
-Smelt Unfired Decorated Pots or Unfired Decorated Pottery Sherds in a **Furnace** to turn them into finished vanilla pots or sherds with all patterns preserved.
+Place an **Unfired Decorated Pot** directly above a magma block, fire, soul fire, a lit campfire or soul campfire, or an active furnace, blast furnace, or smoker. Over **30 seconds** of steady heat, the clay turns pale and the base glows red. The pot finishes in place with its facing and all four patterns intact.
 
-![Furnace recipe for an unfired decorated pot](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-recipe-pot-smelting.png)
+Progress pauses when the heat source goes out. Rain, waterlogging, or water touching any face of the pot cools it down. Shelter it and clear the water to resume firing. Picking up the pot keeps the patterns and resets progress.
+
+Smelt an **Unfired Decorated Pottery Sherd** in a furnace to obtain the matching pottery sherd. A blank sherd yields a brick.
 
 ![Smelting an unfired sherd into an Angler Pottery Sherd](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-recipe-sherd-smelting.png)
 
-- With **JEI** installed, both Pottery Wheel recipes and furnace firing recipes appear in JEI.
-- On **NeoForge** with **Mekanism** (`10.7.19+`), the **Energized Smelter** fires unfired pots and sherds while preserving patterns.
-- On **NeoForge** with **Create** (`6.0.10`), **Encased Fans** can bulk-smelt unfired pots and sherds while preserving patterns.
+- In **JEI**, check Pot Firing for heat sources and Smelting for sherd recipes.
+- With **Jade** on both client and server, look at the pot to see its progress or why firing stopped.
 
 ## Hopper Automation and Work Modes
 

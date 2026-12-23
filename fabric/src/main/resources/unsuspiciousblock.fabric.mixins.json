@@ -9,7 +9,6 @@
     "chunk.ChunkAccessMixin",
     "chunk.ChunkSerializerMixin",
     "chunk.LevelChunkMixin",
-    "container.AbstractFurnaceBlockEntityMixin",
     "interaction.BlockDropResourcesMixin",
     "interaction.FarmBlockTrampleMixin",
     "interaction.SheepMixin"

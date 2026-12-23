@@ -14,6 +14,10 @@ public final class JadeData {
             ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "shimmer_lifetime");
 
     public static final String TAG_SHIMMER_DEADLINE = "ShimmerDeadline";
+    public static final ResourceLocation POT_FIRING_ID =
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "pot_firing");
+    public static final String TAG_FIRING_STATE = "FiringState";
+    public static final String TAG_FIRING_PROGRESS = "FiringProgress";
 
     public static final String TAG_SEALED_ITEM = "SealedItem";
     public static final String TAG_CRAFTER_NAME = "CrafterName";

@@ -1,0 +1,9 @@
+{
+  "parent": "unsuspiciousblock:block/unfired_decorated_pot",
+  "textures": {
+    "side": "unsuspiciousblock:block/unfired_decorated_pot_hot_side",
+    "top": "unsuspiciousblock:block/unfired_decorated_pot_hot_top",
+    "neck": "unsuspiciousblock:block/unfired_decorated_pot_hot_neck",
+    "bottom": "unsuspiciousblock:block/unfired_decorated_pot_hot_bottom"
+  }
+}

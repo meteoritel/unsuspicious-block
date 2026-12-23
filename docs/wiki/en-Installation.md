@@ -24,13 +24,12 @@ Both the client and the server must install Unsuspicious Block `1.6.1`. With the
 
 None of the following mods are required:
 
-- **JEI**: View recipes, the dedicated Decorated Pottery Wheel category, and furnace firing recipes for unfired pots and sherds; press `U` / `R` on unlocked items in the Archaeology Journal, or hover any item and press `C` to search it in the journal.
+- **JEI** shows Pottery Wheel recipes, heat sources for Pot Firing, and sherd smelting recipes. Press `U` / `R` on unlocked items in the Archaeology Journal, or hover over an item and press `C` to search for it in the journal.
 - **REI / EMI**: View regular crafting and smelting recipes.
-- **Jade**: Displays loot in suspicious blocks you have scanned, sealed contents in Unsuspicious Blocks, and panning spot types, remaining uses, and refill/despawn timers.
+- **Jade** displays scanned loot, sealed contents, pot firing status, and panning spot types, remaining uses, and refill/despawn timers.
 - **Trinkets** (Fabric) or **Curios** (NeoForge): Adds accessory slots for the Archaeology Journal, Specimen Box, and Eye of Cat.
 - **Artifacts**: Allows compatible artifacts stored inside a carried Specimen Box to keep their effects active.
-- **Mekanism** (NeoForge `10.7.19+`, verified on `10.7.19.85`): Fires unfired sherds and pots in the Energized Smelter while preserving their patterns.
-- **Create** (NeoForge `6.0.10`): Bulk-fires unfired sherds and pots with Encased Fans while preserving their patterns.
+- On NeoForge, **Mekanism** Energized Smelters and **Create** Encased Fans can fire pottery sherds.
 - **Relics**: Adds a 2% chance to pull Relics items during open-water Mud Dredging; on NeoForge, the journal also tracks select Relics chest loot and merges copies with different random attributes into one entry.
 - **Lootr** (NeoForge only): Tracks Lootr containers and suspicious blocks per player.
 

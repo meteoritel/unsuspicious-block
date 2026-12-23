@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/block",
   "textures": {
-    "particle": "unsuspiciousblock:block/unfired_decorated_pot_side",
+    "particle": "#side",
     "side": "unsuspiciousblock:block/unfired_decorated_pot_side",
     "top": "unsuspiciousblock:block/unfired_decorated_pot_top",
     "neck": "unsuspiciousblock:block/unfired_decorated_pot_neck",

@@ -6,7 +6,7 @@ This page covers optional mod integrations, default keybindings, and configurabl
 
 ### Recipe Viewers
 
-- **JEI**: Shows all crafting recipes, the dedicated Decorated Pottery Wheel category, and furnace firing recipes for unfired pots and sherds. Press `U` / `R` on unlocked items in the Archaeology Journal for uses/recipes, or hover any item in your inventory or JEI and press `C` to search it in the journal.
+- **JEI** shows crafting and Pottery Wheel recipes, heat sources for Pot Firing, and sherd smelting recipes. Press `U` / `R` on unlocked items in the Archaeology Journal for uses and recipes, or hover over any item in your inventory or JEI and press `C` to search for it in the journal.
 - **REI / EMI**: Displays standard crafting and smelting recipes.
 
 ### Jade
@@ -15,6 +15,7 @@ With **Jade** installed, looking at the following targets shows extra info:
 
 - **Suspicious Blocks**: Displays the loot inside blocks you have already scanned with the Suspicious Reader (unscanned blocks stay hidden).
 - **Unsuspicious Blocks**: Displays the sealed item and which player sealed it.
+- **Unfired Decorated Pots** show firing progress, missing heat, or cooling from rain or water when the server also has Jade installed.
 - **Panning Spots**: Displays whether the spot is temporary or permanent and its remaining uses; if Jade is also installed on the server, shows the despawn timer (temporary) or next refill timer (permanent).
 
 ### Accessory Slots & Artifacts
@@ -22,10 +23,9 @@ With **Jade** installed, looking at the following targets shows extra info:
 - **Trinkets** (Fabric) or **Curios** (NeoForge): Adds accessory slots for the [Archaeology Journal](en-Archaeology-Journal) and [Specimen Box](en-Specimen-Box), and a Charm slot for the [Eye of Cat](en-Eye-of-Cat).
 - **Artifacts**: Compatible artifacts stored inside a carried [Specimen Box](en-Specimen-Box) retain their equipped effects.
 
-### Pottery Firing Integrations (NeoForge Only)
+### Sherd Smelting Integrations (NeoForge Only)
 
-- **Mekanism** (`10.7.19+`, verified on `10.7.19.85`): **Energized Smelters** can fire unfired sherds and pots while preserving their patterns.
-- **Create** (`6.0.10`): **Encased Fans** can bulk-smelt unfired sherds and pots while preserving their patterns.
+- **Mekanism** Energized Smelters and **Create** Encased Fans can use sherd smelting recipes. See the [Pottery Wheel guide](en-Pottery-Wheel) for pot placement and heat sources.
 
 ### Relics
 

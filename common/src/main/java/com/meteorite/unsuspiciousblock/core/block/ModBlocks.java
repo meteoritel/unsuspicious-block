@@ -69,7 +69,7 @@ public final class ModBlocks {
                 .strength(2.5F).noOcclusion());
     }
 
-    // 创建未烧制的纹饰陶罐，占位模型阶段沿用黏土材质属性
+    // 创建使用黏土材质的未烧制纹饰陶罐
     public static Block createUnfiredDecoratedPot() {
         return new UnfiredDecoratedPotBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.CLAY)
                 .strength(0.6F)
