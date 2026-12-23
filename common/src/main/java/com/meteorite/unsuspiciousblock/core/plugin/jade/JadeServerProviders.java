@@ -42,9 +42,11 @@ public final class JadeServerProviders {
         @Override
         public void appendServerData(CompoundTag data, BlockAccessor accessor) {
             if (!(accessor.getBlockEntity() instanceof UnfiredDecoratedPotBlockEntity pot)) return;
-            data.putString(TAG_FIRING_STATE, pot.firingState().name().toLowerCase(Locale.ROOT));
-            if (pot.firingState() == FiringState.FIRING) {
-                data.putFloat(TAG_FIRING_PROGRESS, pot.firingProgress());
+            FiringState state = pot.firingState();
+            float progress = pot.firingProgress();
+            data.putString(TAG_FIRING_STATE, state.name().toLowerCase(Locale.ROOT));
+            if (state == FiringState.FIRING || progress > 0F) {
+                data.putFloat(TAG_FIRING_PROGRESS, progress);
             }
         }
 

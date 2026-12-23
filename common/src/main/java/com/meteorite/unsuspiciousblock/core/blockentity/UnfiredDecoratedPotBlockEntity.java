@@ -40,15 +40,16 @@ public class UnfiredDecoratedPotBlockEntity extends BlockEntity {
     public static final int FIRING_SECONDS = 30;
     public static final int FIRING_TICKS = FIRING_SECONDS * SharedConstants.TICKS_PER_SECOND;
     private static final int CHECK_INTERVAL = SharedConstants.TICKS_PER_SECOND / 2;
-    private static final int COOLING_INTERVAL = 2;
-    private static final int STEAM_INTERVAL = SharedConstants.TICKS_PER_SECOND / 2;
-    private static final int HISS_INTERVAL = SharedConstants.TICKS_PER_SECOND * 2;
+    private static final int NO_HEAT_DECAY_INTERVAL = 4;
+    private static final int WATER_COOLING_STEP = 3;
+    private static final int STEAM_INTERVAL = SharedConstants.TICKS_PER_SECOND / 4;
+    private static final int HISS_INTERVAL = SharedConstants.TICKS_PER_SECOND;
     private static final int DUST_COUNT = 12;
     private static final Direction[] NEIGHBORS = Direction.values();
     private static final String TAG_PROGRESS = "FiringProgress";
     private static final String TAG_DECORATIONS = "Decorations";
 
-    /** 水和雨优先触发冷却，干燥时由下方热源决定是否继续烧制。 */
+    /** 水和雨优先触发迅速冷却且阻断升温，干燥时由下方热源决定继续烧制或缓慢回退。 */
     public enum FiringState { FIRING, COOLING, NO_HEAT }
 
     private PotDecorations decorations = PotDecorations.EMPTY;
@@ -83,6 +84,11 @@ public class UnfiredDecoratedPotBlockEntity extends BlockEntity {
         return (float) firingProgress / FIRING_TICKS;
     }
 
+    /** 邻近方块状态变化后，在下一刻立即重新采样环境。 */
+    public void markEnvironmentDirty() {
+        ticksUntilCheck = 0;
+    }
+
     /** 服务端采样与客户端随机动画使用相同的热源及冷却条件。 */
     public static FiringState environment(Level level, BlockPos pos, BlockState state) {
         if (state.getValue(WATERLOGGED) || level.isRainingAt(pos.above())) return FiringState.COOLING;
@@ -97,19 +103,23 @@ public class UnfiredDecoratedPotBlockEntity extends BlockEntity {
                 ? FiringState.FIRING : FiringState.NO_HEAT;
     }
 
-    /** 低频采样环境，成型前复核热源和水，跨阶段时才刷新方块外观。 */
+    /** 低频采样环境，邻近或含水变化及成型前立即复核，跨阶段时才刷新方块外观。 */
     public void serverTick(ServerLevel level, BlockPos pos, BlockState state) {
         boolean aboutToFinish = firingState == FiringState.FIRING && firingProgress >= FIRING_TICKS - 1;
-        if (--ticksUntilCheck <= 0 || aboutToFinish) {
+        boolean newlyWaterlogged = state.getValue(WATERLOGGED) && firingState != FiringState.COOLING;
+        if (--ticksUntilCheck <= 0 || aboutToFinish || newlyWaterlogged) {
             firingState = environment(level, pos, state);
             ticksUntilCheck = CHECK_INTERVAL;
         }
         switch (firingState) {
-            case NO_HEAT -> { return; }
-            case COOLING -> {
-                if (firingProgress == 0 || level.getGameTime() % COOLING_INTERVAL != 0) return;
-                cool(level, pos);
+            case NO_HEAT -> {
+                if (firingProgress == 0 || level.getGameTime() % NO_HEAT_DECAY_INTERVAL != 0) return;
                 firingProgress--;
+            }
+            case COOLING -> {
+                if (firingProgress == 0) return;
+                cool(level, pos);
+                firingProgress = Math.max(0, firingProgress - WATER_COOLING_STEP);
             }
             case FIRING -> {
                 if (++firingProgress >= FIRING_TICKS) {

@@ -1,5 +1,41 @@
 # 更新日志 Change log
 
+## [1.6.3]
+
+### 升级说明
+
+- **多人联机：** 客户端和服务端均需更新至 **1.6.3**。
+- **陶罐烧制方式变更：** 未烧制的纹饰陶罐现在需要放在热源上方烧制。熔炉、Create 鼓风机和 Mekanism 电力熔炼炉不再烧制陶罐；未烧制的陶片仍可放入熔炉烧制。
+
+### 新增
+
+- **猫咪来访：** 在成熟咕噜荆芥或盆栽旁留出平坦干燥的空地，野猫和被命令坐下的驯服猫就有机会前来嗅闻、蹭叶和打盹。猫咪有多种休息姿势，睡醒后会恢复全部生命值。
+- **亲近野猫：** 用生鳕鱼或生鲑鱼喂食正在咕噜荆芥旁休息的野猫，即可驯服它。猫咪蹭耕地上的成熟植株时，也有机会蹭落花枝。
+
+### 变化
+
+- **纹饰陶罐烧制：** 将未烧制的陶罐放在热源正上方，连续加热 **30 秒**即可烧成，保留朝向和四面纹饰。热源熄灭时进度会缓慢回退；淋雨或接触水时即使有热源也无法升温，陶罐会迅速冷却。JEI 可查看可用热源，客户端和服务端均安装 Jade 时可查看烧制进度。
+- **外观：** 更新了咕噜荆芥、未烧制纹饰陶罐和陶片的纹理。
+
+### Upgrading
+
+- **Multiplayer:** Both the client and server must be updated to **1.6.3**.
+- **Pot firing change:** Place an Unfired Decorated Pot above a heat source to fire it. Furnaces, Create fans, and Mekanism Energized Smelters no longer fire pots; unfired sherds can still be smelted in a furnace.
+
+### Added
+
+- **Visiting cats:** Leave a dry, level space beside mature Purrmint or Potted Purrmint, and wild cats or tamed cats ordered to sit may come over to sniff, rub against the leaves, and nap. Cats can rest in several poses and recover all their health after a full nap.
+- **Making friends:** Feed raw cod or raw salmon to a wild cat resting beside Purrmint to tame it. Cats rubbing against mature Purrmint on farmland may also knock loose a sprig.
+
+### Changed
+
+- **Decorated pot firing:** Place an unfired pot directly above a heat source for **30 seconds** to fire it in place, preserving its facing and all four patterns. Progress slowly recedes when the heat goes out; rain or contact with water prevents heating even above a heat source and rapidly cools the pot. Check JEI for heat sources, or use Jade on both client and server to see firing progress.
+- **Appearance:** Updated the textures for Purrmint, Unfired Decorated Pots, and unfired sherds.
+
+[完整改动 / Full diff][1.6.3-diff]
+
+[1.6.3-diff]: https://github.com/meteoritel/unsuspicious-block/compare/v1.6.2...1.21.1
+
 ## [1.6.2]
 
 ### 升级说明

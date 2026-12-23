@@ -53,7 +53,7 @@ Place the sherd you want to copy into any single pattern slot and **leave the ot
 
 Place an **Unfired Decorated Pot** directly above a magma block, fire, soul fire, a lit campfire or soul campfire, or an active furnace, blast furnace, or smoker. Over **30 seconds** of steady heat, the clay turns pale and the base glows red. The pot finishes in place with its facing and all four patterns intact.
 
-Progress pauses when the heat source goes out. Rain, waterlogging, or water touching any face of the pot cools it down. Shelter it and clear the water to resume firing. Picking up the pot keeps the patterns and resets progress.
+Progress slowly recedes when the heat source goes out or is removed. Rain, waterlogging, or water touching any face of the pot prevents firing even above a heat source and rapidly cools the pot down. Shelter it, clear the water, and keep the heat source lit to resume firing. Picking up the pot keeps the patterns and resets progress.
 
 Smelt an **Unfired Decorated Pottery Sherd** in a furnace to obtain the matching pottery sherd. A blank sherd yields a brick.
 

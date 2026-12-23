@@ -99,6 +99,15 @@ public class UnfiredDecoratedPotBlock extends Block implements EntityBlock, Simp
     }
 
     @Override
+    protected void neighborChanged(@NotNull BlockState state, @NotNull Level level, @NotNull BlockPos pos,
+                                   @NotNull Block neighborBlock, @NotNull BlockPos neighborPos, boolean movedByPiston) {
+        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+        if (!level.isClientSide && level.getBlockEntity(pos) instanceof UnfiredDecoratedPotBlockEntity pot) {
+            pot.markEnvironmentDirty();
+        }
+    }
+
+    @Override
     public @NotNull BlockEntity newBlockEntity(@NotNull BlockPos pos, @NotNull BlockState state) {
         return new UnfiredDecoratedPotBlockEntity(pos, state);
     }
