@@ -33,13 +33,28 @@
 
 ## 2. 按观察面选择底座与统一落点
 
-`Runtime` 持有隔离会话、进程、清单与声明的脚本模块，`Case` 编排动作、判定与清理，[`execution.py`](../../tools/probes/probelib/execution.py) 统一负责原子发布终态 JSON 与四块式报告（核心入口使用 `finalize_run`，专项入口使用 `ExecutionResult`）。所有新入口必须通过 [`workspace.py`](../../tools/probes/probelib/workspace.py) 解析运行目录。探针定义与用例函数同处于所属的 `probelib/*_cases.py` 模块导出的 `PROBES`（键为探针 ID，值为 [`ProbeSpec`](../../tools/probes/probelib/definition.py)）；[`selection.py`](../../tools/probes/probelib/selection.py) 只聚合各模块定义、校验目录并派生套件与会话计划，不再手工维护 `CASES` 登记表。
+[`@probe`](../../tools/probes/probelib/definition.py) 把用例函数和声明绑定为 `ProbeSpec`。[目录加载器](../../tools/probes/probelib/selection.py) 自动收集 `probelib/*_cases.py` 中本模块定义的用例。新增普通用例只需在现有用例模块内声明，或从脚手架创建新模块。共享操作放入场景模块，供用例和基准共同调用。
+
+### 离线编写
+
+```powershell
+python tools/probes/run.py describe ui-form-bodies
+python tools/probes/run.py new journal-retention --preset journal-ui
+python tools/probes/run.py lint journal-retention
+python tools/probes/run.py plan --only journal-retention
+```
+
+1. 先用 `describe` 查找相近用例的源码、必验项与依赖。创建模块时按观察面选择 `server`、`client-server`、`journal-ui`、`command` 或 `asset`。需要新增 JS 时可加 `--with-script`。已有路径会被拒绝。
+2. 将草稿中的 `...` 替换成真实用途、独立预期、观察来源和操作。用例 ID 使用短横线分隔的小写名称。普通用例省略 `order`，按 ID 稳定排列。已有套件使用 `suites` 声明成员关系。
+3. `lint` 检查当前用例的草稿、必验项引用和可静态解析的分端调用。`plan` 展开分组、夹具和各端脚本，均可离线使用。完整门禁还检查套件合并后的重复导出、JS 引用和桥接契约。
+
+### 观察面与底座
 
 | 观察面 | 接入点 |
 | --- | --- |
 | 命令回执、方块和实体条件 | 用 `ServerConsole` 向专用服务端投递命令并读日志，声明 `autojs=()`。[命令用例](../../tools/probes/probelib/command_cases.py) |
-| 游戏对象、玩家交互、双端同步或活动 UI | 在所属 `*_cases.py` 模块的 `PROBES` 中声明 `ProbeSpec`，使用 `case.client` / `case.server` 与共享场景模块，通过 `ScriptModule` 声明所需 JS 模块。[双端用例](../../tools/probes/probelib/journal_cases.py) |
-| GLM、战利品语义规则、真实抽取与概率对照 | 优先并入正交复合表或在 `loot_injection/scenarios.py` 登记具名场景，复用共用会话与分页读回。[战利品探针](../../tools/probes/loot_injection/README.md) |
+| 游戏对象、玩家交互、双端同步或活动 UI | 使用 `case.client` / `case.server` 与共享场景模块，通过 `ScriptModule` 声明所需 JS 模块。[双端用例](../../tools/probes/probelib/journal_cases.py) |
+| GLM、战利品语义规则、真实抽取与概率对照 | 优先并入正交复合表，独立场景用 `new <id> --preset loot-scenario` 创建并填写 `launch` 和 `tables`，复用共用会话与分页读回。[战利品探针](../../tools/probes/loot_injection/README.md) |
 
 ## 3. 搭建稳定场景
 
@@ -50,18 +65,28 @@
 ## 4. 投递动作、批量读取与判定清理
 
 - **一次动作与可追溯性**：有副作用的表达式走 `case.action(side, expression)`，控制台命令走 `case.commands(...)`。AutoJS `logEval` 默认关闭，每次 RPC 的 `actionId` 与精简 `exprPreview` 统一落入 `{side}-rpc-{pid}.jsonl`。
-- **脚本模块生命周期**：新增游戏内 JS 逻辑放入独立 `scripts/*.js` 模块，在探针定义的 `modules=(ScriptModule('server'|'client'|'both', 'scripts/xxx.js'),)` 中声明；`Runtime` 在启动、重启与 `Case.reload_resources()` 后按声明顺序自动安装，不写入手工 `install(...)` 调用。大型内嵌 JS 表达式应迁入脚本模块并由 Python 传 JSON 参数。
+- **脚本模块生命周期**：新增游戏内 JS 逻辑放入独立 `scripts/*.js` 模块，在 `LaunchNeeds` 的 `modules=(ScriptModule('server'|'client'|'both', 'scripts/xxx.js'),)` 中声明；`Runtime` 在启动、重启与 `Case.reload_resources()` 后按声明顺序自动安装，不写入手工 `install(...)` 调用。大型内嵌 JS 表达式应迁入脚本模块并由 Python 传 JSON 参数。
 - **桥接操作边界**：脚本通过 `Probe` 包装函数调用桥接 Java 适配器的公开静态操作；脚本不得直接加载宿主生产类型。`check-probes.py` 会从桥接源码生成操作清单并校验调用方法与参数数量。
 - **同页单次批量读回**：读取整页网格、槽位或关联状态时，在 Java 桥接适配器中提供同代批量快照（如 `JournalUiProbe#gridPageBatch`），避免逐格高频 RPC，且直接从活动布局节点读取真实坐标而非镜像生产排版公式。
 - **区分无命中与目标缺失**：所有观察型检查明确区分「完成观测无命中」与「目标缺失 / `hasTooltip=false` / 空列表」，发现目标缺失显式失败或记录到缺口区。
-- **必验项闭环与清理**：核心用例在所属模块的 `ProbeSpec.required` 声明全部必验 `Check`，并用 `case.check` / `case.await_check` 绑定 `actions=(action_id,)`；修改世界或玩家状态前调用 `case.own_scene()`、`case.own_table(...)` 或 `case.defer(...)`。
+- **必验项与证据**。把 `Check` 定义在用例旁，`required`、`case.step` 和判定调用引用同一个对象。每个必验项应完成一次判定。作用域仅包含产生证据的相关动作，跨阶段可多次绑定同一个必验项。显式传入 `actions` 时使用动作发生时保存的凭据。
+- **清理与发布**。修改世界或玩家状态前调用 `case.own_scene()`、`case.own_table(...)` 或 `case.defer(...)`。专项入口通过 [workspace.py](../../tools/probes/probelib/workspace.py) 解析目录，使用 [execution.py](../../tools/probes/probelib/execution.py) 发布终态和报告。
+
+以下片段取自[笔记表单用例](../../tools/probes/probelib/ui_cases.py)的保留上限检查。点击后从服务端读取实际值，即使中间插入截图也能保留提交动作。
+
+```python
+with case.step(RETENTION_LIMIT):
+    case.action('client', 'Probe.replaceText("2")')
+    case.click(_control(case, retention + 'apply_limit'))
+limit_query = f'Probe.journal({json.dumps(table)}).history.retentionLimit'
+case.await_check(RETENTION_LIMIT, lambda: case.server.evaluate(limit_query), 2)
+```
 
 ## 5. 静态门禁与验证交付
 
-提交前按顺序执行仓库静态检查（`check-all.py` 已内置 `check-probes.py`，自动核对 Python 语法、探针目录与夹具组、`Check` 声明完整性、脚本模块存在性、按实际会话端集合检查重复导出与 `Probe` 引用、桥接公开操作清单与静态调用、宿主类型隔离、孤儿场景 JSON、未挂接 GLM 及自证汇总反模式）：
+提交前使用仓库静态检查。该入口包含探针门禁。
 
 ```powershell
-python tools/checks/check-probes.py
 python tools/checks/check-all.py
 ```
 

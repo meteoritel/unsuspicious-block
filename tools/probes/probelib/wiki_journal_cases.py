@@ -2,9 +2,8 @@
 import json
 
 from . import wiki_scenes
-from .definition import ProbeSpec, ScriptModule
+from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
 from .fixtures import WIKI_JOURNAL, fixture_files
-from .runtime import LaunchNeeds, WITH_CLIENT
 from .scenes import move_player, require_blocks
 from .verdicts import Check, wait_for
 
@@ -83,6 +82,24 @@ def click_node_center(case, node):
     case.action('client', f'(Probe.pointer("press", {location}), Probe.pointer("release", {location}))')
 
 
+JOURNAL_SCREENS = Check('journal-screens', '考古笔记素材文件名', '实际保存的 PNG 和帧回执')
+
+
+@probe(
+    'wiki-journal-screenshot', purpose='考古笔记目录、网格、日志、场景和浮层截图', order=25,
+    surface='gui',
+    required=(JOURNAL_SCREENS,),
+    needs=LaunchNeeds(
+        WITH_CLIENT, fixture_files(WIKI_JOURNAL),
+        own_world=True,
+        own_world_reason='构建独立笔记解锁记录与双语截图素材',
+        modules=(
+            ScriptModule('both', 'scripts/wiki_journal.js'),
+            ScriptModule('client', 'scripts/simulation.js'),
+        ),
+    ),
+    asset=True,
+)
 def journal_screenshot(case):
     language = wiki_scenes.prepare_scene(case, 'workshop', SIZE, 60, (16, -5, 37, 7),
                                          'function usb_probe:wiki/journal')
@@ -90,12 +107,11 @@ def journal_screenshot(case):
     files = {scene: f'journal-{scene}-{language}.png' for scene in ('overview', 'unlocked', 'log', 'locked', 'scenario')}
     prefix = language[:2]
     files.update({scene: f'{prefix}-journal-{scene}.png' for scene in ('loadout', 'workbench', 'item-detail')})
-    captures = []
 
     def capture(scene):
         case.stable_layout()
-        screen = wiki_scenes.capture_screen(case, files[scene], SIZE)
-        captures.append(case.last_action)
+        with case.step(JOURNAL_SCREENS):
+            screen = wiki_scenes.capture_screen(case, files[scene], SIZE)
         case.equal('截图为考古笔记', screen, JOURNAL_SCREEN)
 
     capture('overview')
@@ -158,15 +174,4 @@ def journal_screenshot(case):
         filename for filename in files.values()
         if (case.runtime.directory / filename).is_file() and (case.runtime.directory / filename).stat().st_size > 0
     )
-    case.check('journal-screens', saved_on_disk, sorted(files.values()), actions=captures)
-
-
-PROBES = {
-    'wiki-journal-screenshot': ProbeSpec(
-        journal_screenshot, 'gui', '考古笔记目录、网格、日志、场景和浮层截图',
-        (Check('journal-screens', '考古笔记素材文件名', '实际保存的 PNG 和帧回执'),),
-        LaunchNeeds(WITH_CLIENT, fixture_files(WIKI_JOURNAL), own_world=True,
-                    own_world_reason='构建独立笔记解锁记录与双语截图素材'), asset=True,
-        modules=(ScriptModule('both', 'scripts/wiki_journal.js'), ScriptModule('client', 'scripts/simulation.js'),),
-    ),
-}
+    case.check(JOURNAL_SCREENS, saved_on_disk, sorted(files.values()))

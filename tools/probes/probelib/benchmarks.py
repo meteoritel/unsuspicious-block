@@ -8,11 +8,12 @@ import time
 from diagnostics.loot_simulation_profile import START, read_round
 
 from .autojs import ProbeError
-from .cases import Case, wait_for, write_graph_fixtures
-from .definition import ScriptModule
-from .fixtures import FILE_SCAN, FILE_SCAN_ENTRY, JOURNAL_CATALOG, JOURNAL_SCAN, PACK, fixture_files
-from .journal_cases import CATALOG_FIXTURE, SCAN_TABLE, prepare_table_selection, scan_and_take
-from .runtime import LaunchNeeds, WITH_CLIENT, digest
+from .cases import Case
+from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT
+from .fixtures import FILE_SCAN, FILE_SCAN_ENTRY, JOURNAL_CATALOG, JOURNAL_SCAN, PACK, fixture_files, write_graph_fixtures
+from .journal_scenes import CATALOG_FIXTURE, SCAN_TABLE, prepare_table_selection, scan_and_take
+from .runtime import digest
+from .verdicts import wait_for
 
 
 POLL_SECONDS = .15
@@ -168,31 +169,38 @@ class Benchmark:
     primary: str
     inputs: dict
     stage: Callable | None = None
-    modules: tuple[ScriptModule, ...] = ()
 
 
+BENCHMARK_SCRIPT = ScriptModule('server', 'scripts/benchmark.js')
+CATALOG_SCRIPT = ScriptModule('server', 'scripts/catalog_loading.js')
 BENCHMARKS = {
-    'loot-projection': Benchmark(projection, LaunchNeeds(fixtures=(PACK,)), '已编译引用图的根表投影',
-                                 'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection,
-                                 (ScriptModule('server', 'scripts/core_architecture.js'),
-                                  ScriptModule('server', 'scripts/benchmark.js'))),
-    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(FILE_SCAN, FILE_SCAN_ENTRY)), '冻结目录索引的 Codec 编码',
-                               'settled-catalog', 'codec_ns', {'body': 'CatalogIndexData'}, None,
-                               (ScriptModule('server', 'scripts/catalog_loading.js'),
-                                ScriptModule('server', 'scripts/benchmark.js'))),
-    'shimmer-ledger': Benchmark(ledger, LaunchNeeds(), '写入未到期条目后的新 tick 维护',
-                                 'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0}, None,
-                                 (ScriptModule('server', 'scripts/benchmark.js'),)),
-    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN)),
-                                    '命令重建后已解锁表的预热和模拟', 'warm-jvm-cold-cache', 'round_observed_ns',
-                                    {'pollSeconds': POLL_SECONDS, 'unlockFixture': SCAN_TABLE}, None,
-                                    (ScriptModule('server', 'scripts/catalog_loading.js'),
-                                     ScriptModule('server', 'scripts/benchmark.js'))),
-    'journal-visible': Benchmark(journal_visible, LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_CATALOG)), '目录与单表的客户端可见性',
-                                 'warm-jvm-cold-cache', 'directory_observed_ns',
-                                 {'pollSeconds': POLL_SECONDS, 'table': SCAN_TABLE, 'selection': 'search before rebuild'}, None,
-                                 (ScriptModule('both', 'scripts/catalog_loading.js'),
-                                  ScriptModule('server', 'scripts/benchmark.js'))),
+    'loot-projection': Benchmark(
+        projection,
+        LaunchNeeds(fixtures=(PACK,), modules=(ScriptModule('server', 'scripts/core_architecture.js'), BENCHMARK_SCRIPT)),
+        '已编译引用图的根表投影', 'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection,
+    ),
+    'catalog-codec': Benchmark(
+        catalog_codec,
+        LaunchNeeds(fixtures=(FILE_SCAN, FILE_SCAN_ENTRY), modules=(CATALOG_SCRIPT, BENCHMARK_SCRIPT)),
+        '冻结目录索引的 Codec 编码', 'settled-catalog', 'codec_ns', {'body': 'CatalogIndexData'},
+    ),
+    'shimmer-ledger': Benchmark(
+        ledger, LaunchNeeds(modules=(BENCHMARK_SCRIPT,)),
+        '写入未到期条目后的新 tick 维护', 'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0},
+    ),
+    'journal-simulation': Benchmark(
+        journal_simulation,
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_SCAN), modules=(CATALOG_SCRIPT, BENCHMARK_SCRIPT)),
+        '命令重建后已解锁表的预热和模拟', 'warm-jvm-cold-cache', 'round_observed_ns',
+        {'pollSeconds': POLL_SECONDS, 'unlockFixture': SCAN_TABLE},
+    ),
+    'journal-visible': Benchmark(
+        journal_visible,
+        LaunchNeeds(WITH_CLIENT, fixture_files(JOURNAL_CATALOG),
+                    modules=(ScriptModule('both', 'scripts/catalog_loading.js'), BENCHMARK_SCRIPT)),
+        '目录与单表的客户端可见性', 'warm-jvm-cold-cache', 'directory_observed_ns',
+        {'pollSeconds': POLL_SECONDS, 'table': SCAN_TABLE, 'selection': 'search before rebuild'},
+    ),
 }
 
 

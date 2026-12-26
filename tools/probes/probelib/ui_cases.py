@@ -1,7 +1,18 @@
 """UI 回归场景只描述目标、操作和结果；输入、几何及证据复用既有 Case。"""
+from dataclasses import replace
 import json
 
 from .autojs import ProbeError
+from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
+from .fixtures import UI_EVOLUTION, fixture_files
+from .journal_scenes import (
+    JOURNAL_UI, SCAN_TABLE, active_log_detail, ensure_discovered_table,
+    ensure_scanned_table, open_log_list, select_probe_table,
+)
+from .verdicts import Check, wait_for
+
+
+UI_EVOLUTION_TABLE = 'usb_probe:archaeology/ui_evolution'
 
 
 def _nodes(case, **selector):
@@ -44,13 +55,26 @@ def _fully_visible(node):
     return clip['width'] > 0 and clip['height'] == node['height'] and clip['y'] == node['y']
 
 
-def member_tree(case, taken, table):
-    from .journal_cases import active_log_detail, open_log_list
+MEMBER_LOG_DETAIL = Check('member-log-detail', '本次真实点击的日志身份', '客户端活动详情')
+
+
+@probe(
+    'ui-member-tree', purpose='焦点、模态和活动输入树', order=9,
+    surface='gui',
+    required=(MEMBER_LOG_DETAIL,),
+    needs=JOURNAL_UI,
+    suites=('journal-ui',),
+)
+def ui_member_tree(case):
+    table = SCAN_TABLE
+    taken, _ = ensure_scanned_table(case, table)
+    select_probe_table(case, table)
     open_log_list(case)
     entry_key = 'log/' + taken['logs'][-1]['id']
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
-    case.click(entry_key)
-    case.check('member-log-detail', active_log_detail(case), detail_key, actions=(case.last_action,))
+    with case.step(MEMBER_LOG_DETAIL):
+        case.click(entry_key)
+    case.check(MEMBER_LOG_DETAIL, active_log_detail(case), detail_key)
     case.screenshot('detail-member')
     case.click('journal/log-back')
     case.equal('详情退出后活动布局恢复列表', bool(_nodes(case, key=entry_key)), True)
@@ -89,10 +113,21 @@ def member_tree(case, taken, table):
     case.click('journal/tab/log')
 
 
-def form_bodies(case, table):
+RETENTION_LIMIT = Check('retention-limit', '提交到界面的固定保留上限', '服务端保留配置')
+
+
+@probe(
+    'ui-form-bodies', purpose='正文输入与保存', order=14,
+    surface='gui',
+    required=(RETENTION_LIMIT,),
+    needs=replace(JOURNAL_UI, modules=(ScriptModule('client', 'scripts/ui_scenarios.js'),)),
+    suites=('journal-ui',),
+)
+def ui_form_bodies(case):
+    table = SCAN_TABLE
+    ensure_scanned_table(case, table)
+    select_probe_table(case, table)
     retention = 'screen.unsuspiciousblock.archaeology_journal.log_retention.'
-    from .cases import wait_for
-    from .journal_cases import open_log_list
     case.action('client', 'Probe.guiScale(2)')
     case.resize(1100, 720)
     open_log_list(case)
@@ -112,10 +147,11 @@ def form_bodies(case, table):
     case.screenshot('retention-narrow')
     case.resize(1100, 720)
     case.click(first)
-    case.action('client', 'Probe.replaceText("2")')
-    case.click(_control(case, retention+'apply_limit'))
+    with case.step(RETENTION_LIMIT):
+        case.action('client', 'Probe.replaceText("2")')
+        case.click(_control(case, retention+'apply_limit'))
     limit_query = f'Probe.journal({json.dumps(table)}).history.retentionLimit'
-    case.await_check('retention-limit', lambda: case.server.evaluate(limit_query), 2, actions=(case.last_action,))
+    case.await_check(RETENTION_LIMIT, lambda: case.server.evaluate(limit_query), 2)
     case.click(_control(case, 'gui.done'))
     wait_for(lambda: case.client.evaluate('Probe.screenName()'),
              lambda name: bool(name and name.endswith('ArchaeologyJournalScreen')), timeout=20)
@@ -302,7 +338,6 @@ def _click_row_label(case, label, mod=None):
 
 
 def _widen_scenario_selection(case, table):
-    from .cases import wait_for
     before = case.client.evaluate(f'Probe.uiScenarioSnapshot({json.dumps(table)})')
     if not before:
         return before
@@ -340,9 +375,36 @@ def _widen_scenario_selection(case, table):
     return {'snapshot': before, 'touched': touched}
 
 
-def evolution(case, table):
-    from .cases import wait_for
-    from .journal_cases import ensure_discovered_table, select_probe_table
+LIGHTBOX_SNAPSHOT = Check('lightbox-snapshot', '灯箱布局快照转发内容节点并叠加视口裁剪', '活动 Screen 布局节点')
+LIGHTBOX_TARGET_GATE = Check('lightbox-target-gate', '灯箱内重叠热点、滚动条、空白区与上层浮层遮挡的目标判定', 'Screen.isLayoutTarget 与只读命中')
+READONLY_NO_SIDE_EFFECTS = Check('readonly-no-side-effects', '只读命中、网格批量与 JEI 悬停读取不改动界面状态', '读取前后布局与控件状态')
+DYNAMIC_TAB_ORDER = Check('dynamic-tab-order', '推荐浮层与场景栏动态按钮的 Tab/Shift+Tab 顺序与视觉顺序一致', '键盘焦点序列与控件几何')
+COMPOUND_FORM_REVEAL = Check('compound-form-reveal', '复合表单键盘滚入子控件并保持页脚固定', 'UiFormBody 控件布局')
+STYLED_ELLIPSIS_TOOLTIP = Check('styled-ellipsis-tooltip', '场景摘要省略时保留完整文案与完整提示', '场景栏控件布局与富提示')
+
+
+@probe(
+    'ui-evolution', purpose='0.2.0 灯箱命中、只读查询、动态导航、复合滚入与省略提示', order=15,
+    surface='gui',
+    required=(
+        LIGHTBOX_SNAPSHOT,
+        LIGHTBOX_TARGET_GATE,
+        READONLY_NO_SIDE_EFFECTS,
+        DYNAMIC_TAB_ORDER,
+        COMPOUND_FORM_REVEAL,
+        STYLED_ELLIPSIS_TOOLTIP,
+    ),
+    needs=LaunchNeeds(
+        WITH_CLIENT, fixture_files(UI_EVOLUTION),
+        modules=(
+            ScriptModule('client', 'scripts/ui_evolution.js'),
+            ScriptModule('client', 'scripts/ui_scenarios.js'),
+        ),
+    ),
+    suites=('journal-ui',),
+)
+def ui_evolution(case):
+    table = UI_EVOLUTION_TABLE
     case.action('client', 'Probe.guiScale(2)')
     ensure_discovered_table(case, table)
     case.resize(1100, 720)
@@ -362,8 +424,9 @@ def evolution(case, table):
     def collect_scene_order():
         current = case.client.evaluate('Probe.layout()')
         bars = scene_bar(current)
-        forward = case.action('client', 'Probe.uiTabSequence(90, 0)')
-        backward = case.action('client', 'Probe.uiTabSequence(90, 1)')
+        with case.step(DYNAMIC_TAB_ORDER):
+            forward = case.action('client', 'Probe.uiTabSequence(90, 0)')
+            backward = case.action('client', 'Probe.uiTabSequence(90, 1)')
         visual = _visual_order(bars)
         return current, bars, visual, _field_order(forward, 'key', visual), _field_order(backward, 'key', visual)
 
@@ -380,8 +443,9 @@ def evolution(case, table):
         'itemPoint': item_point, 'scene': scene_node}
 
     hover_before = case.client.evaluate(f'Probe.uiHoveredItem({item_point[0]}, {item_point[1]})')
-    burst = case.action('client',
-                        f'Probe.uiReadOnlyBurst({item_point[0]}, {item_point[1]}, "journal/scenario/scene", 0)')
+    with case.step(READONLY_NO_SIDE_EFFECTS):
+        burst = case.action('client',
+                            f'Probe.uiReadOnlyBurst({item_point[0]}, {item_point[1]}, "journal/scenario/scene", 0)')
     case.record['readonlyBurst'] = burst
     case.equal('只读命中与批量读取前后状态一致',
                (burst['sameMidAfter'], burst['before']['hash'] == burst['after']['hash']), (True, True))
@@ -390,11 +454,12 @@ def evolution(case, table):
 
     # 防抖搜索：键入后阻塞超过防抖窗口再只读，不应因只读查询而提前提交。
     case.click({'key': 'journal/search'})
-    debounce = case.action(
-        'client',
-        f'(function() {{ Probe.replaceText("zzzz-no-match"); '
-        f'var result = Probe.uiReadOnlyBurst({item_point[0]}, {item_point[1]}, "journal/scenario/scene", 260); '
-        f'Probe.replaceText("@usb_probe"); return result; }})()')
+    with case.step(READONLY_NO_SIDE_EFFECTS):
+        debounce = case.action(
+            'client',
+            f'(function() {{ Probe.replaceText("zzzz-no-match"); '
+            f'var result = Probe.uiReadOnlyBurst({item_point[0]}, {item_point[1]}, "journal/scenario/scene", 260); '
+            f'Probe.replaceText("@usb_probe"); return result; }})()')
     case.record['readonlyDebounce'] = debounce
     case.equal('只读查询不触发防抖搜索提交',
                (debounce['sameBeforeMid'], debounce['sameMidAfter']), (True, True))
@@ -417,7 +482,8 @@ def evolution(case, table):
              lambda value: any(node['text'] == heading for node in value['nodes']), timeout=30)
     case.resize(1000, 600)
     expand_label = _label(case, SCENARIO_PREFIX + 'frame.expand')
-    case.click({'kind': 'CONTROL', 'name': expand_label})
+    with case.step(LIGHTBOX_SNAPSHOT, LIGHTBOX_TARGET_GATE):
+        case.click({'kind': 'CONTROL', 'name': expand_label})
 
     def lightbox_ready(layout_value):
         nodes = layout_value['nodes']
@@ -438,9 +504,6 @@ def evolution(case, table):
     action_nodes = [(i, node) for i, node in content_nodes
                     if node['key'].startswith('lightbox/') and node['hasTarget']
                     and node['visible'] and node['clip']['width'] > 0 and node['clip']['height'] > 0]
-    display_nodes = [(i, node) for i, node in content_nodes
-                     if node['kind'] == 'ROW' and not node['key'] and not node['hasTarget']
-                     and node['visible'] and node['clip']['width'] > 0 and node['clip']['height'] > 0]
     action_keys = [node['key'] for _, node in action_nodes]
     case.equal('灯箱视口快照包含内容节点', len(content_nodes) > 0 and len(action_nodes) > 0, True)
     clipped_ok = all(
@@ -459,12 +522,13 @@ def evolution(case, table):
     if not card_actions:
         raise AssertionError(f'场景灯箱内缺少阻塞分支求解热点: {action_keys}')
     recommend_x, recommend_y = _center(card_actions[0])
-    pending_view = case.action(
-        'client',
-        f'(function() {{ Probe.uiClickAt({recommend_x}, {recommend_y}); '
-        f'var pending = Probe.layout(); var hovered = Probe.uiHoveredItem({item_point[0]}, {item_point[1]}); '
-        f'var forward = Probe.uiTabSequence(12, 0); var backward = Probe.uiTabSequence(12, 1); '
-        f'return {{pending: pending, hovered: hovered, forward: forward, backward: backward}}; }})()')
+    with case.step(DYNAMIC_TAB_ORDER, READONLY_NO_SIDE_EFFECTS):
+        pending_view = case.action(
+            'client',
+            f'(function() {{ Probe.uiClickAt({recommend_x}, {recommend_y}); '
+            f'var pending = Probe.layout(); var hovered = Probe.uiHoveredItem({item_point[0]}, {item_point[1]}); '
+            f'var forward = Probe.uiTabSequence(12, 0); var backward = Probe.uiTabSequence(12, 1); '
+            f'return {{pending: pending, hovered: hovered, forward: forward, backward: backward}}; }})()')
     retry_label = _label(case, SCENARIO_PREFIX + 'recommend.retry')
     cancel_label = _label(case, 'gui.cancel')
     apply_label = _label(case, SCENARIO_PREFIX + 'recommend.apply_calculate')
@@ -491,8 +555,9 @@ def evolution(case, table):
         return len(_visible_controls(layout_value, [apply_label, save_label, cancel_label])) == 3
 
     ready_layout = wait_for(lambda: case.client.evaluate('Probe.layout()'), ready_overlay, timeout=60)
-    ready_forward = case.action('client', 'Probe.uiTabSequence(12, 0)')
-    ready_backward = case.action('client', 'Probe.uiTabSequence(12, 1)')
+    with case.step(DYNAMIC_TAB_ORDER):
+        ready_forward = case.action('client', 'Probe.uiTabSequence(12, 0)')
+        ready_backward = case.action('client', 'Probe.uiTabSequence(12, 1)')
     ready_controls = _visible_controls(ready_layout, [apply_label, save_label, cancel_label])
     ready_visual = _visual_order(list(ready_controls.values()))
     ready_fwd = _field_order(ready_forward, 'name', ready_visual)
@@ -621,17 +686,18 @@ def evolution(case, table):
         'overlap': overlap_record, 'topmost': topmost_result}
 
     # 参数覆盖层遮挡灯箱热点。
-    case.action('client', f'Probe.uiClickAt({params_x}, {params_y})')
-    wait_for(lambda: case.client.evaluate('Probe.layout()'),
-             lambda value: not any(node['key'].startswith('lightbox/') for node in value['nodes']), timeout=20)
-    occluded = case.client.evaluate(f'Probe.uiTargetAt("lightbox/sb_params", {params_x}, {params_y})')
-    occluded_targets = case.action(
-        'client', f'Probe.uiAnyTargetAt({json.dumps(action_keys)}, {params_x}, {params_y})')
-    case.action('client', 'Probe.key(256,0)')
+    with case.step(LIGHTBOX_TARGET_GATE):
+        case.action('client', f'Probe.uiClickAt({params_x}, {params_y})')
+        wait_for(lambda: case.client.evaluate('Probe.layout()'),
+                 lambda value: not any(node['key'].startswith('lightbox/') for node in value['nodes']), timeout=20)
+        occluded = case.client.evaluate(f'Probe.uiTargetAt("lightbox/sb_params", {params_x}, {params_y})')
+        occluded_targets = case.action(
+            'client', f'Probe.uiAnyTargetAt({json.dumps(action_keys)}, {params_x}, {params_y})')
+        case.action('client', 'Probe.key(256,0)')
     wait_for(lambda: case.client.evaluate('Probe.layout()'),
              lambda value: any(node['key'] == 'lightbox/sb_params' for node in value['nodes']), timeout=20)
     restored_target = case.client.evaluate(f'Probe.uiTargetAt("lightbox/sb_params", {params_x}, {params_y})')
-    case.check('lightbox-target-gate', {
+    case.check(LIGHTBOX_TARGET_GATE, {
         'topmost': topmost_result,
         'overflows': bool(overflow),
         'scrollbarBoardOnly': scroll_hit.get('owners', 0) >= 1 and not scroll_hit.get('hasFocus'),
@@ -645,23 +711,24 @@ def evolution(case, table):
         'restored': restored_target is True,
     }, {'topmost': [True, True], 'overflows': True, 'scrollbarBoardOnly': True, 'scrollbarNoTarget': True,
         'blankBoardOnly': True, 'blankNoTarget': True, 'displayNoTarget': True,
-        'occluded': True, 'restored': True}, actions=(case.last_action,),
+        'occluded': True, 'restored': True},
         observation={'viewport': viewport, 'blank': blank, 'display': display_node})
-    case.check('lightbox-snapshot', {
+    case.check(LIGHTBOX_SNAPSHOT, {
         'contentNodes': len(content_nodes) > 0,
         'actionNodes': len(action_nodes) > 0,
         'clippedToViewport': clipped_ok,
         'displayOnly': display_node is not None and not display_node['hasTarget'],
     }, {'contentNodes': True, 'actionNodes': True, 'clippedToViewport': True, 'displayOnly': True},
-        actions=(case.last_action,), observation={'viewport': viewport, 'actionKeys': action_keys})
+        observation={'viewport': viewport, 'actionKeys': action_keys})
 
     # 关闭灯箱回到场景页，修改选择以触发场景栏按钮变化与摘要省略。
     case.action('client', 'Probe.key(256,0)')
     wait_for(lambda: case.client.evaluate('Probe.layout()'),
              lambda value: not any(node['kind'] == 'MODAL' for node in value['nodes']), timeout=20)
-    modified = _widen_scenario_selection(case, table)
-    case.record['scenarioSelection'] = modified
-    case.click('journal/tab/archaeology')
+    with case.step(STYLED_ELLIPSIS_TOOLTIP):
+        modified = _widen_scenario_selection(case, table)
+        case.record['scenarioSelection'] = modified
+        case.click('journal/tab/archaeology')
     wait_for(lambda: case.client.evaluate('Probe.layout()'), ready_grid, timeout=60)
     changed_scene = collect_scene_order()
     case.record['sceneBarChanged'] = {
@@ -680,8 +747,9 @@ def evolution(case, table):
         case.click('journal/tab/scenario')
         wait_for(lambda: case.client.evaluate('Probe.layout()'),
                  lambda value: any(node['text'] == heading for node in value['nodes']), timeout=30)
-        _widen_scenario_selection(case, table)
-        case.click('journal/tab/archaeology')
+        with case.step(STYLED_ELLIPSIS_TOOLTIP):
+            _widen_scenario_selection(case, table)
+            case.click('journal/tab/archaeology')
         wait_for(lambda: case.client.evaluate('Probe.layout()'), ready_grid, timeout=60)
         changed_scene = collect_scene_order()
         scene = next(node for node in changed_scene[0]['nodes'] if node['key'] == 'journal/scenario/scene')
@@ -694,18 +762,19 @@ def evolution(case, table):
     segments = [part.strip() for part in full_text.split('\u00b7') if part.strip()]
     tooltip_has_text = (bool(tooltip.get('hasTooltip')) and bool(segments)
                         and all(any(segment in line for line in tooltip_lines) for segment in segments))
-    case.check('styled-ellipsis-tooltip', {
+    case.check(STYLED_ELLIPSIS_TOOLTIP, {
         'clipped': bool(scene['clipped']),
         'overBudget': scene['textWidth'] > scene['textBudget'] >= 0,
         'accessibleName': scene['name'] == full_text,
         'tooltipHasText': tooltip_has_text,
     }, {'clipped': True, 'overBudget': True, 'accessibleName': True, 'tooltipHasText': True},
-        actions=(case.last_action,), observation={'node': scene, 'tooltip': tooltip})
+        observation={'node': scene, 'tooltip': tooltip})
 
     # 只读未提交与卸载读取：未完成布局或移除后返回空且不触发准备。
-    uncommitted = case.action('client', 'Probe.uiUncommittedRead()')
-    removed = case.action('client', 'Probe.uiRemovedRead()')
-    case.check('readonly-no-side-effects', {
+    with case.step(READONLY_NO_SIDE_EFFECTS):
+        uncommitted = case.action('client', 'Probe.uiUncommittedRead()')
+        removed = case.action('client', 'Probe.uiRemovedRead()')
+    case.check(READONLY_NO_SIDE_EFFECTS, {
         'burstStatePreserved': burst['sameMidAfter'] and burst['before']['hash'] == burst['after']['hash'],
         'debouncePreserved': debounce['sameBeforeMid'] and debounce['sameMidAfter'],
         'jeiHoverPresent': hover_before.get('present'),
@@ -717,7 +786,7 @@ def evolution(case, table):
         'uncommitted': {'committed': False, 'nodes': 0, 'hit': None, 'cellsNull': True,
                         'batchNull': True, 'hoveredEmpty': True},
         'removed': {'committed': False, 'nodes': 0, 'hit': None}},
-        actions=(case.last_action,), observation={'burst': burst, 'debounce': debounce})
+        observation={'burst': burst, 'debounce': debounce})
 
     # 复合配置表单：键盘子控件滚入与页脚固定、鼠标点击半露子控件不跳位。
     case.action('server', 'Probe.command("op UsbProbe")')
@@ -751,7 +820,8 @@ def evolution(case, table):
         raise AssertionError('缺少复合内置规则控件')
 
     last_key = toggles[-1]['key']
-    focus_last = case.action('client', f'Probe.uiFocusUntil("key", {json.dumps(last_key)}, 160)')
+    with case.step(COMPOUND_FORM_REVEAL):
+        focus_last = case.action('client', f'Probe.uiFocusUntil("key", {json.dumps(last_key)}, 160)')
     case.equal('Tab 可到达内置规则末端子控件', focus_last.get('found'), True)
 
     def target_visible(key):
@@ -768,7 +838,8 @@ def evolution(case, table):
     case.screenshot('config-compound-reveal')
 
     middle_key = toggles[len(toggles) // 2]['key']
-    focus_middle = case.action('client', f'Probe.uiFocusUntil("key", {json.dumps(middle_key)}, 160)')
+    with case.step(COMPOUND_FORM_REVEAL):
+        focus_middle = case.action('client', f'Probe.uiFocusUntil("key", {json.dumps(middle_key)}, 160)')
     case.equal('Tab 可到达内置规则中间子控件', focus_middle.get('found'), True)
     middle_layout = wait_for(lambda: case.client.evaluate('Probe.layout()'), target_visible(middle_key), timeout=30)
     middle_node = _node_by_key(middle_layout, middle_key)
@@ -791,7 +862,8 @@ def evolution(case, table):
         py = partial['clip']['y'] + min(partial['clip']['height'] - 1, partial['clip']['height'] / 2)
         before_geom = {node['key']: (node['x'], node['y'], node['width'], node['height'], node['clip'])
                        for node in middle_layout['nodes'] if node['key']}
-        case.action('client', f'Probe.uiClickAt({px}, {py})')
+        with case.step(COMPOUND_FORM_REVEAL):
+            case.action('client', f'Probe.uiClickAt({px}, {py})')
         after_layout = case.stable_layout()
         after_geom = {node['key']: (node['x'], node['y'], node['width'], node['height'], node['clip'])
                       for node in after_layout['nodes'] if node['key']}
@@ -804,15 +876,15 @@ def evolution(case, table):
         case.equal('鼠标点击后页脚保持固定', footer_y(after_layout), footer_before)
     else:
         case.record['configMouseClick'] = {'skipped': '无可用的半露内置规则子控件'}
-    case.check('compound-form-reveal', {
+    case.check(COMPOUND_FORM_REVEAL, {
         'lastVisible': _fully_visible(last_node),
         'middleVisible': _fully_visible(middle_node),
         'footerFixed': footer_y(final_layout) == footer_before and footer_y(middle_layout) == footer_before,
         'mouseStable': mouse_stable,
     }, {'lastVisible': True, 'middleVisible': True, 'footerFixed': True, 'mouseStable': True},
-        actions=(case.last_action,), observation={'lastKey': last_key, 'middleKey': middle_key})
+        observation={'lastKey': last_key, 'middleKey': middle_key})
 
-    case.check('dynamic-tab-order', {
+    case.check(DYNAMIC_TAB_ORDER, {
         'recommendPending': [_rotation_matches(pending_forward, pending_visual),
                              _rotation_matches(pending_backward, list(reversed(pending_visual)))],
         'recommendReady': [_rotation_matches(ready_fwd, ready_visual),
@@ -823,4 +895,4 @@ def evolution(case, table):
                          _rotation_matches(changed_scene[4], list(reversed(changed_scene[2])))],
     }, {'recommendPending': [True, True], 'recommendReady': [True, True],
         'sceneInitial': [True, True], 'sceneChanged': [True, True]},
-        actions=(case.last_action,), observation={'ready': ready_visual, 'changedScene': changed_scene[2]})
+        observation={'ready': ready_visual, 'changedScene': changed_scene[2]})

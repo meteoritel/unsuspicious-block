@@ -1,20 +1,21 @@
 """在隔离双端会话聚焦验收 Relics 独有的互斥群系单选、非法请求拒收、跨维度约束、退场开关与异常群系同步回退。"""
 
+from dataclasses import replace
 import argparse
 from pathlib import Path
 import shutil
 import traceback
 
+from loot_injection.packages import SOURCE
 from loot_injection.run import add_session_arguments, expression, session
-from probelib.autojs import ProbeError
 from probelib.cases import Case
-from probelib.definition import ScriptModule
+from probelib.definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from probelib.execution import scenario_result
-from probelib.loot_ui_cases import (
-    _active_control, _invocation, _label, _open_and_take_chest, _open_journal_screen,
-    _select_table_via_ui, _settle, _snapshot,
+from probelib.loot_ui_scenes import (
+    active_control, invocation, scenario_label, open_and_take_chest, open_journal_screen,
+    select_table_via_ui, settle, scenario_snapshot,
 )
-from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
+from probelib.runtime import write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
 
@@ -22,23 +23,27 @@ from probelib.verdicts import wait_for
 CARTOGRAPHER = 'minecraft:chests/village/village_cartographer'
 TABLES = (CARTOGRAPHER,)
 PLAYER_GATE = 'screen.unsuspiciousblock.archaeology_journal.condition.mod_requires_player'
-SCRIPT_MODULES = (
-    ScriptModule('server', 'scripts/loot_ui_inspect.js'),
-    ScriptModule('server', 'loot_injection/relics-unified.js'),
-    ScriptModule('server', 'loot_injection/frequency.js'),
-    ScriptModule('client', 'scripts/loot_ui_inspect.js'),
-    ScriptModule('client', 'loot_injection/relics-unified.js'),
+NEEDS = LaunchNeeds(
+    WITH_CLIENT,
+    normal_world=True, tracked_tables=TABLES,
+    modules=(
+        ScriptModule('server', 'scripts/loot_ui_inspect.js'),
+        ScriptModule('server', 'loot_injection/relics-unified.js'),
+        ScriptModule('server', 'loot_injection/frequency.js'),
+        ScriptModule('client', 'scripts/loot_ui_inspect.js'),
+        ScriptModule('client', 'loot_injection/relics-unified.js'),
+    ),
 )
 
 
 def _open_table(case, table):
-    _select_table_via_ui(case, table)
+    select_table_via_ui(case, table)
     case.click('journal/tab/scenario')
-    return _invocation(case, table, kind='ENTRY', root=table)
+    return invocation(case, table, kind='ENTRY', root=table)
 
 
 def _named_control(case, names):
-    return _active_control(case.stable_layout(), names)
+    return active_control(case.stable_layout(), names)
 
 
 def _row(case, label, action, *, mod=None):
@@ -51,10 +56,10 @@ def _row(case, label, action, *, mod=None):
 
 
 def _measure(case, table=CARTOGRAPHER):
-    state = _settle(case, table)
+    state = settle(case, table)
     if state['status'] == 'uncomputed':
-        case.click({'name': _label(case, 'calculate'), 'kind': 'CONTROL'})
-        state = wait_for(lambda: _snapshot(case, table), lambda snap: snap['measurementStatus'] is not None, timeout=90)
+        case.click({'name': scenario_label(case, 'calculate'), 'kind': 'CONTROL'})
+        state = wait_for(lambda: scenario_snapshot(case, table), lambda snap: snap['measurementStatus'] is not None, timeout=90)
     return {'scenario': state, 'measurement': case.client.evaluate('Probe.relicsObserveScenario()')}
 
 
@@ -102,7 +107,7 @@ def _open_cartographer_chest(case, result):
     build_scene(case, 'function usb_loot_probe:relics_unified/setup')
     require_blocks(case, ((0, 100, 1), 'minecraft:chest'))
     build_scene(case, 'clear UsbProbe')
-    stacks, taken = _open_and_take_chest(
+    stacks, taken = open_and_take_chest(
         case, (0, 100, 1), (.5, 100, -1.5), screenshot_name='cartographer-real-chest',
     )
     observation = result['cartographerChest'] = {'position': [0, 100, 1], 'stacks': stacks, 'takenSlots': taken}
@@ -113,11 +118,11 @@ def _open_cartographer_chest(case, result):
 
 def _cartographer_start(case, result):
     move_player(case, (.5, 100, -1.5), (0, -25))
-    _open_journal_screen(case)
+    open_journal_screen(case)
     state = result['natural'] = _open_table(case, CARTOGRAPHER)
     result['naturalMeasurement'] = _measure(case)
     case.click('journal/tab/archaeology')
-    natural_button = {'name': _label(case, 'environment.natural'), 'kind': 'CONTROL'}
+    natural_button = {'name': scenario_label(case, 'environment.natural'), 'kind': 'CONTROL'}
     case.hover(natural_button)
     case.screenshot('cartographer-natural-tooltip')
     case.equal('制图师默认自然地点', state['environment'], 'NATURAL')
@@ -126,13 +131,13 @@ def _cartographer_start(case, result):
     case.hover(natural_button)
     result['naturalOptionTooltip'] = case.client.evaluate(expression('lootUiReadControlTooltip', natural_button))
     case.screenshot('cartographer-natural-option-tooltip')
-    hint = _label(case, 'environment.natural_hint')
+    hint = scenario_label(case, 'environment.natural_hint')
     tooltip_text = ''.join(result['naturalOptionTooltip'].get('textLines', ()))
     case.equal('自然生成地选项显示适用范围',
                ''.join(hint.split()) in ''.join(tooltip_text.split()), True)
-    case.click({'name': _label(case, 'environment.concrete'), 'kind': 'CONTROL'})
+    case.click({'name': scenario_label(case, 'environment.concrete'), 'kind': 'CONTROL'})
     case.screenshot('cartographer-concrete-overlay')
-    apply = _named_control(case, {_label(case, 'params.apply'), _label(case, 'params.apply_calculate')})
+    apply = _named_control(case, {scenario_label(case, 'params.apply'), scenario_label(case, 'params.apply_calculate')})
     case.click({'name': apply['name'], 'kind': 'CONTROL'})
     case.click('journal/tab/scenario')
     result['concrete'] = _measure(case)
@@ -140,10 +145,10 @@ def _cartographer_start(case, result):
 
 
 def _biome_interactions(case, result):
-    state = _snapshot(case, CARTOGRAPHER)
+    state = scenario_snapshot(case, CARTOGRAPHER)
     if state['environment'] != 'CONCRETE':
-        _row(case, _label(case, 'environment.concrete'), 'click')
-        state = _settle(case, CARTOGRAPHER)
+        _row(case, scenario_label(case, 'environment.concrete'), 'click')
+        state = settle(case, CARTOGRAPHER)
     biomes = _group(state, 'BIOME')
     mountains = _option(biomes, 'minecraft:jagged_peaks')
     caves = _option(biomes, 'minecraft:dripstone_caves')
@@ -157,10 +162,10 @@ def _biome_interactions(case, result):
 
 
 def _invalid_requests(case, result):
-    state = _snapshot(case, CARTOGRAPHER)
+    state = scenario_snapshot(case, CARTOGRAPHER)
     if state['environment'] != 'CONCRETE':
-        _row(case, _label(case, 'environment.concrete'), 'click')
-        state = _settle(case, CARTOGRAPHER)
+        _row(case, scenario_label(case, 'environment.concrete'), 'click')
+        state = settle(case, CARTOGRAPHER)
     biomes, dimensions = (_group(state, axis) for axis in ('BIOME', 'DIMENSION'))
     location_ids = {option['id'] for group in (biomes, dimensions) for option in group['options']}
     remaining = [condition for condition in state['canonicalConditions'] if condition not in location_ids]
@@ -175,20 +180,20 @@ def _invalid_requests(case, result):
     )):
         ticket = str(9_000_000 + index)
         conditions = remaining + [option['id'] for option in options]
-        row = rows[name] = {'ticket': ticket, 'conditionsSent': conditions, 'before': _snapshot(case, CARTOGRAPHER)}
+        row = rows[name] = {'ticket': ticket, 'conditionsSent': conditions, 'before': scenario_snapshot(case, CARTOGRAPHER)}
         case.action('client', expression('relicsSendConditions', CARTOGRAPHER, ticket, conditions))
         row['reply'] = wait_for(lambda: case.client.evaluate('Probe.relicsWire(false)'),
                                 lambda reply: reply and reply['ticket'] == ticket, timeout=30)
-        row['after'] = _snapshot(case, CARTOGRAPHER)
+        row['after'] = scenario_snapshot(case, CARTOGRAPHER)
     case.equal('真实服务端拒绝非法选项组合', [row['reply']['reason'] for row in rows.values()], ['REJECTED_INPUT'] * 2)
     case.equal('拒绝后保留客户端选择', all(row['before']['input'] == row['after']['input'] for row in rows.values()), True)
 
 
 def _dimensions(case, result):
-    state = _snapshot(case, CARTOGRAPHER)
+    state = scenario_snapshot(case, CARTOGRAPHER)
     if state['environment'] != 'CONCRETE':
-        _row(case, _label(case, 'environment.concrete'), 'click')
-        state = _settle(case, CARTOGRAPHER)
+        _row(case, scenario_label(case, 'environment.concrete'), 'click')
+        state = settle(case, CARTOGRAPHER)
     dimensions = _group(state, 'DIMENSION')
     changes = result['dimensions'] = {}
     for name in ('the_nether', 'the_end'):
@@ -202,7 +207,7 @@ def _dimensions(case, result):
         row['tooltip'] = _row(case, disabled['label'], 'hover')
         case.screenshot(f'cartographer-{name}-disabled-tooltip')
         row['blockedClick'] = _row(case, disabled['label'], 'click')
-        row['afterBlockedClick'] = _snapshot(case, CARTOGRAPHER)
+        row['afterBlockedClick'] = scenario_snapshot(case, CARTOGRAPHER)
     case.equal('维度切换后选中可达群系并拦截禁用项', all(
         row['disabledBiome']['disabled'] and not row['selectedBiome']['disabled']
         and not row['blockedClick']['pointer']['release'] and row['tooltip']['tooltip']['hasTooltip']
@@ -211,13 +216,13 @@ def _dimensions(case, result):
 
 
 def _gates(case, result):
-    state = _snapshot(case, CARTOGRAPHER)
+    state = scenario_snapshot(case, CARTOGRAPHER)
     mod_name = state['controllableMods']['relics']
     result['modOff'] = {'click': _row(case, mod_name, 'click')}
     result['modOff'].update(_measure(case))
     case.screenshot('cartographer-relics-off')
     _row(case, mod_name, 'click')
-    enabled = _settle(case, CARTOGRAPHER)
+    enabled = settle(case, CARTOGRAPHER)
 
     gate_label = case.client.evaluate(expression('label', PLAYER_GATE))
     gate = result['playerOff'] = {'before': enabled, 'control': _row(case, gate_label, 'hover', mod=mod_name)}
@@ -242,13 +247,13 @@ def _gates(case, result):
                (gate['measurement']['status'], bool(vanilla_items(gate)), vanilla_items(gate)),
                ('COMPLETE', True, vanilla_items(result['modOff'])))
     _row(case, gate_label, 'click', mod=mod_name)
-    _settle(case, CARTOGRAPHER)
+    settle(case, CARTOGRAPHER)
 
 
 def _sync_player(case, result):
     _open_table(case, CARTOGRAPHER)
     move_player(case, (.5, 100, -1.5))
-    sync = {'name': _label(case, 'probe.button'), 'kind': 'CONTROL'}
+    sync = {'name': scenario_label(case, 'probe.button'), 'kind': 'CONTROL'}
     rows = result['playerProbe'] = {}
     for biome in ('plains', 'nether_wastes'):
         build_scene(case, f'fillbiome -3 96 -5 4 108 3 minecraft:{biome}')
@@ -257,7 +262,7 @@ def _sync_player(case, result):
         case.click(sync)
         row['reply'] = wait_for(lambda: case.client.evaluate('Probe.relicsWire(true)'),
                                 lambda reply: reply and (before is None or reply['ticket'] != before['ticket']))
-        row['scenario'] = wait_for(lambda: _snapshot(case, CARTOGRAPHER),
+        row['scenario'] = wait_for(lambda: scenario_snapshot(case, CARTOGRAPHER),
                                    lambda snap: snap and not snap['assistPending'])
         case.screenshot('cartographer-sync-' + biome)
     fallback = rows['nether_wastes']
@@ -275,8 +280,7 @@ def main(argv):
     parser.add_argument('--language', default='zh_cn')
     parser.add_argument('--mod', action='append', required=True, type=Path)
     args = parser.parse_args(argv)
-    runtime = session(args, LaunchNeeds(WITH_CLIENT, language=args.language, normal_world=True, tracked_tables=TABLES),
-                      'relics-unified', loot_profile='true', modules=SCRIPT_MODULES)
+    runtime = session(args, replace(NEEDS, language=args.language), 'relics-unified', loot_profile='true')
     result = {'name': 'relics-unified', 'actions': [], 'assertions': [], 'screenshots': []}
     case = Case(runtime, result)
     failure = None

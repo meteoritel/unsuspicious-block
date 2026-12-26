@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"fixture": true, "pack": "negated-ability", "rebuild": true},
   "fixtureDatapackGlms": true,
   "loaderOrderedRules": true,
   "tables": {

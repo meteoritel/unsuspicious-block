@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 
 from loot_injection.packages import install_pack, invocation_files, pack_files, write_files
+from loot_injection.scenarios import SCENARIOS, read_scenario
 from probelib.autojs import ProbeError
 from probelib.environment import DEFAULT_CONFIG_PATH, load_environment
 from probelib.execution import ExecutionResult
-from probelib.runtime import digest, gradle, write_json
+from probelib.preparation import digest, gradle
+from probelib.runtime import write_json
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 
 
@@ -95,7 +97,7 @@ def verify(run, record):
             raise ProbeError(f'重复导出同一表的解释草稿: {key}')
         reports[key] = report
 
-    shared_expectation = json.loads((SOURCE / 'evolution.json').read_text(encoding='utf-8'))
+    shared_expectation = read_scenario(SCENARIOS['evolution']).expected
     wanted = dict(
         nodes=shared_expectation['draws'][PREFIX + 'nodes'],
         artifacts=['minecraft:emerald:1'],

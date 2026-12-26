@@ -1,5 +1,4 @@
 """独立启动材料与隔离存档的所有权。"""
-from dataclasses import dataclass, field
 from functools import cache
 import hashlib
 import json
@@ -13,62 +12,25 @@ import zipfile
 
 from .autojs import AutoJS, ProbeError
 from .console import ServerConsole
+from .definition import LaunchNeeds
 from . import launch
 from .environment import (
-    PORT_DEFAULTS,
     bridge_gradle_args,
     fixture_gradle_args,
     mod_ids,
     read_artifact,
-    read_config,
     runtime_gradle_args,
     validate_mod_jar,
 )
 from .execution import write_json_safe
 from .metrics import Metrics
-from .preparation import PreparationBatch, digest, gradle, materialize_launch, read_launch
+from .preparation import PreparationBatch, digest, materialize_launch, read_launch
 from .processes import close_process, start_process
 from .workspace import resolve_session_directory
 
 
-WITH_CLIENT = ('server', 'client')
 BRIDGE_DIR = Path('tools/probes/bridge')
 LOOT_CACHE_PATH = Path('data/unsuspiciousblock/loot_cache')
-
-
-@dataclass(frozen=True)
-class LaunchNeeds:
-    sides: tuple[str, ...] = ('server',)
-    fixtures: tuple[str, ...] = ()
-    recipe_cards: bool = False
-    own_world: bool = False
-    autojs: tuple[str, ...] | None = None
-    language: str = 'en_us'
-    loot_debug: bool = False
-    loot_fixture: bool = False
-    loot_fixture_datapack_glms: bool = False
-    wiki_desert: bool = False
-    normal_world: bool = False
-    tracked_tables: tuple[str, ...] = ()
-    loot_profile: bool = False
-    own_world_reason: str = field(default='', compare=False)
-
-    @property
-    def script_sides(self):
-        return self.sides if self.autojs is None else self.autojs
-
-    def session_key(self):
-        """显式声明可共享会话的材料键；世界归属仍由 own_world 单独判定。"""
-        return self
-
-    def describe(self):
-        return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
-                    recipeCards=self.recipe_cards, ownWorld=self.own_world,
-                    ownWorldReason=self.own_world_reason, language=self.language,
-                    lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert,
-                    lootFixtureDatapackGlms=self.loot_fixture_datapack_glms,
-                    normalWorld=self.normal_world, trackedTables=self.tracked_tables,
-                    lootProfile=self.loot_profile)
 
 
 def _version_tuple(version: str) -> tuple[int, ...] | None:
@@ -93,7 +55,7 @@ def check_script_contracts(root: Path):
 
 class Runtime:
     def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
-                 loot_profile=None, compatibility_jar=None, neoforge_version=None, batch=None, modules=()):
+                 loot_profile=None, compatibility_jar=None, neoforge_version=None, batch=None):
         self.root, self.config = root, config
         self.directory = resolve_session_directory(root, directory)
         self.needs = needs
@@ -114,8 +76,7 @@ class Runtime:
         self.compatibility_jar = compatibility_jar
         self.loot_profile = 'true' if loot_profile is None and needs.loot_profile else loot_profile
         self.neoforge_version = neoforge_version
-        self.modules = tuple(modules)
-        self.installed_modules = {}
+        self.scripts = needs.scripts
 
     def prepare(self, artifact: Path, *,
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
@@ -227,9 +188,9 @@ class Runtime:
                 dict(path=str(jei), sha256=digest(jei), version=self.launch['jei']),
             ]
         write_json(self.directory / 'manifest.json', self.manifest)
-        if self.modules:
+        if self.needs.modules:
             self.manifest['scriptModules'] = []
-            for module in self.modules:
+            for module in self.needs.modules:
                 path = self.root / 'tools/probes' / module.path
                 if not path.is_file():
                     raise ProbeError(f'声明的脚本模块不存在: {module.path}')
@@ -387,23 +348,12 @@ class Runtime:
         return control
 
     def install(self, side: str):
-        scripts = self.root / 'tools/probes/scripts'
-        names = [f'{side}.js']
-        if side == 'client':
-            names.append('ui.js')
-            if self.needs.recipe_cards:
-                names.append('recipe_cards.js')
-        sources = [(scripts / 'shared.js').read_text(encoding='utf-8'),
+        root = self.root / 'tools/probes'
+        shared, *scripts = self.scripts[side]
+        sources = [(root / shared).read_text(encoding='utf-8'),
                    f'Probe.runId = {json.dumps(self.directory.name)};']
-        sources.extend((scripts / name).read_text(encoding='utf-8') for name in names)
-        declared = [module for module in self.modules if module.side in (side, 'both')]
-        for module in declared:
-            path = self.root / 'tools/probes' / module.path
-            if not path.is_file():
-                raise ProbeError(f'声明的脚本模块不存在: {module.path}')
-            sources.append(path.read_text(encoding='utf-8'))
+        sources.extend((root / path).read_text(encoding='utf-8') for path in scripts)
         self.controls[side].install('\n'.join(sources))
-        self.installed_modules[side] = tuple(module.path for module in declared)
 
     def reinstall(self, sides=None):
         """在重载后按声明重新安装已连接端的脚本模块。"""

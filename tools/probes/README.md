@@ -42,7 +42,7 @@ python tools/probes/run.py inspect-tooltips --background --artifact build/probes
 
 运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非资产、非手动的自动功能用例；配方卡片等发布素材由 `--suite assets` 或 `--only recipe-card-export` 单独运行。`--validate` 输出会话计划。
 
-已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)（该门禁同时已并入 `tools/checks/check-all.py`）。门禁核对 Python 语法、探针目录与夹具组、`Check` 声明完整性、脚本模块存在性、按实际会话端集合检查重复导出与 `Probe` 引用、桥接公开操作清单及参数数量、宿主类型隔离、环境配置键、孤儿场景 JSON、未挂接 GLM 与自证汇总反模式。发现漂移时中止启动并报告位置。
+已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)（该门禁同时已并入 `tools/checks/check-all.py`）。门禁核对 Python 语法、探针目录与夹具组、`Check` 声明完整性、脚本模块存在性、按实际会话端集合检查重复导出与 `Probe` 引用、桥接公开操作清单及参数数量、宿主类型隔离、环境配置键、战利品场景结构与装配、未挂接 GLM 与自证汇总反模式。发现漂移时中止启动并报告位置。
 
 ## 战利品数据流
 
@@ -68,7 +68,7 @@ python tools/probes/run.py inspect-tooltips --background --artifact build/probes
 - `--recipe-card-sealing-previews` 补齐符合筛选条件的沙子和沙砾封装示例。工具用实际配方试合成钻石并核对容器内容。
 - `--recipe-card-mekanism <jar>` 将指定的 Mekanism NeoForge JAR 装入导出会话的两端。
 
-导出会话只在客户端装入 JEI 和配方卡脚本，`manifest.json` 的 `probeBridge` 和 `clientDependencies` 记录桥接与 JEI 产物。脚本通过 `Probe.*` 推进和分页读取清单，按原请求 ID 查询导出状态。JEI runtime 重载会使旧清单和待绘制请求失效，已进入写盘阶段的请求继续发布终态。[配方卡脚本](scripts/recipe_cards.js) · [导出用例](probelib/recipe_cards.py)
+导出会话只在客户端装入 JEI 和配方卡脚本，`manifest.json` 的 `probeBridge` 和 `clientDependencies` 记录桥接与 JEI 产物。脚本通过 `Probe.*` 推进和分页读取清单，按原请求 ID 查询导出状态。JEI runtime 重载会使旧清单和待绘制请求失效，已进入写盘阶段的请求继续发布终态。[配方卡脚本](scripts/recipe_cards.js) · [导出用例](probelib/recipe_card_cases.py)
 
 `probe-run.json` 通过 `artifacts` 中的 `recipe-card-manifest` 产物关联 `recipe-cards/recipe-cards.json`。清单保存配方身份、请求 ID、状态、语言、像素尺寸、实际展示槽位与 PNG 摘要。匿名配方位置在当前 JEI 清单内有效。导出中断时可以从清单查看已完成的图片和最后一次记录的请求状态。导出错误日志带 `[usb_probe_bridge]` 标记。
 
@@ -92,7 +92,11 @@ flowchart TD
     Record --> Report["JUnit XML、HTML 与日志链接"]
 ```
 
-各 `probelib/*_cases.py` 模块导出 `PROBES` 探针定义（`ProbeSpec`），`probelib/selection.py` 只聚合并校验目录（ID 唯一、必有必验 `Check` 且 ID 唯一、套件与夹具组/脚本模块存在性），再按 `session_key` 聚合非 `own_world` 用例为 `SessionPlan` 以共享会话（减少非相邻用例导致的重复 JVM 启动），改写世界的用例保持独立会话。夹具以具名 `FixtureBundle` 声明并在目录导入期校验。每个定义通过 `ScriptModule` 声明所需 JS 模块，`Runtime` 在启动、重启及 `Case.reload_resources()` 后统一安装/重装，不再由用例代码手工 `install`。核心回归与战利品批次按输入指纹复用准备材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。隔离环境默认关闭 AutoJS `logEval` 整段脚本回显，改在 `{side}-rpc-{pid}.jsonl` 记录精简请求摘要与 `actionId`。会话的 `manifest.json` 记录产物、夹具摘要、脚本模块、进程与图形环境。
+[`selection.py`](probelib/selection.py) 在 `probelib/*_cases.py` 中发现本模块的 `@probe` 定义，校验 ID、套件和必验项。共享用例按启动材料分组，脚本按首次声明顺序合并。独立世界、手动用例和素材分别隔离。素材按语言展开会话。
+
+[`LaunchNeeds.scripts`](probelib/definition.py) 按启用 AutoJS 的端展开基础脚本及用例声明。静态门禁、计划预览和 `Runtime` 使用同一清单。启动、重启和资源重载均按清单顺序安装脚本。
+
+核心回归与战利品批次按输入指纹复用准备材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。隔离环境默认关闭 AutoJS `logEval` 整段脚本回显，改在 `{side}-rpc-{pid}.jsonl` 记录精简请求摘要与 `actionId`。会话的 `manifest.json` 记录产物、夹具摘要、脚本模块、进程与图形环境。
 
 会话结束后，`metrics` 记录阶段耗时、Gradle 调用、游戏 JVM 启动、重载命令和分端 RPC 请求及响应字节。`preparations` 标记独立准备、首次构建、复用或失效。核心入口的 `probe-run.json` 汇总整批数据。阶段耗时存在嵌套，比较总耗时使用最外层 `elapsedMs`。
 
@@ -108,7 +112,7 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 
 ## 用例清单与选择
 
-`python tools/probes/run.py --list` 输出每个用例的用途、观察面、手动/素材标记、所属套件、必验 `Check`、启动端、脚本模块与夹具需求；这是用例清单与套件成员关系的单一事实源，本文不再手工镜像。
+`python tools/probes/run.py --list` 展示用例清单。用 `describe <id>` 查看源码位置、套件、必验项和单独运行的分端脚本。用 `plan --suite journal-ui` 查看合并会话后的脚本与夹具。编写与检查用例见[探针编写指南](../../docs/guides/probe-authoring.md)。
 
 `--only` 精确选例，`--suite core` 运行日常核心回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非资产、非手动的自动功能用例，`--suite assets` 运行 Wiki 素材与配方卡片。`--validate` 在启动前输出按 `session_key` 聚合后的共享会话计划。
 

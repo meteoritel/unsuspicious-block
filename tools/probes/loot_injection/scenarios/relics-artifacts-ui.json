@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"mods": ["Relics", "Curios", "OctoLib", "Architectury", "Artifacts"], "language": "zh_cn"},
   "tables": {
     "minecraft:chests/buried_treasure": {}
   },

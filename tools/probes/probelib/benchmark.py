@@ -14,7 +14,8 @@ from .autojs import ProbeError
 from .benchmarks import BENCHMARKS, collect
 from .environment import add_session_arguments, open_session
 from .execution import ERROR, PASSED, ExecutionResult
-from .runtime import gradle, write_json
+from .preparation import gradle
+from .runtime import write_json
 
 
 SCHEMA = 1
@@ -100,7 +101,7 @@ def write_comparison(result, args):
 def run(args):
     spec = BENCHMARKS[args.only]
     root = repo_root()
-    runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile, modules=spec.modules)
+    runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile)
     directory = runtime.directory
     record = dict(schema=SCHEMA, name=args.only, artifactDir=str(directory), status='error', cleanupErrors=[],
                   samples=[], warmupSamples=[], actions=[],

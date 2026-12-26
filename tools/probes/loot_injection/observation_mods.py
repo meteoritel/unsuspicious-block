@@ -1,4 +1,5 @@
 """Compare Better Archeology and Artifacts journal pages to native loot draws."""
+from dataclasses import replace
 import argparse
 from collections import Counter
 import json
@@ -14,9 +15,9 @@ from loot_injection.observation_relics import observe_greed, sync_actor
 from loot_injection.observation_restore import TABLES as RESTORE_TABLES, observe_restoration
 from loot_injection.run import add_session_arguments, session
 from probelib.cases import Case
-from probelib.definition import ScriptModule
+from probelib.definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from probelib.execution import scenario_result
-from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
+from probelib.runtime import write_json
 
 
 PROTOTYPE = 'betterarcheology:archeology/chest_loot_prototype'
@@ -25,11 +26,15 @@ PILLAGER = 'betterarcheology:archeology/chest_light_temple_pillager'
 TAIGA = 'betterarcheology:archeology/taiga_dirt'
 RARE = 'minecraft:archaeology/trail_ruins_rare'
 TABLES = (PROTOTYPE, SWORDS, PILLAGER, TAIGA, RARE)
-SCRIPT_MODULES = (
-    ScriptModule('server', 'loot_injection/observation-game.js'),
-    ScriptModule('client', 'loot_injection/observation-client.js'),
-    ScriptModule('client', 'loot_injection/observation-relics-client.js'),
-    ScriptModule('server', 'loot_injection/observation-relics.js'),
+NEEDS = LaunchNeeds(
+    WITH_CLIENT,
+    own_world=True, own_world_reason='安装第三方模组并验证实际开箱结果',
+    modules=(
+        ScriptModule('server', 'loot_injection/observation-game.js'),
+        ScriptModule('client', 'loot_injection/observation-client.js'),
+        ScriptModule('client', 'loot_injection/observation-relics-client.js'),
+        ScriptModule('server', 'loot_injection/observation-relics.js'),
+    ),
 )
 
 
@@ -161,8 +166,7 @@ def main(argv=None):
     parser.add_argument('--mod', type=Path, action='append', default=[])
     parser.add_argument('--language', default='zh_cn')
     args = parser.parse_args(argv)
-    runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language),
-                      'loot-observation-mods', loot_profile='true', modules=SCRIPT_MODULES)
+    runtime = session(args, replace(NEEDS, language=args.language), 'loot-observation-mods', loot_profile='true')
     record = dict(name='loot-observation-mods', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     failure = None

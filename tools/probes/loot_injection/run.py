@@ -1,5 +1,6 @@
 """核对 NeoForge 战利品规则、真实抽取和考古笔记概率。"""
 import argparse
+from importlib import import_module
 import json
 from pathlib import Path
 import re
@@ -264,6 +265,8 @@ def reveal_removal(case, table, item):
 
 
 def observe_client_tables(case, expected, result, frequency_specs):
+    from loot_injection.frequency import observe as observe_frequency, verify_reload
+
     client = case.client
     case.action('client', 'Probe.openJournal()')
     wait_for(lambda: client.evaluate('Probe.ready()'),
@@ -302,8 +305,6 @@ def observe_client_tables(case, expected, result, frequency_specs):
         view['items'] = {item['id']: item for item in view['items']}
         observations[table] = view
         if table in frequency_specs:
-            from loot_injection.frequency import observe as observe_frequency
-
             frequency = result.setdefault('frequency', {})
             frequency[table] = {}
             scenario_input = observe_frequency(case, table, frequency_specs[table], frequency[table])
@@ -339,12 +340,8 @@ def observe_client_tables(case, expected, result, frequency_specs):
             case.stable_layout()
             case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
         if table in frequency_specs and frequency_specs[table].get('reload'):
-            from loot_injection.frequency import verify_reload
-
             verify_reload(case, table, frequency_specs[table], result['frequency'][table])
     for table in frequency_specs.keys() - expected.keys():
-        from loot_injection.frequency import observe as observe_frequency
-
         frequency = result.setdefault('frequency', {})
         frequency[table] = {}
         observe_frequency(case, table, frequency_specs[table], frequency[table])
@@ -534,22 +531,24 @@ def verify_blackbox_client(runtime, server, expected, result, *, fixture):
     return record
 
 
+SESSION_COMMANDS = {
+    'relics-unified': 'relics_unified',
+    'observation': 'observation',
+    'observation-mods': 'observation_mods',
+    'hosts': 'hosts',
+}
+
+
+def session_command(name):
+    return import_module(f'loot_injection.{SESSION_COMMANDS[name]}')
+
+
 def main(argv):
     if argv[:1] == ['fabric-nodes']:
         from loot_injection import fabric_nodes
         return fabric_nodes.main(argv[1:])
-    if argv[:1] == ['relics-unified']:
-        from loot_injection import relics_unified
-        return relics_unified.main(argv[1:])
-    if argv[:1] == ['observation']:
-        from loot_injection import observation
-        return observation.main(argv[1:])
-    if argv[:1] == ['observation-mods']:
-        from loot_injection import observation_mods
-        return observation_mods.main(argv[1:])
-    if argv[:1] == ['hosts']:
-        from loot_injection import hosts
-        return hosts.main(argv[1:])
+    if argv and argv[0] in SESSION_COMMANDS:
+        return session_command(argv[0]).main(argv[1:])
     args = parse(argv)
     try:
         validate_scenario_names(args.scenario)
@@ -688,10 +687,9 @@ def _execute(args, batch):
     expected = scenario.expected
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
-    surface = 'gui' if 'client' in expected or blackbox_fixture or linked_ui or 'phases' in expected else 'server'
+    surface = 'gui' if 'client' in scenario.needs.sides else 'server'
     try:
-        runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch,
-                          modules=scenario.modules)
+        runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'会话准备失败: {error}', file=sys.stderr)
         return 2, dict(status=ERROR, failureClass='config', failure=str(error), executed=False, surface=surface)

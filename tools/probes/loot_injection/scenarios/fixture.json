@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"fixture": true},
   "tables": {
     "usb_loot_probe:archaeology/plain": {
       "rules": [

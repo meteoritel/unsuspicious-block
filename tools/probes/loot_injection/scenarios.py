@@ -10,11 +10,11 @@ import shutil
 from loot_injection.observation_fixture import GUARDED, blackbox_files
 from loot_injection.packages import FIXTURE, GLM, SOURCE, describe_pack, install_pack, invocation_files, pack_files, write_files
 from probelib.autojs import ProbeError
-from probelib.definition import ScriptModule
-from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, WITH_CLIENT, digest, write_json
+from probelib.definition import PROBE_ID, LaunchNeeds, ScriptModule, WITH_CLIENT
+from probelib.runtime import LOOT_CACHE_PATH, digest, write_json
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Preset:
     fixture: bool = False
     pack: str | None = None
@@ -25,30 +25,55 @@ class Preset:
     warm: bool = False
 
 
-ARCHAION = ('Archaion', 'AAA Particles')
-ARTIFACTS = ('Artifacts', 'Curios')
-RELICS = ('Relics', 'Curios', 'OctoLib', 'Architectury')
-SCENARIOS = {
-    'fixture': Preset(fixture=True),
-    'joint-input': Preset(fixture=True),
-    'random-paths': Preset(fixture=True),
-    'deepening': Preset(fixture=True, rebuild=True),
-    'semantic-matrix': Preset(fixture=True, pack='semantic-matrix', rebuild=True, track='usb_loot_probe:extra/apple'),
-    'resilience': Preset(fixture=True, pack='resilience'),
-    'scoped-unknown': Preset(fixture=True, pack='scoped-unknown'),
-    'negated-ability': Preset(fixture=True, pack='negated-ability', rebuild=True),
-    'glm-fallback': Preset(fixture=True, pack='glm-fallback', track='usb_loot_probe:chests/glm_fallback'),
-    'probability-cutover': Preset(fixture=True, mods=ARCHAION),
-    'artifacts': Preset(pack='ordered-probability', mods=ARTIFACTS),
-    'relics-artifacts-ui': Preset(mods=(*RELICS, 'Artifacts'), language='zh_cn'),
-    'relics-frequency': Preset(mods=RELICS),
-    'evolution': Preset(fixture=True, pack='evolution'),
-    'evolution-binding': Preset(fixture=True, pack='evolution-binding'),
-    'evolution-ui': Preset(fixture=True, pack='evolution', warm=True),
-    'direct-items': Preset(pack='independent-drops', mods=('Nautec', 'GeckoLib', 'Curios', 'Flame Chase Artifacts')),
-    'condition-compat': Preset(fixture=True),
-    'resilience-blackbox': Preset(fixture=True),
-}
+SCENARIO_DIR = SOURCE / 'scenarios'
+SCENARIOS = {path.stem: path for path in sorted(SCENARIO_DIR.glob('*.json'))}
+SCHEMA = json.loads((SOURCE / 'scenario.schema.json').read_text(encoding='utf-8'))
+FIELD_TYPES = {'object': dict, 'array': list, 'string': str, 'boolean': bool}
+
+
+def _validate_fields(fields, properties, location):
+    if not isinstance(fields, dict):
+        raise ProbeError(f'{location} 需要 JSON 对象')
+    for key, value in fields.items():
+        if key not in properties:
+            raise ProbeError(f'{location}.{key} 未知字段')
+        rule = properties[key]
+        kind = rule['type']
+        if not isinstance(value, FIELD_TYPES[kind]):
+            raise ProbeError(f'{location}.{key} 需要 {kind}')
+        if kind == 'array':
+            item_type = rule['items']['type']
+            for index, item in enumerate(value):
+                if not isinstance(item, FIELD_TYPES[item_type]):
+                    raise ProbeError(f'{location}.{key}[{index}] 需要 {item_type}')
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioInput:
+    preset: Preset
+    expected: dict
+    sha256: str
+
+
+def read_scenario(path: Path) -> ScenarioInput:
+    """解析场景控制字段，保留各观察面的原生期望结构。"""
+    raw = path.read_bytes()
+    try:
+        expected = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ProbeError(f'{path}:{error.lineno} {error.msg}') from error
+    _validate_fields(expected, SCHEMA['properties'], path)
+    if not expected.get('tables'):
+        raise ProbeError(f'{path}.tables 至少需要一张待观察的表')
+    expected.pop('$schema', None)
+    launch = expected.pop('launch', {})
+    _validate_fields(launch, SCHEMA['properties']['launch']['properties'], f'{path}.launch')
+    preset = Preset(mods=tuple(launch.pop('mods', ())), **launch)
+    if preset.pack is not None and not PROBE_ID.fullmatch(preset.pack):
+        raise ProbeError(f'{path}.launch.pack 需要数据包目录名')
+    if 'frequency' in expected and 'client' not in expected:
+        raise ProbeError(f'{path}.frequency 需要 client 观察面')
+    return ScenarioInput(preset, expected, hashlib.sha256(raw).hexdigest())
 
 
 @dataclass
@@ -59,7 +84,6 @@ class Scenario:
     mods: tuple[Path, ...]
     generated: dict
     plan: dict
-    modules: tuple[ScriptModule, ...] = ()
 
     def install(self, args, runtime):
         server = runtime.directory / 'server'
@@ -201,7 +225,7 @@ def script_modules(expected, *, gui, frequency):
             ScriptModule('client', 'scripts/catalog_loading.js'),
             ScriptModule('client', 'loot_injection/observe-client.js'),
         ))
-        if any(isinstance(row, dict) and 'revealRemoval' in row for row in expected.values()):
+        if any('revealRemoval' in row for row in expected['client'].values()):
             modules.append(ScriptModule('client', 'scripts/loot_ui_inspect.js'))
         if frequency:
             modules.extend((
@@ -213,11 +237,12 @@ def script_modules(expected, *, gui, frequency):
 
 
 def assemble(args, fixture_cache=None):
-    if isinstance(args.scenario, list):
-        args.scenario = args.scenario[0] if args.scenario else None
-    preset = SCENARIOS[args.scenario] if args.scenario else Preset()
     if args.scenario:
-        args.expect = SOURCE / f'{args.scenario}.json'
+        args.expect = SCENARIOS[args.scenario]
+    source = read_scenario(args.expect)
+    preset = source.preset if args.scenario else Preset()
+    expected = source.expected
+    if args.scenario:
         args.fixture |= preset.fixture
         args.rebuild_tables |= preset.rebuild
         if preset.pack:
@@ -225,10 +250,6 @@ def assemble(args, fixture_cache=None):
         if preset.track:
             args.include_table.append(preset.track)
     args.language = args.language or preset.language
-    raw = args.expect.read_bytes()
-    expected = json.loads(raw)
-    if not expected.get('tables'):
-        raise ProbeError('至少声明一个待观察的表')
     excluded = []
     phase_packages = []
     included = []
@@ -240,7 +261,7 @@ def assemble(args, fixture_cache=None):
                                priority='above file/condition-compat'),
                           dict(phase='restore', disable='file/' + overlay.name)]
         for name in expected['include']:
-            path = SOURCE / f'{name}.json'
+            path = SCENARIOS[name]
             included.append(dict(path=str(path), sha256=digest(path)))
     datapack_glms = expected.pop('fixtureDatapackGlms', False)
     if datapack_glms and (not args.fixture or not any((source / GLM).is_file() for source in args.datapack)):
@@ -270,9 +291,9 @@ def assemble(args, fixture_cache=None):
     fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency else ()
     gui = 'client' in expected or expected.get('blackboxFixture') or 'linkedModUi' in expected or 'phases' in expected
     needs = LaunchNeeds(WITH_CLIENT if gui else ('server',), fixtures, language=args.language,
+                        modules=script_modules(expected, gui=gui, frequency=frequency),
                         loot_fixture=args.fixture, loot_fixture_datapack_glms=datapack_glms,
                         normal_world=normal_world, tracked_tables=tuple(dict.fromkeys(args.include_table)))
-    modules = script_modules(expected, gui=gui, frequency=frequency)
     packages, generated = _packages(args, expected, needs, {} if fixture_cache is None else fixture_cache)
     phases = list(expected.get('phases', ['initial']))
     if expected.get('blackboxFixture'):
@@ -310,31 +331,27 @@ def assemble(args, fixture_cache=None):
     plan = dict(id=args.scenario or 'custom', loader='neoforge', needs=needs.describe(),
                 startupPackages=packages, phases=phases, phasePackages=phase_packages, excludedPhases=excluded,
                 fixtureMode='datapack-glms' if datapack_glms else 'shared-glms' if args.fixture else 'none',
-                expectedFile=dict(path=_source(args.expect), sha256=hashlib.sha256(raw).hexdigest()),
+                expectedFile=dict(path=_source(args.expect), sha256=source.sha256),
                 includedExpectations=included, requiredMods=preset.mods, missingInputs=missing,
                 cacheMode='warm' if args.probability_cache else 'warm-required' if preset.warm else 'cold',
                 lanes=lanes, observations=observations, tables=list(expected['tables']), inputs=inputs,
                 generatedFiles={name: list(files) for name, files in generated.items()})
-    return Scenario(needs, expected, frequency, mods, generated, plan, tuple(modules))
+    return Scenario(needs, expected, frequency, mods, generated, plan)
+
+
+def planned_scenarios(args):
+    """预览和静态门禁都按执行路径展开具名场景和组合夹具。"""
+    if args.expect:
+        yield assemble(args)
+        return
+    fixture_cache = {}
+    for name in args.scenario or SCENARIOS:
+        options = deepcopy(args)
+        options.scenario = name
+        yield assemble(options, fixture_cache)
 
 
 def render_plan(args):
-    names = args.scenario if isinstance(args.scenario, list) else [args.scenario] if args.scenario else []
-    if names:
-        fixture_cache = {}
-        plans = []
-        for name in names:
-            options = deepcopy(args)
-            options.scenario = name
-            plans.append(assemble(options, fixture_cache).plan)
-    elif args.expect:
-        plans = [assemble(args).plan]
-    else:
-        plans = []
-        fixture_cache = {}
-        for name in SCENARIOS:
-            options = deepcopy(args)
-            options.scenario = name
-            plans.append(assemble(options, fixture_cache).plan)
+    plans = [scenario.plan for scenario in planned_scenarios(args)]
     print(json.dumps(dict(mode='static-plan', gameStarted=False, scenarios=plans), ensure_ascii=False, indent=2))
     return 0

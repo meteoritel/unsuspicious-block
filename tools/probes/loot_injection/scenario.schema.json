@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "战利品探针场景",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tables"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "launch": {
+      "type": "object",
+      "description": "随场景加载的启动材料及选项",
+      "additionalProperties": false,
+      "properties": {
+        "fixture": {"type": "boolean", "description": "装入 GLM 夹具模组"},
+        "pack": {"type": "string", "description": "loot_injection 下的数据包目录"},
+        "rebuild": {"type": "boolean", "description": "重载并重建目录"},
+        "track": {"type": "string", "description": "额外收录的表 ID"},
+        "mods": {"type": "array", "items": {"type": "string"}, "description": "外部模组及依赖"},
+        "language": {"type": "string", "description": "客户端语言"},
+        "warm": {"type": "boolean", "description": "要求提供已有概率缓存"}
+      }
+    },
+    "tables": {"type": "object", "minProperties": 1, "description": "按战利品表 ID 声明待对照的字段"},
+    "draws": {"type": "object", "description": "固定种子抽取结果"},
+    "drawSamples": {"type": "object"},
+    "worldDraws": {"type": "object", "description": "世界中执行 /loot 后的掉落实体"},
+    "client": {"type": "object", "description": "客户端笔记观察与界面期望"},
+    "frequency": {"type": "object"},
+    "scenarios": {"type": "object"},
+    "configuration": {"type": "array", "items": {"type": "object"}},
+    "explain": {"type": "object"},
+    "orderedTables": {"type": "object"},
+    "loaderOrderedRules": {"type": "boolean"},
+    "loaderOrderedDraws": {"type": "object"},
+    "sampleCounts": {"type": "object"},
+    "fixtureDatapackGlms": {"type": "boolean"},
+    "blackboxFixture": {"type": "boolean"},
+    "linkedModUi": {"type": "object"},
+    "phases": {"type": "array", "items": {"type": "string"}},
+    "include": {"type": "array", "items": {"type": "string"}},
+    "overlay": {"type": "string"},
+    "estimatedTrial": {"type": "object"},
+    "trust": {"type": "object"}
+  }
+}

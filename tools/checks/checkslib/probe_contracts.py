@@ -1,6 +1,7 @@
 """核对 Rhino 的宿主调用边界、桥接导出操作、场景登记与探针契约闭环。"""
 import ast
 from collections import defaultdict
+import inspect
 import json
 from pathlib import Path
 import re
@@ -21,8 +22,6 @@ JAVA_ROOTS = (
 )
 HOST_PREFIX = 'com.meteorite.unsuspiciousblock.'
 LOCAL_PREFIXES = (HOST_PREFIX, 'com.meteorite.tools.')
-# tools/probes/loot_injection/ 顶层非场景辅助 JSON 白名单。
-NON_SCENARIO_JSON_ALLOWLIST = frozenset({'archaion-map.json'})
 
 LOADER = r'\b(?:(?:Probe|this)\s*\.\s*type|Java\s*\.\s*loadClass)\s*\('
 LOAD = re.compile(LOADER + r'''\s*(['"])([\w.$]+)\1\s*\)''')
@@ -167,9 +166,7 @@ def check(root: Path) -> list[Finding]:
                 findings.append(Finding(relative.as_posix(), 'probe.java.host',
                                         f'宿主调用须经 Java 探针适配器：{name}', location))
     findings.extend(_check_environment_schema(root))
-    findings.extend(_check_scenario_registry(root))
     findings.extend(_check_datapack_modifiers(root))
-    findings.extend(_check_catalog(root))
     findings.extend(_check_script_surface(root))
     findings.extend(_check_bridge_operations(root, sources_by_path))
     return findings
@@ -203,39 +200,6 @@ def _check_environment_schema(root: Path) -> list[Finding]:
     return findings
 
 
-def _check_scenario_registry(root: Path) -> list[Finding]:
-    """确保 loot_injection/*.json 与 scenarios.py SCENARIOS 双向一致，杜绝孤儿场景。"""
-    loot_dir = root / PROBES / 'loot_injection'
-    scenarios_path = loot_dir / 'scenarios.py'
-    if not scenarios_path.is_file():
-        return []
-    tree = ast.parse(scenarios_path.read_text(encoding='utf-8-sig'))
-    registered = set()
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == 'SCENARIOS' and isinstance(node.value, ast.Dict):
-                    for key in node.value.keys:
-                        if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                            registered.add(key.value)
-    findings = []
-    disk_jsons = {path.name for path in loot_dir.glob('*.json') if path.is_file()}
-    expected_jsons = {f'{name}.json' for name in registered}
-    for orphan in sorted(disk_jsons - expected_jsons - NON_SCENARIO_JSON_ALLOWLIST):
-        findings.append(Finding(
-            (PROBES / 'loot_injection' / orphan).as_posix(),
-            'probe.scenario.registry',
-            f'未在 scenarios.py SCENARIOS 登记的孤儿 JSON 文件：{orphan}',
-        ))
-    for missing in sorted(expected_jsons - disk_jsons):
-        findings.append(Finding(
-            (PROBES / 'loot_injection/scenarios.py').as_posix(),
-            'probe.scenario.registry',
-            f'SCENARIOS 登记了不存在的期望文件：{missing}',
-        ))
-    return findings
-
-
 def _check_datapack_modifiers(root: Path) -> list[Finding]:
     """确保 tools/probes/datapack 下的 GLM 文件全部在 global_loot_modifiers.json 挂接。"""
     datapack = root / PROBES / 'datapack/data'
@@ -260,19 +224,6 @@ def _check_datapack_modifiers(root: Path) -> list[Finding]:
                 f'global_loot_modifiers.json 引用了缺失的修改器文件：{missing}',
             ))
     return findings
-
-
-def _check_catalog(root: Path) -> list[Finding]:
-    """由探针目录自身的校验入口检查定义、夹具组、套件与脚本模块引用。"""
-    probes_root = str(root / 'tools' / 'probes')
-    if probes_root not in sys.path:
-        sys.path.insert(0, probes_root)
-    try:
-        from probelib.selection import validate_catalog
-        validate_catalog()
-    except Exception as error:
-        return [Finding('tools/probes/probelib/selection.py', 'probe.catalog', f'探针目录校验失败: {error}')]
-    return []
 
 
 def _bridge_manifest(root: Path, sources_by_path: dict) -> dict:
@@ -393,104 +344,120 @@ def _js_exports(path: Path) -> set[str]:
     return exports
 
 
-def _script_scopes(root: Path):
-    probes_root = str(root / 'tools' / 'probes')
-    tools_root = str(root / 'tools')
-    for path in (tools_root, probes_root):
-        if path not in sys.path:
-            sys.path.insert(0, path)
-    from probelib import benchmarks, inspect_tooltips, selection
-    from loot_injection import hosts, observation, observation_mods, relics_unified, scenarios
+def _case_scripts(spec):
+    exports = {}
+    for side, paths in spec.needs.scripts.items():
+        exports[side] = set()
+        for script in paths:
+            exports[side].update(_js_exports(spec.source.parents[1] / script))
+    return exports
 
-    scopes = []
-    seen = set()
 
-    def add(label, sides, modules, recipe_cards=False):
-        sides = tuple(dict.fromkeys(sides))
-        key = (sides, tuple(modules), bool(recipe_cards))
-        if key not in seen:
-            seen.add(key)
-            scopes.append((label, sides, tuple(modules), bool(recipe_cards)))
-
-    for name in selection.CASES:
-        for plan in selection.sessions([name]):
-            add(f'case:{name}', plan.needs.sides, plan.modules, plan.needs.recipe_cards)
-    for suite, names in selection.SUITES.items():
-        if not names:
+def _check_script_call(call, exports, name, path, line):
+    method = call.func.attr
+    if method == 'evaluate' and isinstance(call.func.value, ast.Attribute):
+        side = call.func.value.attr
+        expression = call.args[0]
+    elif method in ('action', 'defer') and len(call.args) > 1 and isinstance(call.args[0], ast.Constant):
+        side = call.args[0].value
+        expression = call.args[1]
+    else:
+        return []
+    if side not in ('client', 'server'):
+        return []
+    if side not in exports:
+        return [Finding(path, 'probe.js.side', f'{name} 未启用 {side} 端 AutoJS', line)]
+    findings = []
+    for part in ast.walk(expression):
+        if not isinstance(part, ast.Constant) or not isinstance(part.value, str):
             continue
-        for plan in selection.sessions(names):
-            add(f'suite:{suite}', plan.needs.sides, plan.modules, plan.needs.recipe_cards)
-    for name, spec in benchmarks.BENCHMARKS.items():
-        add(f'benchmark:{name}', spec.needs.sides, spec.modules, spec.needs.recipe_cards)
-    add('inspect-tooltips', ('server', 'client'), inspect_tooltips.SCRIPT_MODULES)
-    loot_dir = root / 'tools/probes/loot_injection'
-    for name in scenarios.SCENARIOS:
-        path = loot_dir / f'{name}.json'
-        if not path.is_file():
+        for operation in re.findall(r'\bProbe\.([A-Za-z_$][\w$]*)\s*\(', part.value):
+            if operation not in exports[side]:
+                findings.append(Finding(path, 'probe.js.scope',
+                                        f'{name} 的 {side} 端未安装 Probe.{operation}，请核对 modules', line))
+    return findings
+
+
+def check_case(spec) -> list[Finding]:
+    """检查独立用例的直接调用，避免套件内其他用例掩盖缺失的脚本。"""
+    from probelib.authoring import SCRIPT_PLACEHOLDER
+
+    lines, first = inspect.getsourcelines(spec.execute)
+    path = (PROBES / 'probelib' / spec.source.name).as_posix()
+    exports = _case_scripts(spec)
+    definition = ast.parse(''.join(lines)).body[0]
+    symbols = spec.execute.__globals__
+    parameter = next(iter(inspect.signature(spec.execute).parameters))
+    findings = []
+    for module in spec.needs.modules:
+        script = spec.source.parents[1] / module.path
+        if SCRIPT_PLACEHOLDER in script.read_text(encoding='utf-8'):
+            findings.append(Finding((PROBES / module.path).as_posix(), 'probe.case.incomplete', '请实现 JS 观察逻辑'))
+    if spec.purpose == '...' or any('...' in (check.basis, check.source) for check in spec.required):
+        findings.append(Finding(path, 'probe.case.incomplete', f'{spec.id} 请填写用途、预期依据和观察来源', first))
+    referenced = set()
+    for node in ast.walk(ast.Module(body=definition.body, type_ignores=[])):
+        if isinstance(node, ast.Name) and node.id in symbols:
+            referenced.add(node.id)
+        if isinstance(node, ast.Constant) and node.value is ...:
+            findings.append(Finding(path, 'probe.case.incomplete', f'{spec.id} 请填写动作与独立预期', first + node.lineno - 1))
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or not node.args:
             continue
-        expected = json.loads(path.read_text(encoding='utf-8-sig'))
-        frequency = expected.pop('frequency', {})
-        gui = 'client' in expected or expected.get('blackboxFixture') or 'linkedModUi' in expected or 'phases' in expected
-        modules = scenarios.script_modules(expected, gui=gui, frequency=frequency)
-        add(f'loot:{name}', ('server', 'client') if gui else ('server',), modules)
-    for module in (hosts, observation, observation_mods, relics_unified):
-        add(f'loot:{module.__name__.rsplit(".", 1)[-1]}', ('server', 'client'), module.SCRIPT_MODULES)
-    return scopes
-
-
-def _base_script_files(side: str, recipe_cards: bool) -> tuple[str, ...]:
-    files = ['scripts/shared.js', f'scripts/{side}.js']
-    if side == 'client':
-        files.append('scripts/ui.js')
-        if recipe_cards:
-            files.append('scripts/recipe_cards.js')
-    return tuple(files)
+        line = first + node.lineno - 1
+        receiver = node.func.value
+        method = node.func.attr
+        if not isinstance(receiver, ast.Name) or receiver.id != parameter or method not in ('check', 'await_check', 'step'):
+            findings.extend(_check_script_call(node, exports, spec.id, path, line))
+            continue
+        arguments = node.args if method == 'step' else node.args[:1]
+        for arg in arguments:
+            # 循环和共享步骤传入的局部对象由 Verdict 在运行时核对。
+            if isinstance(arg, ast.Name) and arg.id not in symbols:
+                continue
+            if not isinstance(arg, ast.Name) or not any(symbols[arg.id] is check for check in spec.required):
+                findings.append(Finding(path, 'probe.check.undeclared',
+                                        f'{spec.id} 请在 required 中声明并引用同一个 Check 对象 {ast.unparse(arg)}', line))
+    for check in spec.required:
+        if not any(symbols[name] is check for name in referenced):
+            findings.append(Finding(path, 'probe.check.unused', f'{spec.id} 用例未引用必验项 {check.id}', first))
+    return findings
 
 
 def _check_script_surface(root: Path) -> list[Finding]:
-    """按真实会话的端与模块集合校验导入、重复导出和静态可判定的 Probe 引用。"""
-    probes_dir = root / 'tools/probes'
+    """按运行计划检查脚本引用、缺失文件和同端重复导出。"""
+    probes_dir = root / PROBES
+    if str(probes_dir) not in sys.path:
+        sys.path.insert(0, str(probes_dir))
     try:
-        scopes = _script_scopes(root)
+        from probelib.selection import CASES, script_scopes
+        scopes = list(script_scopes())
     except Exception as error:
-        return [Finding('tools/probes/probelib/selection.py', 'probe.js.catalog', f'无法读取探针脚本声明: {error}')]
+        return [Finding('tools/probes', 'probe.catalog', f'探针目录或会话装配失败 {error}')]
+
     findings = []
     all_exports = set()
-    base_paths = {
-        path for side in ('server', 'client') for recipe_cards in (False, True)
-        for path in _base_script_files(side, recipe_cards)
-    }
     declared_paths = set()
     seen_missing = set()
-    seen_side = set()
     seen_duplicates = set()
     seen_references = set()
-    for label, sides, modules, recipe_cards in scopes:
-        for module in modules:
-            declared_paths.add(module.path)
-            path = probes_dir / module.path
-            if not path.is_file() and module.path not in seen_missing:
-                seen_missing.add(module.path)
-                findings.append(Finding(
-                    'tools/probes/probelib/definition.py', 'probe.js.module',
-                    f'{label} 声明了不存在的脚本模块: {module.path}',
-                ))
-            if module.side != 'both' and module.side not in sides and (module.path, module.side) not in seen_side:
-                seen_side.add((module.path, module.side))
-                findings.append(Finding(
-                    'tools/probes/probelib/definition.py', 'probe.js.module',
-                    f'{label} 声明了 {module.side} 端模块 {module.path}，但该会话不启动该端',
-                ))
+    seen_scopes = set()
+    for label, needs in scopes:
+        scripts = needs.scripts
+        scope = tuple(scripts.items())
+        if scope in seen_scopes:
+            continue
+        seen_scopes.add(scope)
         allowed_by_side = {}
-        for side in sides:
-            declared = list(dict.fromkeys(
-                module.path for module in modules if module.side in (side, 'both')
-            ))
-            files = list(dict.fromkeys((*_base_script_files(side, recipe_cards), *declared)))
+        for side, files in scripts.items():
+            declared_paths.update(files)
             owners = {}
             for relative in files:
                 path = probes_dir / relative
                 if not path.is_file():
+                    if relative not in seen_missing:
+                        seen_missing.add(relative)
+                        findings.append(Finding((PROBES / relative).as_posix(), 'probe.js.module',
+                                                f'{label} 缺少 {side} 端脚本 {relative}'))
                     continue
                 for name in _js_exports(path):
                     owners.setdefault(name, []).append(relative)
@@ -509,8 +476,8 @@ def _check_script_surface(root: Path) -> list[Finding]:
                     f'{label} 的 {side} 端重复导出 Probe.{name}: {locations}',
                 ))
         loaded_sides = {}
-        for module in modules:
-            for side in sides:
+        for module in needs.modules:
+            for side in scripts:
                 if module.side in (side, 'both'):
                     loaded_sides.setdefault(module.path, set()).add(side)
         for module_path, module_sides in loaded_sides.items():
@@ -535,11 +502,14 @@ def _check_script_surface(root: Path) -> list[Finding]:
                 ))
     for path in sorted(probes_dir.rglob('*.js')):
         relative = path.relative_to(probes_dir).as_posix()
-        if relative not in declared_paths and relative not in base_paths:
+        if relative not in declared_paths:
             findings.append(Finding(
                 path.relative_to(root).as_posix(), 'probe.js.module',
                 f'脚本未在任何探针、基准或专项会话中声明: {relative}',
             ))
+    if not seen_missing:
+        for spec in CASES.values():
+            findings.extend(check_case(spec))
     for path in sorted(probes_dir.rglob('*.py')):
         try:
             tree = ast.parse(path.read_text(encoding='utf-8-sig'))

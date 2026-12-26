@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"fixture": true},
   "blackboxFixture": true,
   "tables": {
     "minecraft:chests/buried_treasure": {},

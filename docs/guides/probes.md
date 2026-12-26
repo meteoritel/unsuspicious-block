@@ -14,7 +14,7 @@
 
 | 探针入口 | 职责与生命周期 |
 | --- | --- |
-| `run.py --only / --suite` | 核心功能回归与 Wiki 素材采集；登记于 [`selection.py`](../../tools/probes/probelib/selection.py) |
+| `run.py --only / --suite` | 核心功能回归与 Wiki 素材采集，用例由 [`selection.py`](../../tools/probes/probelib/selection.py) 自动发现 |
 | `run.py env --init / --show` | 生成或核对 `.local/probes.json` 本地环境配置契约 |
 | `run.py loot-injection` | 战利品数据流、GLM、条件兼容、真实抽取、Lootr 宿主与 Fabric 节点校验，见[战利品数据流探针](../../tools/probes/loot_injection/README.md) |
 | `run.py inspect-tooltips` | 单会话热切双语、真实服务端同步与容器槽位真实悬停 Tooltip 巡检 |
@@ -36,12 +36,13 @@
 3. **后台客户端**：Windows 设置 `"background": true` 或传 `--background`，在独立 desktop 内渲染客户端，不抢占主桌面与鼠标。
 4. **端口与离线干跑**：游戏端口默认 `25575`，服务端/客户端 AutoJS MCP 端口默认 `25585` / `25586`，三者须互异且空闲。
 
-纯离线干跑与静态门禁（不启动游戏 JVM）：
+`plan` 仅展开用例与启动材料。`--validate` 还核对本机环境、端口及指定发布物。以下命令均在游戏 JVM 启动前完成。
 
 ```powershell
 python tools/checks/check-probes.py
 python tools/probes/run.py env --show
 python tools/probes/run.py --list
+python tools/probes/run.py plan --suite journal-ui
 python tools/probes/run.py --validate --only runtime-artifact
 python tools/probes/run.py loot-injection --plan
 ```

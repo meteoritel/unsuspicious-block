@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .autojs import ProbeError
+from .runtime import write_json
 
 
 DATAPACK_ROOT = Path(__file__).resolve().parents[1] / 'datapack'
@@ -123,3 +124,26 @@ LOOT_UI = FixtureBundle('loot-ui', (
     'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_ui_tool_matrix.json',
     'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_matrix_cycle_a.json',
 ))
+
+
+def write_graph_fixtures(pack):
+    def graph(path, entries):
+        write_json(pack / ('loot_table/architecture_graph/' + path + '.json'),
+                   {'type': 'minecraft:generic', 'pools': [{'rolls': 1, 'entries': entries}]})
+
+    def reference(path, **fields):
+        return {'type': 'minecraft:loot_table', 'value': 'usb_probe:architecture_graph/' + path, **fields}
+
+    graph('leaf', [{'type': 'minecraft:item', 'name': 'minecraft:stone'}])
+    for layer in range(1, 13):
+        below = [reference(f'{layer-1}_{side}') for side in ('a', 'b')] if layer > 1 else [reference('leaf')]
+        for side in ('a', 'b'):
+            graph(f'{layer}_{side}', below)
+    graph('different', [
+        reference('leaf', conditions=[{'condition': 'minecraft:random_chance', 'chance': 0.5}]),
+        reference('leaf', functions=[{'function': 'minecraft:set_count', 'count': 2}]),
+    ])
+    graph('different_root', [reference('different')])
+    for entry in ('leaf', '4_a', '9_a', '12_a', 'different_root'):
+        write_json(pack / f'unsuspiciousblock/loot_invocation_entries/arch_graph_{entry}.json',
+                   {'schema_version': 1, 'table': f'usb_probe:architecture_graph/{entry}', 'host': 'minecraft:chest'})

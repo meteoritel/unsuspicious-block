@@ -3,10 +3,12 @@ import json
 import re
 
 from .autojs import ProbeError
-from .cases import catalog_generation
-from .definition import ProbeSpec, ScriptModule
+from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
 from .fixtures import LOOT_UI, fixture_files
-from .runtime import LaunchNeeds, WITH_CLIENT
+from .loot_ui_scenes import (
+    SCENARIO_IN_FLIGHT, active_control, invocation, open_and_take_chest, open_journal_screen,
+    scenario_label, scenario_snapshot, select_table_via_ui, settle,
+)
 from .scenes import ARENA_POSITION, build_scene, move_player, require_blocks, stage_loot_ui_arena
 from .spark import save_profile_evidence, start_profile
 from .verdicts import Check, wait_for
@@ -28,7 +30,6 @@ NATURAL_CHESTS = {
     9: RUINED_PORTAL, 10: IGLOO_CHEST,
 }
 ALL_TABLES = (UI_MATRIX, UI_GLM_MATRIX, UI_GLM_SAMPLED, UI_GLM_WORLD, UI_TOOL_MATRIX)
-SCENARIO_IN_FLIGHT = ('pending', 'querying', 'retrieving')
 GLM_BONUS_ITEM = 'minecraft:apple'
 EXPECTED_GLM_MOD_KEYS = ('usb_probe', 'usb_loot_probe')
 
@@ -76,36 +77,6 @@ def _audit_rendered_tooltip(measured, *, allow_tech_ids=False, context_label='',
             if not allow_tech_ids and TECH_ID_PATTERN.search(text):
                 issues.append(f'{context_label} row#{idx}: 普通模式下技术 ID 泄漏 "{text}"')
     return issues, missing
-
-
-def _select_table_via_ui(case, table_id):
-    layout = case.stable_layout()
-    if not any(n['key'] == 'journal/search' and n['visible'] for n in layout['nodes']):
-        case.click('journal/search-toggle')
-    case.click('journal/search')
-    short_query = table_id.split('/')[-1]
-    case.action('client', f'Probe.replaceText({json.dumps(short_query)})')
-    wait_for(
-        lambda: case.client.evaluate('Probe.layout()'),
-        lambda value: any(n['key'] == f'table/{table_id}' and n['visible'] for n in value['nodes']),
-        timeout=30,
-    )
-    case.click(f'table/{table_id}')
-    case.click('journal/tab/archaeology')
-    return wait_for(
-        lambda: case.client.evaluate(f'Probe.lootUiScenarioSnapshot({json.dumps(table_id)})'),
-        lambda snap: snap is not None and snap['status'] in ('cached', 'uncomputed', 'pending'),
-        timeout=30,
-    )
-
-
-def _open_journal_screen(case):
-    case.action('client', 'Probe.openJournal()')
-    wait_for(
-        lambda: case.client.evaluate('Probe.ready()'),
-        lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'),
-        timeout=30,
-    )
 
 
 def _read_page_batch(case):
@@ -218,21 +189,6 @@ def _catalog(case, table_ids=ALL_TABLES, after=None):
     )
 
 
-def _snapshot(case, table_id=UI_MATRIX):
-    return case.client.evaluate(f'Probe.lootUiScenarioSnapshot({json.dumps(table_id)})')
-
-
-def _label(case, key):
-    return case.client.evaluate(
-        f'Probe.label("screen.unsuspiciousblock.archaeology_journal.simulation.{key}")'
-    )
-
-
-def _settle(case, table_id=UI_MATRIX):
-    return wait_for(lambda: _snapshot(case, table_id),
-                    lambda snap: snap and snap['status'] not in SCENARIO_IN_FLIGHT, timeout=45)
-
-
 def _natural_presets(case, table_ids, *, preview=False):
     return case.server.evaluate(f'Probe.lootUiNaturalPresets({json.dumps(table_ids)},{json.dumps(preview)})')
 
@@ -247,14 +203,6 @@ def _natural_warnings(path, offset=0):
         ]
 
 
-def _invocation(case, table, *, kind, root):
-    def ready(snap):
-        return (snap and 'naturalEnvironment' in snap and snap['status'] not in SCENARIO_IN_FLIGHT
-                and snap['address']['kind'] == kind and snap['address']['root'] == root
-                and snap['address']['table'] == table)
-    return wait_for(lambda: _snapshot(case, table), ready, timeout=45)
-
-
 def _inspect_natural_contexts(case, observations):
     case.action('client', 'Probe.closeScreen()')
     require_blocks(case, *(((x, 100, 1), 'minecraft:chest') for x in NATURAL_CHESTS))
@@ -262,7 +210,7 @@ def _inspect_natural_contexts(case, observations):
     for x, table in NATURAL_CHESTS.items():
         def open_table():
             build_scene(case, 'clear UsbProbe')
-            stacks, taken = _open_and_take_chest(case, (x, 100, 1), (x + .5, 100, -1.5))
+            stacks, taken = open_and_take_chest(case, (x, 100, 1), (x + .5, 100, -1.5))
             row = opened[table] = {'stacks': stacks, 'takenSlots': taken}
             for side, control in (('server', case.server), ('client', case.client)):
                 row[side] = wait_for(lambda: control.evaluate(f'Probe.journal({json.dumps(table)})'),
@@ -274,19 +222,19 @@ def _inspect_natural_contexts(case, observations):
     observations['startupWarnings'] = _natural_warnings(case.runtime.console.log)
     observations['preview'] = _natural_presets(case, [DESERT_PYRAMID], preview=True)[DESERT_PYRAMID]
     move_player(case, ARENA_POSITION, (0, -25))
-    _open_journal_screen(case)
-    _select_table_via_ui(case, DESERT_PYRAMID)
+    open_journal_screen(case)
+    select_table_via_ui(case, DESERT_PYRAMID)
     case.click('journal/tab/scenario')
-    observations['entry'] = _invocation(case, DESERT_PYRAMID, kind='ENTRY', root=DESERT_PYRAMID)
+    observations['entry'] = invocation(case, DESERT_PYRAMID, kind='ENTRY', root=DESERT_PYRAMID)
     case.screenshot('16-natural-entry')
 
-    _select_table_via_ui(case, NATURAL_PARENT)
+    select_table_via_ui(case, NATURAL_PARENT)
     child = _hover_key_across_pages(case, f'table:{DESERT_PYRAMID}')
     if child is None:
         raise AssertionError('父表考古网格缺少沙漠神殿子表')
     case.click(child['key'])
     case.click('journal/tab/scenario')
-    observations['nested'] = _invocation(case, DESERT_PYRAMID, kind='ENTRY', root=NATURAL_PARENT)
+    observations['nested'] = invocation(case, DESERT_PYRAMID, kind='ENTRY', root=NATURAL_PARENT)
     case.screenshot('15-natural-nested')
 
 
@@ -327,23 +275,6 @@ def _observe_section(case, name, action):
             case.record.setdefault('sectionCaptureErrors', {})[name] = str(capture_error)
 
 
-def _open_and_take_chest(case, block_pos, player_pos, rotation=(0, 22), screenshot_name=None):
-    bx, by, bz = block_pos
-    move_player(case, player_pos, rotation)
-    case.action('server', 'Probe.lootUiGiveJournal()')
-    case.action('client', 'Probe.closeScreen()')
-    wait_for(lambda: case.client.evaluate(f'Probe.lootUiBlockTarget({bx},{by},{bz})'), bool, timeout=20)
-    case.action('client', 'Probe.use()')
-    wait_for(lambda: case.client.evaluate('Probe.ready()'),
-             lambda r: r['screen'] is not None and 'ContainerScreen' in r['screen'], timeout=20)
-    stacks = case.client.evaluate('Probe.lootUiChestStacks()')
-    if screenshot_name:
-        case.screenshot(screenshot_name)
-    taken = case.action('client', 'Probe.lootUiQuickTakeOpenChest()')
-    case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
-    return stacks, taken
-
-
 def _brush_suspicious_block(case, block_pos, player_pos, rotation=(0, 22)):
     bx, by, bz = block_pos
     move_player(case, player_pos, rotation)
@@ -370,14 +301,14 @@ def _brush_suspicious_block(case, block_pos, player_pos, rotation=(0, 22)):
 
 def _inspect_scenario(case, observations):
     case.click('journal/tab/scenario')
-    observations['scenarioInitial'] = _settle(case)
+    observations['scenarioInitial'] = settle(case, UI_MATRIX)
     case.screenshot('07-scenario-initial')
-    case.click({'name': _label(case, 'params.title')})
+    case.click({'name': scenario_label(case, 'params.title')})
     case.screenshot('08-scenario-parameters')
     layout = case.stable_layout()
-    luck_name = _label(case, 'params.luck')
-    apply_labels = {_label(case, 'params.apply_calculate'), _label(case, 'params.apply')}
-    apply_label = _active_control(layout, apply_labels)['name']
+    luck_name = scenario_label(case, 'params.luck')
+    apply_labels = {scenario_label(case, 'params.apply_calculate'), scenario_label(case, 'params.apply')}
+    apply_label = active_control(layout, apply_labels)['name']
     inputs = [n for n in layout['nodes'] if n['kind'] == 'TEXT_INPUT' and n['visible']]
     luck_in_layout = any(node['name'] == luck_name for node in inputs)
     observations['luckNodeInLayout'] = luck_in_layout
@@ -389,24 +320,16 @@ def _inspect_scenario(case, observations):
         observations['luckInputValue'] = case.action(
             'client', f'Probe.lootUiEditNumber({json.dumps(luck_name)}, "2", {json.dumps(apply_label)})'
         )
-    case.click({'name': _active_control(case.stable_layout(), apply_labels)['name']})
+    case.click({'name': active_control(case.stable_layout(), apply_labels)['name']})
     observations['scenarioLuck2'] = wait_for(
-        lambda: _snapshot(case),
+        lambda: scenario_snapshot(case, UI_MATRIX),
         lambda snap: snap and snap['luck'] == 2 and snap['status'] not in SCENARIO_IN_FLIGHT,
         timeout=45,
     )
     case.screenshot('09-scenario-luck2')
-    case.click({'name': _label(case, 'frame.expand')})
+    case.click({'name': scenario_label(case, 'frame.expand')})
     case.screenshot('10-scenario-lightbox')
     case.action('client', 'Probe.key(256,0)')
-
-
-def _active_control(layout, names):
-    match = next((node for node in layout['nodes'] if node['visible'] and node['enabled']
-                  and node['kind'] == 'CONTROL' and node['name'] in names), None)
-    if match is None:
-        raise AssertionError(f'活动布局缺少预期按钮控件: {sorted(names)}')
-    return match
 
 
 def _record_findings(case, observations):
@@ -438,9 +361,9 @@ def _item_probability_range(snapshot, item_id):
 def _inspect_glm(case, observations):
     """基于 ui_glm_matrix（底表无苹果）+ debug_ui_direct->glm_bonus（产苹果）校验「计入 → 排除 → 恢复」。"""
     case.action('client', 'Probe.closeScreen()')
-    _open_journal_screen(case)
-    _select_table_via_ui(case, UI_GLM_MATRIX)
-    before = observations['glmBefore'] = _settle(case, UI_GLM_MATRIX)
+    open_journal_screen(case)
+    select_table_via_ui(case, UI_GLM_MATRIX)
+    before = observations['glmBefore'] = settle(case, UI_GLM_MATRIX)
     case.screenshot('11-glm-before')
 
     mods = before.get('controllableMods') or {}
@@ -453,15 +376,15 @@ def _inspect_glm(case, observations):
     before_kind, before_range = _item_probability_range(before, GLM_BONUS_ITEM)
     apple_included_before = bool(before_range and before_range[1] > 0 and before_kind != 'Excluded')
 
-    apply_labels = {_label(case, 'params.apply_calculate'), _label(case, 'params.apply')}
+    apply_labels = {scenario_label(case, 'params.apply_calculate'), scenario_label(case, 'params.apply')}
 
     # 排除目标 GLM 模组
-    case.click({'kind': 'CONTROL', 'name': _label(case, 'default_setup')})
+    case.click({'kind': 'CONTROL', 'name': scenario_label(case, 'default_setup')})
     observations['glmExcludeClick'] = case.click({'kind': 'CONTROL', 'name': mod_label})
-    apply = _active_control(case.stable_layout(), apply_labels)
+    apply = active_control(case.stable_layout(), apply_labels)
     case.click({'kind': 'CONTROL', 'name': apply['name']})
     after = observations['glmAfter'] = wait_for(
-        lambda: _snapshot(case, UI_GLM_MATRIX),
+        lambda: scenario_snapshot(case, UI_GLM_MATRIX),
         lambda snap: snap and target_mod in snap['disabledMods'] and snap['status'] == 'cached',
         timeout=45,
     )
@@ -472,12 +395,12 @@ def _inspect_glm(case, observations):
     apple_excluded_after = (after_range is None) or (after_kind == 'Excluded') or (after_range[1] == 0)
 
     # 恢复目标 GLM 模组
-    case.click({'kind': 'CONTROL', 'name': _label(case, 'default_setup')})
+    case.click({'kind': 'CONTROL', 'name': scenario_label(case, 'default_setup')})
     observations['glmRestoreClick'] = case.click({'kind': 'CONTROL', 'name': mod_label})
-    apply_restore = _active_control(case.stable_layout(), apply_labels)
+    apply_restore = active_control(case.stable_layout(), apply_labels)
     case.click({'kind': 'CONTROL', 'name': apply_restore['name']})
     restored = observations['glmRestored'] = wait_for(
-        lambda: _snapshot(case, UI_GLM_MATRIX),
+        lambda: scenario_snapshot(case, UI_GLM_MATRIX),
         lambda snap: snap and target_mod not in snap['disabledMods'] and snap['status'] == 'cached',
         timeout=45,
     )
@@ -499,6 +422,39 @@ def _inspect_glm(case, observations):
     )
 
 
+UI_TEXT_AND_LAYOUT_CLEAN = Check('ui-text-and-layout-clean', '普通玩家界面无未翻译键、未替换占位符、内部枚举与技术 ID 泄漏', '网格富提示渲染度量')
+UI_TARGET_CARDS_PRESENT = Check('ui-target-cards-present', '代表目标卡片存在且活动格位均读到 Tooltip', '活动网格批量快照')
+UI_GLM_CONTRACT = Check('ui-glm-contract', 'ui_glm_matrix 经真实箱与 GLM 开关完成计入、排除、恢复闭环', '客户端场景快照与苹果概率')
+NATURAL_STARTUP_PRESETS = Check('natural-startup-presets', '启动后声明的原版自然环境预设键集与 ruined_portal 负例', '服务端自然环境预设快照')
+NATURAL_PRESET_WARNINGS = Check('natural-preset-warnings', '启动与重载期间零自然预设告警', '服务端日志增量')
+NATURAL_PRESET_BINDING = Check('natural-preset-binding', '自然预设仅绑定自身入口而非预览或嵌套表', '服务端自然环境预设快照')
+NATURAL_PRESET_NULL_OVERRIDE = Check('natural-preset-null-override', '显式 null 配置在重载后取消原版自然预设', '重载前后自然环境预设对比')
+
+
+@probe(
+    'loot-parsing-ui', purpose='采集复合 Debug 表的原生掉落、笔记与重载前后状态', order=20,
+    surface='gui',
+    required=(
+        UI_TEXT_AND_LAYOUT_CLEAN,
+        UI_TARGET_CARDS_PRESENT,
+        UI_GLM_CONTRACT,
+        NATURAL_STARTUP_PRESETS,
+        NATURAL_PRESET_WARNINGS,
+        NATURAL_PRESET_BINDING,
+        NATURAL_PRESET_NULL_OVERRIDE,
+    ),
+    needs=LaunchNeeds(
+        WITH_CLIENT, fixture_files(LOOT_UI),
+        language='zh_cn',
+        loot_debug=True,
+        loot_fixture=True,
+        own_world=True,
+        own_world_reason='启用调试与夹具模组、改写普通世界与动态注入变体声明',
+        normal_world=True,
+        tracked_tables=tuple(NATURAL_CHESTS.values()),
+        modules=(ScriptModule('both', 'scripts/loot_ui_inspect.js'),),
+    ),
+)
 def loot_parsing_ui(case):
     stage_loot_ui_arena(case)
     observations = case.record['observations'] = {}
@@ -511,23 +467,23 @@ def loot_parsing_ui(case):
     )
     require_blocks(case, ([-2, 100, 1], 'minecraft:chest'), ([-3, 100, 1], 'minecraft:chest'))
 
-    observations['chestBeforeTake'], observations['takenSlots'] = _open_and_take_chest(
+    observations['chestBeforeTake'], observations['takenSlots'] = open_and_take_chest(
         case, (0, 100, 1), ARENA_POSITION, screenshot_name='01-real-chest',
     )
     observations['realChestJournal'] = case.server.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
     observations['inventoryRedstone'] = case.server.evaluate('Probe.inventoryCount("minecraft:redstone")')
     observations['realChestClient'] = case.client.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
 
-    observations['glmMatrixChest'], _ = _open_and_take_chest(case, (-1, 100, 1), (-0.5, 100, -1.5))
-    observations['glmSampledChest'], _ = _open_and_take_chest(case, (-2, 100, 1), (-1.5, 100, -1.5))
-    observations['glmWorldChest'], _ = _open_and_take_chest(case, (-3, 100, 1), (-2.5, 100, -1.5))
+    observations['glmMatrixChest'], _ = open_and_take_chest(case, (-1, 100, 1), (-0.5, 100, -1.5))
+    observations['glmSampledChest'], _ = open_and_take_chest(case, (-2, 100, 1), (-1.5, 100, -1.5))
+    observations['glmWorldChest'], _ = open_and_take_chest(case, (-3, 100, 1), (-2.5, 100, -1.5))
     observations['toolMatrixBrush'] = _brush_suspicious_block(case, (1, 100, 1), (1.5, 100, -1.5))
     observations['warmCatalog'] = wait_for(
         lambda: _catalog(case), lambda snap: not snap['busy'], timeout=90,
     )
     move_player(case, ARENA_POSITION, (0, -25))
-    _open_journal_screen(case)
-    _select_table_via_ui(case, UI_MATRIX)
+    open_journal_screen(case)
+    select_table_via_ui(case, UI_MATRIX)
 
     def inspect_matrix():
         case.screenshot('02-matrix-grid')
@@ -554,12 +510,15 @@ def loot_parsing_ui(case):
         )
         _detail(case, detail_target, '06-pool-item-paths', observations)
 
-    _observe_section(case, 'matrix-grid', inspect_matrix)
+    with case.step(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT):
+        _observe_section(case, 'matrix-grid', inspect_matrix)
     _observe_section(case, 'scenario', lambda: _inspect_scenario(case, observations))
-    _observe_section(case, 'glm', lambda: _inspect_glm(case, observations))
+    with case.step(UI_GLM_CONTRACT):
+        _observe_section(case, 'glm', lambda: _inspect_glm(case, observations))
 
     nature = observations['naturalContexts'] = {}
-    _observe_section(case, 'natural-contexts', lambda: _inspect_natural_contexts(case, nature))
+    with case.step(NATURAL_STARTUP_PRESETS, NATURAL_PRESET_BINDING):
+        _observe_section(case, 'natural-contexts', lambda: _inspect_natural_contexts(case, nature))
 
     def inspect_reload():
         case.action('client', 'Probe.closeScreen()')
@@ -584,7 +543,8 @@ def loot_parsing_ui(case):
         spark = start_profile(case.runtime)
         log_offset = case.runtime.console.log.stat().st_size
         try:
-            case.reload_resources(timeout=90)
+            with case.step(NATURAL_PRESET_WARNINGS, NATURAL_PRESET_NULL_OVERRIDE):
+                case.reload_resources(timeout=90)
             observations['reloadedCatalog'] = wait_for(
                 lambda: _catalog(case, (UI_MATRIX,)), lambda snap: not snap['busy'], timeout=90,
             )
@@ -594,8 +554,8 @@ def loot_parsing_ui(case):
         finally:
             observations['spark'] = save_profile_evidence(case.runtime, spark)
         move_player(case, ARENA_POSITION, (0, -25))
-        _open_journal_screen(case)
-        _select_table_via_ui(case, UI_MATRIX)
+        open_journal_screen(case)
+        select_table_via_ui(case, UI_MATRIX)
         issues = observations['reloadedTextIssues'] = []
         reloaded_missing = observations['reloadedMissingTooltips'] = []
         observations['reloadedGridPages'] = _collect_all_grid_pages(
@@ -610,7 +570,8 @@ def loot_parsing_ui(case):
             },
         )
 
-    _observe_section(case, 'reload', inspect_reload)
+    with case.step(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT):
+        _observe_section(case, 'reload', inspect_reload)
     _record_findings(case, observations)
     if errors := case.record.get('sectionErrors'):
         if any(entry.get('kind') == 'error' for entry in errors.values()):
@@ -618,12 +579,12 @@ def loot_parsing_ui(case):
         raise AssertionError(f'有区段断言未通过：{errors}')
 
     case.check(
-        'ui-text-and-layout-clean',
+        UI_TEXT_AND_LAYOUT_CLEAN,
         dict(initial=observations.get('textAndLayoutIssues', []), reloaded=observations.get('reloadedTextIssues', [])),
         dict(initial=[], reloaded=[]),
     )
     case.check(
-        'ui-target-cards-present',
+        UI_TARGET_CARDS_PRESENT,
         dict(
             missingCards=observations.get('missingCards', []),
             missingTooltips=observations.get('missingTooltips', []) + observations.get('reloadedMissingTooltips', []),
@@ -632,7 +593,7 @@ def loot_parsing_ui(case):
     )
     glm_contract = observations.get('glmContract') or {}
     case.check(
-        'ui-glm-contract',
+        UI_GLM_CONTRACT,
         dict(
             includedBefore=glm_contract.get('appleIncludedBefore'),
             excludedAfter=glm_contract.get('appleExcludedAfter'),
@@ -645,27 +606,9 @@ def loot_parsing_ui(case):
     startup_presets = nature['startupPresets']
     expected_presets = {table: (table != RUINED_PORTAL) for table in nature['targets']}
     actual_presets = {table: bool(preset and preset['naturalEnvironment']) for table, preset in startup_presets.items()}
-    case.check('natural-startup-presets', actual_presets, expected_presets, observation=startup_presets)
-    case.check('natural-preset-warnings', nature['startupWarnings'] + nature['reloadWarnings'], [])
-    case.check('natural-preset-binding',
+    case.check(NATURAL_STARTUP_PRESETS, actual_presets, expected_presets, observation=startup_presets)
+    case.check(NATURAL_PRESET_WARNINGS, nature['startupWarnings'] + nature['reloadWarnings'], [])
+    case.check(NATURAL_PRESET_BINDING,
                [nature[key]['naturalEnvironment'] for key in ('entry', 'preview', 'nested')], [True, False, False])
-    case.check('natural-preset-null-override',
+    case.check(NATURAL_PRESET_NULL_OVERRIDE,
                [nature[key]['naturalEnvironment'] for key in ('iglooBeforeReload', 'iglooAfterReload')], [True, False])
-
-
-PROBES = {
-    'loot-parsing-ui': ProbeSpec(
-        loot_parsing_ui, 'gui', '采集复合 Debug 表的原生掉落、笔记与重载前后状态',
-        (Check('ui-text-and-layout-clean', '普通玩家界面无未翻译键、未替换占位符、内部枚举与技术 ID 泄漏', '网格富提示渲染度量'),
-         Check('ui-target-cards-present', '代表目标卡片存在且活动格位均读到 Tooltip', '活动网格批量快照'),
-         Check('ui-glm-contract', 'ui_glm_matrix 经真实箱与 GLM 开关完成计入、排除、恢复闭环', '客户端场景快照与苹果概率'),
-         Check('natural-startup-presets', '启动后声明的原版自然环境预设键集与 ruined_portal 负例', '服务端自然环境预设快照'),
-         Check('natural-preset-warnings', '启动与重载期间零自然预设告警', '服务端日志增量'),
-         Check('natural-preset-binding', '自然预设仅绑定自身入口而非预览或嵌套表', '服务端自然环境预设快照'),
-         Check('natural-preset-null-override', '显式 null 配置在重载后取消原版自然预设', '重载前后自然环境预设对比')),
-        LaunchNeeds(WITH_CLIENT, fixture_files(LOOT_UI), language='zh_cn', loot_debug=True, loot_fixture=True,
-                    own_world=True, own_world_reason='启用调试与夹具模组、改写普通世界与动态注入变体声明',
-                    normal_world=True, tracked_tables=tuple(NATURAL_CHESTS.values())),
-        modules=(ScriptModule('both', 'scripts/loot_ui_inspect.js'),),
-    ),
-}

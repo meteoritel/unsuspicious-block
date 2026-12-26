@@ -1,15 +1,17 @@
 """物品 Tooltip 专项巡检模板：单会话热切双语、真实服务端猫族同步与容器槽位真实悬停校验。"""
+from dataclasses import replace
 import argparse
 import json
 from pathlib import Path
 
 from toolslib.repo import repo_root
 from .autojs import ProbeError
-from .cases import Case, wait_for
+from .cases import Case
+from .verdicts import wait_for
 from .environment import DEFAULT_CONFIG_PATH, add_session_arguments, apply_cli_overrides, load_environment
 from .execution import ERROR, FAILED, NOT_COVERED, PASSED, ExecutionResult
-from .runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact
-from .definition import ScriptModule
+from .runtime import Runtime, read_artifact
+from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from .fixtures import ARENA, fixture_files
 from .scenes import build_scene, move_player, require_blocks, stage_arena
 from .screenshots import capture_frame
@@ -22,9 +24,14 @@ CAT_STATES = [
     ('trusted', 45, 0),
     ('best_friend', 100, 9),
 ]
-SCRIPT_MODULES = (
-    ScriptModule('both', 'scripts/tooltip_inspect.js'),
-    ScriptModule('client', 'scripts/loot_ui_inspect.js'),
+NEEDS = LaunchNeeds(
+    WITH_CLIENT,
+    fixtures=fixture_files(ARENA, extra=('data/usb_probe/function/arena/tooltip.mcfunction',)),
+    own_world=True, own_world_reason='在独立容器中巡检双语物品提示',
+    modules=(
+        ScriptModule('both', 'scripts/tooltip_inspect.js'),
+        ScriptModule('client', 'scripts/loot_ui_inspect.js'),
+    ),
 )
 
 
@@ -80,9 +87,7 @@ def run_shared_session(
     max_line_px: int,
 ) -> tuple[list[dict], list[dict], list[str], list[dict], list[dict]]:
     """在单次双端会话内完成全部语种的 Tooltip 巡检，避免按语种重复启停 JVM。"""
-    fixtures = fixture_files(ARENA, extra=('data/usb_probe/function/arena/tooltip.mcfunction',))
-    runtime = Runtime(root, base_dir, config, LaunchNeeds(WITH_CLIENT, fixtures, own_world=True, language=langs[0]),
-                      modules=SCRIPT_MODULES)
+    runtime = Runtime(root, base_dir, config, replace(NEEDS, language=langs[0]))
     record = dict(name='inspect-tooltips', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     locales = []

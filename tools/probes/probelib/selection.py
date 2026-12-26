@@ -1,47 +1,76 @@
-"""按用例模块聚合探针定义，校验目录并按启动需求组织隔离会话。"""
+"""按文件约定发现用例并按启动材料组织会话。"""
 from dataclasses import dataclass, replace
+from importlib import import_module
+from inspect import signature
 from pathlib import Path
 
-from . import cases, command_cases, journal_cases, loot_ui_cases, recipe_cards, wiki_journal, wiki_scenes, world_cases
 from .autojs import ProbeError
-from .definition import ProbeSpec, ScriptModule
+from .definition import PROBE_ID, PROBES_ROOT, LaunchNeeds, ProbeSpec
 from .fixtures import DATAPACK_ROOT
-from .runtime import LaunchNeeds
 
 
 SUITE_NAMES = ('core', 'journal-catalog', 'journal-ui')
-PROBES_ROOT = Path(__file__).resolve().parents[1]
-MODULES = (cases, journal_cases, world_cases, loot_ui_cases, recipe_cards, command_cases, wiki_scenes, wiki_journal)
+CASE_DIR = Path(__file__).resolve().parent
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SessionPlan:
-    """一次会话的启动需求、按顺序执行的用例与会话级脚本模块并集。"""
-
     needs: LaunchNeeds
     cases: tuple[str, ...]
-    modules: tuple[ScriptModule, ...] = ()
+
+    def describe(self):
+        return dict(selected=self.cases, **self.needs.describe())
 
 
-def _aggregate() -> dict[str, ProbeSpec]:
-    definitions: dict[str, ProbeSpec] = {}
-    for module in MODULES:
-        for probe_id, spec in module.PROBES.items():
-            if probe_id in definitions:
-                raise ProbeError(f'探针 ID 重复: {probe_id}')
-            if not spec.required:
-                raise ProbeError(f'探针 {probe_id} 未声明必验 Check')
-            check_ids = [check.id for check in spec.required]
-            if len(check_ids) != len(set(check_ids)):
-                raise ProbeError(f'探针 {probe_id} 的必验 Check ID 重复: {check_ids}')
-            unknown = set(spec.suites) - set(SUITE_NAMES)
-            if unknown:
-                raise ProbeError(f'探针 {probe_id} 声明了未知套件: {sorted(unknown)}')
-            definitions[probe_id] = spec
-    return definitions
+def _validate(spec: ProbeSpec):
+    context = f'{spec.location} [{spec.id}]'
+    if not PROBE_ID.fullmatch(spec.id) or not spec.purpose.strip():
+        raise ProbeError(f'{context} 需要短横线分隔的小写 ID 和用例用途')
+    if len(signature(spec.execute).parameters) != 1:
+        raise ProbeError(f'{context} 用例函数应接收一个 Case 参数')
+    if spec.surface not in ('server', 'gui'):
+        raise ProbeError(f'{context} 未知观察面 {spec.surface}')
+    if spec.surface == 'gui' and 'client' not in spec.needs.sides:
+        raise ProbeError(f'{context} GUI 用例需要客户端')
+    if spec.asset and spec.surface != 'gui':
+        raise ProbeError(f'{context} 素材用例需要 GUI 观察面')
+    if unknown := set(spec.suites) - set(SUITE_NAMES):
+        raise ProbeError(f'{context} 未知套件 {sorted(unknown)}')
+    ids = [check.id for check in spec.required]
+    if not ids or len(set(ids)) != len(ids):
+        raise ProbeError(f'{context} 必验项需要非空且 ID 唯一，当前为 {ids}')
+    for module in spec.needs.modules:
+        if not (PROBES_ROOT / module.path).is_file():
+            raise ProbeError(f'{context} 缺少脚本 {module.path}')
+    for relative in spec.needs.fixtures:
+        if not (DATAPACK_ROOT / relative).is_file():
+            raise ProbeError(f'{context} 缺少夹具 {relative}')
 
 
-CASES = _aggregate()
+def discover() -> dict[str, ProbeSpec]:
+    definitions = {}
+    for path in sorted(CASE_DIR.glob('*_cases.py')):
+        try:
+            module = import_module(f'.{path.stem}', __package__)
+        except (ImportError, NameError, SyntaxError, TypeError, ValueError, ProbeError) as error:
+            raise ProbeError(f'{path.name} 声明加载失败，{error}') from error
+        local = [spec for spec in vars(module).values()
+                 if isinstance(spec, ProbeSpec) and spec.execute.__module__ == module.__name__]
+        if not local:
+            raise ProbeError(f'{path.name} 缺少 @probe 用例，请将共享函数放入场景模块')
+        for spec in local:
+            _validate(spec)
+            if spec.id in definitions:
+                previous = definitions[spec.id]
+                raise ProbeError(f'探针 ID {spec.id} 重复，见 {previous.location} 和 {spec.location}')
+            definitions[spec.id] = spec
+
+    # 显式顺序用于固定套件的执行次序，普通新增用例按 ID 排列。
+    ordered = sorted(definitions.values(), key=lambda spec: (spec.order is None, spec.order, spec.id))
+    return {spec.id: spec for spec in ordered}
+
+
+CASES = discover()
 
 
 def _build_suites() -> dict[str, tuple[str, ...]]:
@@ -57,56 +86,51 @@ def _build_suites() -> dict[str, tuple[str, ...]]:
 SUITES = _build_suites()
 
 
-def validate_catalog():
-    """校验定义中引用的脚本模块与夹具路径确实存在。"""
-    for probe_id, spec in CASES.items():
-        for module in spec.modules:
-            if not (PROBES_ROOT / module.path).is_file():
-                raise ProbeError(f'探针 {probe_id} 声明了不存在的脚本模块: {module.path}')
-        for relative in spec.needs.fixtures:
-            if not (DATAPACK_ROOT / relative).is_file():
-                raise ProbeError(f'探针 {probe_id} 声明了不存在的夹具: {relative}')
-        for suite in spec.suites:
-            if suite not in SUITE_NAMES:
-                raise ProbeError(f'探针 {probe_id} 声明了未知套件: {suite}')
-
-
-validate_catalog()
-
-
 def sessions(selected, languages=('en_us',)):
-    """按 session_key 聚合非 own_world 的共享用例，消除相邻排列导致的重复 JVM 启动。"""
-    grouped = {}
-    order = []
+    """同一启动条件的用例共享会话，独立世界和素材按用例隔离。"""
+    groups = {}
     for name in selected:
         spec = CASES[name]
-        needs = spec.needs
-        key = ('own', name) if needs.own_world or spec.asset else ('shared', needs.session_key())
-        if key not in grouped:
-            grouped[key] = []
-            order.append(key)
-        grouped[key].append(name)
+        isolated = spec.needs.own_world or spec.asset or spec.manual
+        key = name if isolated else spec.needs.session_key()
+        groups.setdefault(key, []).append(name)
 
     plans = []
-    for key in order:
-        names = grouped[key]
+    for names in groups.values():
         first = CASES[names[0]]
-        modules = tuple(dict.fromkeys(
-            module for name in names for module in CASES[name].modules
-        ))
+        modules = dict.fromkeys(module for name in names for module in CASES[name].needs.modules)
+        needs = replace(first.needs, modules=tuple(modules))
         if first.asset:
-            plans.extend(SessionPlan(replace(first.needs, language=language), tuple(names), modules)
-                         for language in languages)
+            plans.extend(SessionPlan(replace(needs, language=language), tuple(names)) for language in languages)
         else:
-            plans.append(SessionPlan(first.needs, tuple(names), modules))
+            plans.append(SessionPlan(needs, tuple(names)))
     return plans
 
 
-def describe_cases():
-    return [
-        dict(id=name, purpose=spec.purpose, surface=spec.surface, manual=spec.manual, asset=spec.asset,
-             suites=[suite for suite, members in SUITES.items() if name in members],
-             checks=[dict(id=check.id, basis=check.basis, source=check.source) for check in spec.required],
-             **spec.needs.describe())
-        for name, spec in CASES.items()
-    ]
+def describe_case(name):
+    spec = CASES[name]
+    return dict(id=name, location=spec.location, purpose=spec.purpose, surface=spec.surface,
+                manual=spec.manual, asset=spec.asset,
+                suites=[suite for suite, members in SUITES.items() if name in members],
+                checks=[dict(id=check.id, basis=check.basis, source=check.source) for check in spec.required],
+                **spec.needs.describe())
+
+
+def script_scopes():
+    """枚举每种可安装的脚本集合，包括单例、套件和专项。"""
+    from loot_injection.run import SESSION_COMMANDS, parse, session_command
+    from loot_injection.scenarios import planned_scenarios
+    from . import benchmarks, inspect_tooltips
+
+    for name, spec in CASES.items():
+        yield f'case:{name}', spec.needs
+    for suite, names in SUITES.items():
+        for plan in sessions(names):
+            yield f'suite:{suite}', plan.needs
+    for name, benchmark in benchmarks.BENCHMARKS.items():
+        yield f'benchmark:{name}', benchmark.needs
+    yield 'inspect-tooltips', inspect_tooltips.NEEDS
+    for name in SESSION_COMMANDS:
+        yield f'loot:{name}', session_command(name).NEEDS
+    for scenario in planned_scenarios(parse(['--plan'])):
+        yield f"loot:{scenario.plan['id']}", scenario.needs

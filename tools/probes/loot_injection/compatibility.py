@@ -7,6 +7,7 @@ from time import monotonic
 from loot_injection.packages import SOURCE, pack_files
 from loot_injection.catalog_readback import BaselineLog, PAGE, collect_pages, expression
 from loot_injection.run import bind_order_expectations, contains
+from loot_injection.scenarios import SCENARIOS, read_scenario
 from probelib.autojs import ProbeError
 from probelib.cases import catalog_generation
 from probelib.execution import NOT_COVERED
@@ -44,7 +45,7 @@ def prepare_compatibility(args, expected):
     expected['draws'] = {}
     expected['drawSamples'] = {}
     for name in expected['include']:
-        fixture = json.loads((SOURCE / f'{name}.json').read_text(encoding='utf-8'))
+        fixture = read_scenario(SCENARIOS[name]).expected
         for key in ('tables', 'draws', 'drawSamples', 'loaderOrderedDraws'):
             if key not in fixture:
                 continue

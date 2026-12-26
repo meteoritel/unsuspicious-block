@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"pack": "ordered-probability", "mods": ["Artifacts", "Curios"]},
   "tables": {
     "minecraft:archaeology/ocean_ruin_cold": {
       "status": "COMPLETE",

@@ -1,4 +1,5 @@
 """Collect journal UI, actual game draws, and restart evidence from one loot graph."""
+from dataclasses import replace
 import argparse
 from collections import Counter
 from itertools import batched
@@ -15,9 +16,9 @@ from loot_injection.observation_fixture import (
 )
 from loot_injection.run import add_session_arguments, expression, session
 from probelib.cases import Case, catalog_generation
-from probelib.definition import ScriptModule
+from probelib.definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from probelib.execution import scenario_result
-from probelib.runtime import LaunchNeeds, WITH_CLIENT, read_artifact, write_json
+from probelib.runtime import read_artifact, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
 from probelib.screenshots import capture_frame
 from probelib.verdicts import wait_for
@@ -27,9 +28,13 @@ TABLES = (PARENT, CHILD, BRUSH)
 GAME_DRAWS = 1024
 DRAW_BATCH = 128
 SEED = 43766
-SCRIPT_MODULES = (
-    ScriptModule('server', 'loot_injection/observation-game.js'),
-    ScriptModule('client', 'loot_injection/observation-client.js'),
+NEEDS = LaunchNeeds(
+    WITH_CLIENT,
+    own_world=True, own_world_reason='在新世界验证开箱与刷扫后的观测记账', loot_fixture=True,
+    modules=(
+        ScriptModule('server', 'loot_injection/observation-game.js'),
+        ScriptModule('client', 'loot_injection/observation-client.js'),
+    ),
 )
 
 
@@ -457,8 +462,7 @@ def main(argv=None):
     parser.add_argument('--mod', type=Path, action='append', default=[])
     parser.add_argument('--language', default='zh_cn')
     args = parser.parse_args(argv)
-    runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language, loot_fixture=True),
-                      'loot-observation', loot_profile='true', modules=SCRIPT_MODULES)
+    runtime = session(args, replace(NEEDS, language=args.language), 'loot-observation', loot_profile='true')
     record = dict(name='loot-observation', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     failure = None

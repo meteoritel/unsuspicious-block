@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"mods": ["Relics", "Curios", "OctoLib", "Architectury"]},
   "tables": {
     "minecraft:chests/ancient_city": {"status": "COMPLETE"}
   },

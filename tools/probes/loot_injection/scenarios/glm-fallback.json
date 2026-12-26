@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"fixture": true, "pack": "glm-fallback", "track": "usb_loot_probe:chests/glm_fallback"},
   "tables": {
     "usb_loot_probe:chests/glm_fallback": {"status": "COMPLETE"}
   },

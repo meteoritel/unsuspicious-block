@@ -12,10 +12,12 @@
 python tools/probes/run.py loot-injection --plan --scenario semantic-matrix
 python tools/probes/run.py loot-injection --plan --scenario deepening --scenario semantic-matrix --scenario negated-ability
 python tools/probes/run.py loot-injection --plan --scenario condition-compat
-python tools/probes/run.py loot-injection --plan --fixture --expect tools/probes/loot_injection/joint-input.json
+python tools/probes/run.py loot-injection --plan --fixture --expect tools/probes/loot_injection/scenarios/joint-input.json
 ```
 
-`--scenario` 按断言文件名去掉扩展名选择场景，自动装配仓内夹具、数据包、收录规则、默认语言和重建选项。`--expect` 使用显式参数。两种入口共用装配与断言。预览中的 `requiredMods` 列出需要自行提供的模组，`missingInputs` 提示缺少的参数。模组清单需自行核对版本与依赖。`evolution-ui` 需要用 `--probability-cache` 指定同输入的热缓存。
+[`scenarios/`](scenarios/) 中的 JSON 以文件名作为场景 ID。[场景格式](scenario.schema.json) 定义顶层观察字段和 `launch` 选项。静态门禁按具名场景的计划展开夹具、表、脚本和依赖。观察面内部的预期字段由对应断言解释。
+
+`--scenario` 使用文件中的 `launch` 装配夹具、数据包、收录规则、默认语言和重建选项。`--expect` 读取观察期望，启动材料使用显式参数。预览中的 `requiredMods` 列出需要自行提供的模组，`missingInputs` 提示缺少的参数。模组清单需自行核对版本与依赖。`evolution-ui` 需要用 `--probability-cache` 指定同输入的热缓存。
 
 实机执行前准备 `build/probes/artifact.json` 和[本地探针配置](../../../docs/guides/probes.md#2-环境准备与快速校验)。以下命令启动双端核对联合概率与 UI。
 
@@ -47,27 +49,7 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 
 ### 断言场景
 
-| 断言文件 | 使用 `--expect` 时的附加输入 | 观察 |
-| --- | --- | --- |
-| `fixture.json` | `--fixture` | 加载期列表变化、opaque fallback、外部 Mixin 共存、活跃顺序与真实抽取 |
-| `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
-| `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
-| `deepening.json` | `--fixture --rebuild-tables` | Schema v6 声明范围、重复具名子表调用、生效集合更新和资源代刷新 |
-| `semantic-matrix.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/semantic-matrix --include-table usb_loot_probe:extra/apple` | 正交复合 Debug 表：同次加载覆盖同签名变体合并（75%）、预算溢出 `Sampled` + 精确对照（100%）+ 未知追加、Schema v6 候选开放范围、`NeedsCondition` 与完成度资格 |
-| `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知修改器隔离、默认天气下的条件替换及真实掉落、未知来源组的首格与下钻 |
-| `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 表范围、缺失工具关闭原生门控、可达的未知列表变换、固定种子真实掉落 |
-| `negated-ability.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/negated-ability` | 对照工具能力正反条件在外层、分支和加权选项的场景收集、目录路径、概率与固定种子掉落。独立上下文子表核对工具未绑定时的证据。`baselineRun` 按代次记录基准重算和缓存查询，传入 `--probability-cache <loot_cache 目录>` 可核对已有缓存 |
-| `glm-fallback.json` | `--fixture --datapack tools/probes/loot_injection/glm-fallback --include-table usb_loot_probe:chests/glm_fallback` | 同一张表的通用解析、数据包条件、抽样和未知。对照真实开箱、批量开奖及笔记首屏 |
-| `relics-frequency.json` | Relics、Curios、OctoLib、Architectury | 远古城市开箱与角色缺席对照。比较目标 ID 聚合命中频率、给定场景下的概率及客户端卡片（不外推逐种子或变体不变） |
-| `probability-cutover.json` | `--fixture`、Archaion 和 AAA Particles | 解锁前状态与请求权限、全精确及空表零抽样、局部抽样、幸运次数分布、真实抽取和客户端卡片 |
-| `artifacts.json` | Artifacts、Curios、`--datapack tools/probes/loot_injection/ordered-probability` | 非空替换、追加、循环引用、关闭饰品掉落后的概率 |
-| `relics-artifacts-ui.json` | Relics、Artifacts、Curios、OctoLib、Architectury、`--language zh_cn` | 埋藏宝藏的参考值、遗物候选与单一物品签名、来源组顺序及下钻，以及停用 Relics 后恢复纯 Artifacts 估算读数 |
-| `direct-items.json` | Nautec、GeckoLib、Curios、Flame Chase Artifacts、`--datapack tools/probes/loot_injection/independent-drops` | 二次条件判定、容器组件、同签名逐件抽签 |
-| `evolution.json` | `--fixture --datapack tools/probes/loot_injection/evolution` | 移除和恢复规则、掉落与解释 |
-| `evolution-binding.json` | `--fixture --datapack tools/probes/loot_injection/evolution-binding` | 绑定与稀疏输入 |
-| `evolution-ui.json` | 同 `evolution.json`，另加 `--probability-cache` | 基准缓存读回及客户端卡片 |
-| `resilience-blackbox.json` | `--fixture` | 黑箱试抽、配置重载、重启与指纹失效 |
-| `condition-compat.json` | `--fixture` | 条件准入、报告导出、覆盖与撤销 |
+按风险选择已有覆盖。常规 GLM、规则推导和真实掉落可从 [semantic-matrix](scenarios/semantic-matrix.json) 入手，跨端笔记与联合分布见 [joint-input](scenarios/joint-input.json)，重载和恢复见 [condition-compat](scenarios/condition-compat.json)。用 `--plan` 获取完整场景清单、启动材料、外部依赖和待观察表。
 
 专项清单的 `fixtureDatapackGlms` 使用数据包自带的 GLM 清单，夹具 JAR 仍加载真实 Codec 和游戏资源，但不再同时启用共享 GLM；默认夹具的加载行为不变。对顺序敏感的专项可以声明 `loaderOrderedRules` 和 `loaderOrderedDraws`：只用 Loader 活跃顺序装配独立声明的精确预期，不重排实际掉落，也不放宽规则成员或掉落数量。
 

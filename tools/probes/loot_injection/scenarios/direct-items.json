@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"pack": "independent-drops", "mods": ["Nautec", "GeckoLib", "Curios", "Flame Chase Artifacts"]},
   "tables": {
     "minecraft:archaeology/ocean_ruin_warm": {
       "rules": [

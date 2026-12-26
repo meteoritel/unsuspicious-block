@@ -5,8 +5,8 @@ import re
 from uuid import uuid4
 
 from .autojs import ProbeError
-from .definition import ProbeSpec
-from .runtime import WITH_CLIENT, LaunchNeeds, digest, write_json
+from .definition import LaunchNeeds, WITH_CLIENT, probe
+from .runtime import digest, write_json
 from .screenshots import verify_png
 from .verdicts import Check, wait_for
 
@@ -48,6 +48,16 @@ def write_manifest(path, manifest):
     temporary.replace(path)
 
 
+EXPORTED_FILES = Check('exported-files', '选中配方的预期输出路径', '写入磁盘的 PNG 文件')
+
+
+@probe(
+    'recipe-card-export', purpose='JEI 配方和 PNG 导出', order=21,
+    surface='gui',
+    required=(EXPORTED_FILES,),
+    needs=LaunchNeeds(WITH_CLIENT, recipe_cards=True),
+    asset=True,
+)
 def export_recipe_cards(case):
     client = case.client
     options = case.runtime.recipe_cards
@@ -72,7 +82,6 @@ def export_recipe_cards(case):
     case.artifact('recipe-card-manifest', 'JEI 配方卡清单', path.relative_to(case.runtime.directory).as_posix())
     case.record['recipeCards'] = cards
 
-    submissions = []
     for card in cards:
         image = output / card['file']
         request = dict(id=card['requestId'], path=str(image), scale=scale, variant=variant, overwrite=False)
@@ -80,10 +89,10 @@ def export_recipe_cards(case):
         write_manifest(path, manifest)
         try:
             try:
-                case.action('client', f'Probe.recipeCardSubmit({selection},{card["index"]},{json.dumps(request)})')
+                with case.step(EXPORTED_FILES):
+                    case.action('client', f'Probe.recipeCardSubmit({selection},{card["index"]},{json.dumps(request)})')
             except ProbeError as error:
                 card['submitDiagnostic'] = str(error)
-            submissions.append(case.last_action)
             status = f'Probe.recipeCardStatus({json.dumps(card["requestId"])})'
             result = wait_for(lambda: client.evaluate(status),
                               lambda value: value['state'] in ('done', 'failed', 'unknown'), timeout=60)
@@ -108,14 +117,5 @@ def export_recipe_cards(case):
         finally:
             write_manifest(path, manifest)
 
-    case.check('exported-files', sorted(image.name for image in output.glob('*.png')),
-               sorted(card['file'] for card in cards), actions=submissions)
-
-
-PROBES = {
-    'recipe-card-export': ProbeSpec(
-        export_recipe_cards, 'gui', 'JEI 配方和 PNG 导出',
-        (Check('exported-files', '选中配方的预期输出路径', '写入磁盘的 PNG 文件'),),
-        LaunchNeeds(WITH_CLIENT, recipe_cards=True), asset=True,
-    ),
-}
+    case.check(EXPORTED_FILES, sorted(image.name for image in output.glob('*.png')),
+               sorted(card['file'] for card in cards))

@@ -23,12 +23,11 @@ from probelib.metrics import Metrics
 from probelib.preparation import PreparationBatch, gradle
 from probelib.execution import finalize_run
 from probelib.runtime import Runtime, digest, read_artifact, validate_mod_jar, write_json
-from probelib.selection import CASES, SUITES, describe_cases, sessions
 from probelib.workspace import resolve_run_directory
 
 
-def case_record(name, *, status='error', **fields):
-    return dict(name=name, surface=CASES[name].surface, status=status, assertions=[], screenshots=[], duration=0,
+def case_record(spec, *, status='error', **fields):
+    return dict(name=spec.id, surface=spec.surface, status=status, assertions=[], screenshots=[], duration=0,
                 **fields)
 
 
@@ -56,9 +55,9 @@ def _control_delta(runtime, before_diag, before_rec):
     return diagnostics, recoveries
 
 
-def run_case(name, runtime):
-    spec = CASES[name]
-    record = case_record(name, session=runtime.directory.name)
+def run_case(spec, runtime):
+    name = spec.id
+    record = case_record(spec, session=runtime.directory.name)
     if spec.asset:
         record['language'] = runtime.needs.language
     started = time.monotonic()
@@ -90,6 +89,8 @@ def run_case(name, runtime):
 
 
 def execute_plan(root, directory, plan, config, arguments, record, recipe_cards, metrics):
+    from probelib.selection import CASES
+
     batch = PreparationBatch(directory / 'prepared') if len(plan) > 1 else None
     artifact = arguments.artifact
     if artifact is None:
@@ -104,13 +105,12 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
         needs, names = session_plan.needs, session_plan.cases
         session_dir = directory / f'{index:02d}'
         session_dir.mkdir()
-        session = dict(name=session_dir.name, selected=names, **needs.describe())
+        session = dict(name=session_dir.name, **session_plan.describe())
         record['sessions'].append(session)
         session_config = config | {'background': False} if CASES[names[0]].manual else config
         runtime = Runtime(root, session_dir, session_config, needs, batch=batch,
                           recipe_cards=recipe_cards if needs.recipe_cards else None,
-                          compatibility_jar=arguments.recipe_card_mekanism if needs.recipe_cards else None,
-                          modules=session_plan.modules)
+                          compatibility_jar=arguments.recipe_card_mekanism if needs.recipe_cards else None)
         try:
             record['phase'] = 'prepare'
             runtime.prepare(artifact)
@@ -121,7 +121,7 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
             record['phase'] = 'cases'
             for name in names:
                 with runtime.metrics.measure('case.' + name):
-                    result = run_case(name, runtime)
+                    result = run_case(CASES[name], runtime)
                 record['cases'].append(result)
                 write_json(directory / 'probe-run.json', record)
                 print(f'{name} [{needs.language}]: {result["status"]}', flush=True)
@@ -186,7 +186,30 @@ def main(argv=None):
         case ['inspect-tooltips']:
             from probelib import inspect_tooltips
             return inspect_tooltips.main(argv[1:])
+    try:
+        from probelib.selection import CASES, SUITES, describe_case, sessions
+    except ProbeError as error:
+        print(f'[probe.catalog] {error}', file=sys.stderr)
+        return 2
+    if argv[:1] == ['new']:
+        from probelib.authoring import create
+        return create(argv[1:])
+    if argv and argv[0] in ('describe', 'lint'):
+        parser = argparse.ArgumentParser(prog=f'run.py {argv[0]}')
+        parser.add_argument('id', choices=CASES)
+        name = parser.parse_args(argv[1:]).id
+        if argv[0] == 'describe':
+            print(json.dumps(describe_case(name), ensure_ascii=False, indent=2))
+            return 0
+        from checks.checkslib.checks import execute
+        from checks.checkslib.probe_contracts import check_case
+        return execute(lambda: check_case(CASES[name]))
+
+    preview = argv[:1] == ['plan']
+    if preview:
+        argv = argv[1:]
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        '离线编写命令 new、describe、lint、plan。'
         '专项命令：env（环境配置）、loot-injection（战利品数据流）、benchmark（性能基准）、inspect-tooltips（Tooltip 巡检）。'
         '运行 run.py <专项命令> --help 查看参数。'
     ))
@@ -213,7 +236,7 @@ def main(argv=None):
     parser.add_argument('--validate', action='store_true', help='只校验输入，不构建或启动')
     arguments = parser.parse_args(argv)
     if arguments.list:
-        print(json.dumps(describe_cases(), ensure_ascii=False, indent=2))
+        print(json.dumps([describe_case(name) for name in CASES], ensure_ascii=False, indent=2))
         return 0
     root = repo_root()
     source = 'explicit' if arguments.only else arguments.suite
@@ -251,6 +274,9 @@ def main(argv=None):
                             recipes=arguments.recipe_card or [], scale=arguments.recipe_card_scale,
                             variant=arguments.recipe_card_variant,
                             sealingPreviews=arguments.recipe_card_sealing_previews)
+    if preview:
+        print(json.dumps([session.describe() for session in plan], ensure_ascii=False, indent=2))
+        return 0
     record = dict(selection=source, selected=selected, sessions=[], cases=[], phase='validate', cleanupErrors=[])
     exit_code = 0
     owns_directory = False
@@ -266,7 +292,7 @@ def main(argv=None):
             arguments.recipe_card_mekanism = validate_mod_jar(arguments.recipe_card_mekanism, 'mekanism')
         if arguments.validate:
             print(json.dumps(dict(selection=source, selected=selected, sessions=[
-                dict(selected=session.cases, **session.needs.describe()) for session in plan
+                session.describe() for session in plan
             ]), ensure_ascii=False, indent=2))
             return 0
         directory.mkdir(parents=True)
@@ -282,7 +308,7 @@ def main(argv=None):
                 exit_code = 2
             for needs, name in planned_cases[len(record['cases']):]:
                 reason = record.get('error') or '前序工具错误，未执行'
-                skipped = case_record(name, status='skipped', message=reason, reason=reason, executed=False)
+                skipped = case_record(CASES[name], status='skipped', message=reason, reason=reason, executed=False)
                 if CASES[name].asset:
                     skipped['language'] = needs.language
                 record['cases'].append(skipped)

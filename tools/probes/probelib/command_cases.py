@@ -3,19 +3,31 @@ import re
 from uuid import uuid4
 
 from .autojs import ProbeError
-from .definition import ProbeSpec
+from .definition import LaunchNeeds, probe
 from .fixtures import CAT_BOND, fixture_files
-from .runtime import LaunchNeeds
 from .verdicts import Check
 
 
-CAT_BOND_FUNCTION = 'data/usb_probe/function/cat_bond_command.mcfunction'
 CAT_BOND_STORAGE = 'usb_probe:cat_bond_command'
 PLAYER_JOINED = re.compile(r'\]: ([A-Za-z0-9_]{1,16}) joined the game$')
 SNBT_FIELD = re.compile(r'([a-zA-Z]+):\s*(?:"([a-zA-Z0-9-]+)"|([a-zA-Z0-9-]+))')
 STORAGE_REPLY = re.compile(rf'\b{CAT_BOND_STORAGE} has the following contents: (.+)$')
 
 
+BOND_COMMAND_RESULT = Check('bond-command-result', '真实玩家羁绊设置 17 后增加 5', '服务端控制台的函数存储读回')
+
+
+@probe(
+    'cat-bond-command', purpose='真实玩家羁绊命令的日志回显', order=22,
+    required=(BOND_COMMAND_RESULT,),
+    needs=LaunchNeeds(
+        fixtures=fixture_files(CAT_BOND),
+        own_world=True,
+        own_world_reason='需真实玩家手动进服并独立采集命令日志',
+        autojs=(),
+    ),
+    manual=True,
+)
 def cat_bond_command(case):
     console = case.runtime.console
     run_id = uuid4().hex
@@ -63,15 +75,4 @@ def cat_bond_command(case):
         return None
 
     actual = console.wait(observe, timeout=15, description='等待羁绊命令返回值')
-    case.check('bond-command-result', actual, 22, actions=(action,), observation=log)
-
-
-PROBES = {
-    'cat-bond-command': ProbeSpec(
-        cat_bond_command, 'server', '真实玩家羁绊命令的日志回显',
-        (Check('bond-command-result', '真实玩家羁绊设置 17 后增加 5', '服务端控制台的函数存储读回'),),
-        LaunchNeeds(fixtures=fixture_files(CAT_BOND), own_world=True,
-                    own_world_reason='需真实玩家手动进服并独立采集命令日志', autojs=()),
-        manual=True,
-    ),
-}
+    case.check(BOND_COMMAND_RESULT, actual, 22, actions=(action,), observation=log)

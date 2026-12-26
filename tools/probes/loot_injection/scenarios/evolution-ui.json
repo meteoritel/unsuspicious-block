@@ -1,4 +1,6 @@
 {
+  "$schema": "../scenario.schema.json",
+  "launch": {"fixture": true, "pack": "evolution", "warm": true},
   "fixtureDatapackGlms": true,
   "tables": {
     "usb_loot_probe:archaeology/evolution_remove": {
