@@ -2,6 +2,12 @@
 
 本项目使用 Java 21、Mojang 官方映射及 Fabric / NeoForge 双平台。开发前先按[开发导航](../dev/README.md)定位代码与契约，任务复杂度分级规则以仓库根目录 `AGENTS.md` 为准。
 
+## 构建环境
+
+安装 JDK 25 和 JDK 21。[Gradle Daemon](../../gradle/gradle-daemon-jvm.properties) 使用 JDK 25 加载构建插件，[Java 工具链](../../buildSrc/src/main/groovy/multiloader-common.gradle) 使用 JDK 21 编译模组并启动开发游戏。IDEA 使用仓库的 Gradle Wrapper，项目 SDK 选择 21。
+
+若 Gradle 未自动发现自定义安装目录，将 `JAVA_HOME25`、`JAVA_HOME21` 分别指向对应 JDK 根目录，重启 IDEA 并重新加载 Gradle 项目。命令行和 IDEA 共用[项目的 JDK 发现设置](../../gradle.properties)。
+
 ## 实现约束
 
 - **编码与结构**：遵循[代码风格规范](style-code.md)，禁止全限定类名，严格执行 `common` 模块的 Loader 隔离与客户端/服务端物理隔离。

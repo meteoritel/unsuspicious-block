@@ -127,12 +127,14 @@ flowchart TD
 
 | 维度 | `common` | `fabric` | `neoforge` |
 |---|---|---|---|
-| Gradle 插件 | `multiloader-common` + `net.neoforged.moddev` | `multiloader-loader` + `fabric-loom` | `multiloader-loader` + `net.neoforged.moddev` |
+| Gradle 插件 | `multiloader-common` + `net.neoforged.moddev` | `multiloader-loader` + `net.fabricmc.fabric-loom-remap` | `multiloader-loader` + `net.neoforged.moddev` |
 | 映射 | ModDev 提供 Mojang + Parchment | Loom layered（Mojang + Parchment） | ModDev 提供 Mojang + Parchment |
 | 访问扩展 | AccessTransformer（`META-INF/accesstransformer.cfg`） | AccessWidener（`unsuspiciousblock.accesswidener`） | AccessTransformer（复用 `common`） |
 | DataGen | — | — | `runData` 任务，输出至 `src/generated/resources` |
 
-> **Gradle 版本约束**：当前 Loom 版本尚未兼容 Gradle 8.14.5，升级至该版本会导致 Fabric `remapJar` 产出空包；调整 Gradle 或 Loom 版本前需先验证 `remapJar` 产物内容。
+[Fabric 构建脚本](../../../fabric/build.gradle)通过 Loom 重映射 Minecraft 1.21.1 的发布包，启用 Mixin 注解处理器生成[共享 refmap](mixin.md)。升级构建工具后，核对 `remapJar` 中的宿主类、资源、Access Widener、refmap 和内嵌 UI Kit。构建 JVM 和模组目标版本分开配置，见[开发流程](../../guides/development.md)。
+
+Fabric API 的开发坐标由 `fabric_version` 固定，发布包的 `depends.fabric-api` 由 `fabric_api_version_range` 单独声明。更新开发依赖时保留已支持的补丁范围，Minecraft 版本由 `depends.minecraft` 独立校验。[构建属性](../../../gradle.properties) · [Fabric 元数据](../../../fabric/src/main/resources/fabric.mod.json)
 
 ### 4.3 Lootr 构建时开关
 

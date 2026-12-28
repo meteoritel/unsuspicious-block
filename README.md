@@ -18,12 +18,12 @@
 | 项目 | 要求 |
 |---|---|
 | Minecraft | `1.21.1` |
-| 基准版本 | `1.6.2` |
-| 加载器 | Fabric Loader `0.17.0+` / NeoForge `21.1.221+` |
+| 基准版本 | `1.6.3` |
+| 加载器 | Fabric Loader `0.17.0+` / NeoForge `21.1.233+` |
 | Java | `21` |
 | 多人游戏 | 客户端与服务端均需安装相同版本 |
 
-- **Fabric**：需额外安装 [Fabric API](https://modrinth.com/mod/fabric-api)。
+- **Fabric** 需安装适用于 Minecraft 1.21.1 的 [Fabric API](https://modrinth.com/mod/fabric-api) 0.116.x。
 - **NeoForge**：无额外必需依赖。
 - **界面依赖库**：模组使用 [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit)，发行版 JAR 已内嵌该库，玩家无需单独下载安装。
 
@@ -38,7 +38,7 @@
 
 ### 从源码构建
 
-需要安装 **JDK 21**。在仓库根目录执行 Gradle 构建命令即可编译全部模块：
+安装 **JDK 25** 运行 Gradle，使用 **JDK 21** 编译模组和启动 Minecraft。若 JDK 安装在自定义目录，请按[开发流程](docs/guides/development.md)配置路径。在仓库根目录构建全部模块。
 
 ```bash
 ./gradlew build

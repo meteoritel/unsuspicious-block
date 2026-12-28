@@ -18,12 +18,12 @@
 | Item | Requirement |
 |---|---|
 | Minecraft | `1.21.1` |
-| Current Baseline | `1.6.2` |
-| Mod Loader | Fabric Loader `0.17.0+` / NeoForge `21.1.221+` |
+| Current Baseline | `1.6.3` |
+| Mod Loader | Fabric Loader `0.17.0+` / NeoForge `21.1.233+` |
 | Java | `21` |
 | Multiplayer | Required on both client and server (matching versions) |
 
-- **Fabric**: Requires [Fabric API](https://modrinth.com/mod/fabric-api).
+- **Fabric** requires [Fabric API](https://modrinth.com/mod/fabric-api) 0.116.x for Minecraft 1.21.1.
 - **NeoForge**: No additional required mods.
 - **UI Library**: Built with [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit). Release JARs bundle the library automatically, so players do not need a separate download.
 
@@ -36,7 +36,7 @@
 
 ### Building from Source
 
-Requires **JDK 21**. Run Gradle from the repository root to build all modules:
+Install **JDK 25** for Gradle and **JDK 21** for compilation and Minecraft. For custom installations, set `JAVA_HOME25` and `JAVA_HOME21` to the respective JDK directories. Run the following command from the repository root to build all modules.
 
 ```bash
 ./gradlew build
