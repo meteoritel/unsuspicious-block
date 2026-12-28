@@ -26,27 +26,26 @@ public final class MenuTrackingSnapshotService {
     private MenuTrackingSnapshotService() {
     }
 
-    /** 单次服务端点击所见的 Lootr 库存及玩家物品；点击完成后即弃用。 */
+    /** 单次服务端点击所见的外部生成库存及玩家物品；点击完成后即弃用。 */
     public record GeneratedInventoryClick(
             List<InventoryBeforeClick> inventories, Map<ResourceLocation, Integer> playerCounts) {
     }
 
-    /** 同一份库存点击前的签名数量。 */
-    public record InventoryBeforeClick(GeneratedLootInventory inventory, Map<String, Integer> counts) {
+    /** 同一份外部库存点击前的签名数量。 */
+    public record InventoryBeforeClick(Container inventory, InventoryLootTracking tracking, Map<String, Integer> counts) {
     }
 
-    /** 只为当前菜单中仍分配给玩家的库存记录来源槽位。 */
+    /** 只为当前菜单中仍分配给玩家的外部库存记录来源槽位。 */
     public static @Nullable GeneratedInventoryClick captureGeneratedInventories(
             ServerPlayer player, Collection<Container> roots, ItemStack carried) {
         List<InventoryBeforeClick> inventories = new ArrayList<>();
+        long gameTime = player.serverLevel().getGameTime();
         for (Container root : roots) {
-            if (!(root instanceof GeneratedLootInventory inventory)
-                    || !inventory.unsuspiciousblock$isCurrentInventory(player)) continue;
-            InventoryLootTracking tracking = inventory.unsuspiciousblock$inventoryLoot();
-            if (tracking.remaining().isEmpty()) continue;
-            tracking.reconcileMenu(inventory, player.serverLevel().getGameTime());
-            var counts = tracking.currentCounts(inventory);
-            if (!counts.isEmpty()) inventories.add(new InventoryBeforeClick(inventory, counts));
+            InventoryLootTracking tracking = InventoryLootTracking.resolve(player, root);
+            if (tracking == null || tracking.remaining().isEmpty()) continue;
+            tracking.reconcileMenu(root, gameTime);
+            var counts = tracking.currentCounts(root);
+            if (!counts.isEmpty()) inventories.add(new InventoryBeforeClick(root, tracking, counts));
         }
         if (inventories.isEmpty()) return null;
         return new GeneratedInventoryClick(inventories, playerCounts(player.getInventory(), carried));
@@ -57,9 +56,9 @@ public final class MenuTrackingSnapshotService {
         var gain = gained(player, carried, click.playerCounts());
         long gameTime = player.serverLevel().getGameTime();
         for (InventoryBeforeClick before : click.inventories()) {
-            GeneratedLootInventory inventory = before.inventory();
-            if (!inventory.unsuspiciousblock$isCurrentInventory(player)) continue;
-            var tracking = inventory.unsuspiciousblock$inventoryLoot();
+            Container inventory = before.inventory();
+            InventoryLootTracking tracking = InventoryLootTracking.resolve(player, inventory);
+            if (tracking == null || tracking != before.tracking()) continue;
             var acquired = take(before.counts(), tracking.currentCounts(inventory), tracking.remaining(), gain);
             if (!acquired.isEmpty()) tracking.acquire(player, acquired);
             tracking.reconcileMenu(inventory, gameTime);
@@ -70,8 +69,9 @@ public final class MenuTrackingSnapshotService {
     public static void reconcileGeneratedInventories(ServerPlayer player, Collection<Container> roots) {
         long gameTime = player.serverLevel().getGameTime();
         for (Container root : roots) {
-            if (root instanceof GeneratedLootInventory inventory && inventory.unsuspiciousblock$isCurrentInventory(player)) {
-                inventory.unsuspiciousblock$inventoryLoot().reconcileMenu(inventory, gameTime);
+            InventoryLootTracking tracking = InventoryLootTracking.resolve(player, root);
+            if (tracking != null) {
+                tracking.reconcileMenu(root, gameTime);
             }
         }
     }

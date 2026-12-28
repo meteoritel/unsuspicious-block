@@ -18,5 +18,5 @@ public sealed interface LootSettlementTarget {
     }
 
     static Deferred brush(PendingJournal pending) { return new Deferred(new PendingTarget.Brush(pending)); }
-    static Deferred container(TrackedContainerLootState container) { return new Deferred(new PendingTarget.Container(container)); }
+    static Deferred container(TrackedContainerLootState container) { return new Deferred(new PendingTarget.TrackedContainer(container)); }
 }

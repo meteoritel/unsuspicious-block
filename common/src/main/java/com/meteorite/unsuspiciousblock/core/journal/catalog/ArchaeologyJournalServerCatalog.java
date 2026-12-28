@@ -267,19 +267,11 @@ public final class ArchaeologyJournalServerCatalog {
 
     private record AttributionTruncationKey(ResourceLocation table, Limit limit) {}
 
-    private record LootrUnavailableKey(ResourceLocation table, String inventoryType) {}
-
     /** 按代次与限制类型去重账本截断告警，防止超限表每次抽取重复刷屏。 */
     public static boolean markAttributionTruncationLogged(long generationId, ResourceLocation table, Limit limit) {
         var generation = currentGeneration();
         return generation == null || generation.generation() != generationId
                 || generation.markDiagnosticLogged(new AttributionTruncationKey(table, limit));
-    }
-
-    /** 按当前目录代次对 Lootr 兼容不可用告警执行 (table, inventoryType) 去重。 */
-    public static boolean markLootrUnavailableLogged(ResourceLocation table, String inventoryType) {
-        var generation = currentGeneration();
-        return generation == null || generation.markDiagnosticLogged(new LootrUnavailableKey(table, inventoryType));
     }
 
     /** 将确定存活的类似物品发布给当前调用的所有场景。 */

@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.achievement.AchievementManager;
 import com.meteorite.unsuspiciousblock.core.achievement.ModAchievements;
 import com.meteorite.unsuspiciousblock.core.block.SealedContents;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
+import com.meteorite.unsuspiciousblock.core.blockentity.SuspiciousBlockTargets;
 import com.meteorite.unsuspiciousblock.core.blockentity.UnsuspiciousBlockEntity;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload;
@@ -234,9 +235,9 @@ public class SuspiciousReaderItem extends Item {
                 for (int dz = -halfExtent; dz <= halfExtent; dz++) {
                     BlockPos pos = cubeCenter.offset(dx, dy, dz);
                     BlockEntity be = level.getBlockEntity(pos);
-                    if (be instanceof BrushableBlockEntityScanState state) {
-                        boolean alreadyScanned = state.unsuspiciousblock$isScanner(player.getUUID());
-                        suspicious.add(new BrushableTarget(be, state, alreadyScanned));
+                    if (SuspiciousBlockTargets.isSuspicious(be)) {
+                        boolean alreadyScanned = SuspiciousBlockTargets.isScannedBy(player, be);
+                        suspicious.add(new BrushableTarget(be, alreadyScanned));
                         if (!alreadyScanned) {
                             cost++;
                         }
@@ -260,15 +261,26 @@ public class SuspiciousReaderItem extends Item {
         BlockPos clickedPos = context.getClickedPos();
 
         // 主手扫描仪 + 副手考古铲：点击已扫描的可疑方块时，让位给副手考古铲取出战利品
-        // 必须在客户端早返回之前判定--客户端须返回 PASS 才会触发原版流程尝试副手；
         if (context.getHand() == InteractionHand.MAIN_HAND
                 && player != null
                 && player.getItemInHand(InteractionHand.OFF_HAND).getItem() == ModItems.ARCHAEOLOGICAL_SHOVEL) {
             BlockEntity be = level.getBlockEntity(clickedPos);
-            if (!(be instanceof UnsuspiciousBlockEntity)
-                    && be instanceof BrushableBlockEntityScanState scanState
-                    && scanState.unsuspiciousblock$isScanner(player.getUUID())) {
-                return InteractionResult.PASS;
+            if (!(be instanceof UnsuspiciousBlockEntity)) {
+                if (be instanceof BrushableBlockEntityScanState scanState
+                        && scanState.unsuspiciousblock$isScanner(player.getUUID())) {
+                    // 原版可疑方块客户端须返回 PASS 才会触发原版流程尝试副手
+                    return InteractionResult.PASS;
+                }
+                if (SuspiciousBlockTargets.isExternal(be)) {
+                    // 外部可疑方块的扫描授权仅保存在服务端，由服务端权威决定本次执行扫描或代副手提取
+                    if (level.isClientSide() || !(player instanceof ServerPlayer serverPlayer)) {
+                        return InteractionResult.CONSUME;
+                    }
+                    if (SuspiciousBlockTargets.isScannedBy(serverPlayer, be)) {
+                        return ArchaeologicalShovelItem.extractFromTarget(
+                                level, clickedPos, serverPlayer, be, InteractionHand.OFF_HAND);
+                    }
+                }
             }
         }
 
@@ -276,17 +288,26 @@ public class SuspiciousReaderItem extends Item {
             return InteractionResult.SUCCESS;
         }
 
-        ItemStack stack = context.getItemInHand();
-        int scanLevel = getScanLevel(stack);
+        return useReaderOn(context, serverPlayer, context.getItemInHand(), context.getHand());
+    }
+
+    /** 在服务端执行指定手所持解析仪的扫描逻辑（含双持时由主手考古铲代副手触发）。 */
+    static InteractionResult useReaderOn(UseOnContext context, ServerPlayer serverPlayer,
+                                         ItemStack readerStack, InteractionHand hand) {
+        if (!(readerStack.getItem() instanceof SuspiciousReaderItem reader)) {
+            return InteractionResult.PASS;
+        }
+        int scanLevel = getScanLevel(readerStack);
         if (scanLevel > 0) {
-            return useRangeScan(context, serverPlayer, scanLevel);
+            return reader.useRangeScan(context, serverPlayer, readerStack, scanLevel, hand);
         }
 
         // ===== 单方块模式（0级）：必须点击可疑方块 =====
-
+        Level level = context.getLevel();
+        BlockPos clickedPos = context.getClickedPos();
         BlockEntity blockEntity = level.getBlockEntity(clickedPos);
-        if (!(blockEntity instanceof BrushableBlockEntityScanState scanState)) {
-            player.sendSystemMessage(
+        if (!SuspiciousBlockTargets.isSuspicious(blockEntity)) {
+            serverPlayer.sendSystemMessage(
                     Component.translatable("item.unsuspiciousblock.suspicious_reader.not_suspicious")
                             .withStyle(style -> style.withColor(0xFF5555))
             );
@@ -294,24 +315,25 @@ public class SuspiciousReaderItem extends Item {
         }
 
         // 单方块模式免费（能量消耗为 0）
-        boolean alreadyScanned = scanState.unsuspiciousblock$isScanner(serverPlayer.getUUID());
-        ScanResult result = scanBrushable(serverPlayer, blockEntity, scanState);
-        logScanResult(clickedPos, result);
+        boolean alreadyScanned = SuspiciousBlockTargets.isScannedBy(serverPlayer, blockEntity);
+        ScanResult result = reader.scanBrushable(serverPlayer, blockEntity);
+        reader.logScanResult(clickedPos, result);
         Services.NETWORK.sendToPlayer(serverPlayer, new SyncReaderScanResultPayload(
-                false, List.of(createScanEntry(clickedPos, result, alreadyScanned)), List.of()));
+                false, List.of(reader.createScanEntry(clickedPos, result, alreadyScanned)), List.of()));
 
         // 播放扫描音效
         level.playSound(null, clickedPos, ModSounds.SUSPICIOUS_READER_SCAN.value(),
                 SoundSource.PLAYERS, 1.0F, 1.0F);
-        player.swing(context.getHand());
+        serverPlayer.swing(hand, true);
         return InteractionResult.SUCCESS;
     }
 
-    private InteractionResult useRangeScan(UseOnContext context, ServerPlayer player, int scanLevel) {
+    private InteractionResult useRangeScan(UseOnContext context, ServerPlayer player,
+                                           ItemStack readerStack, int scanLevel, InteractionHand hand) {
         BlockPos clickedPos = context.getClickedPos();
         BlockPos center = getRangeScanCenter(clickedPos, context.getClickedFace(), scanLevel);
         ScanTargets targets = findScanTargets(player, center, scanLevel);
-        if (!payForRangeScan(context.getItemInHand(), player, targets.cost())) {
+        if (!payForRangeScan(readerStack, player, targets.cost())) {
             return InteractionResult.FAIL;
         }
 
@@ -319,7 +341,7 @@ public class SuspiciousReaderItem extends Item {
         Level level = player.level();
         for (BrushableTarget target : targets.suspicious()) {
             BlockPos pos = target.blockEntity().getBlockPos();
-            ScanResult result = scanBrushable(player, target.blockEntity(), target.state());
+            ScanResult result = scanBrushable(player, target.blockEntity());
             results.add(createScanEntry(pos, result, target.alreadyScanned()));
             logScanResult(pos, result);
         }
@@ -333,7 +355,7 @@ public class SuspiciousReaderItem extends Item {
         }
 
         level.playSound(null, clickedPos, ModSounds.SUSPICIOUS_READER_SCAN.value(), SoundSource.PLAYERS, 1.0F, 1.0F);
-        player.swing(context.getHand());
+        player.swing(hand, true);
         return InteractionResult.SUCCESS;
     }
 
@@ -432,9 +454,8 @@ public class SuspiciousReaderItem extends Item {
                 tag -> tag.putLong(TAG_LAST_CHARGE_ATTEMPT, gameTime));
     }
 
-    private ScanResult scanBrushable(ServerPlayer player, BlockEntity blockEntity,
-                                      BrushableBlockEntityScanState scanState) {
-        ItemStack lootItem = scanState.unsuspiciousblock$scanFor(player);
+    private ScanResult scanBrushable(ServerPlayer player, BlockEntity blockEntity) {
+        ItemStack lootItem = SuspiciousBlockTargets.scanFor(player, blockEntity);
 
         SealedContents.CrafterIdentity crafter = blockEntity instanceof UnsuspiciousBlockEntity sealedBlock
                 ? sealedBlock.getCrafter().orElse(null)
@@ -473,8 +494,7 @@ public class SuspiciousReaderItem extends Item {
                               boolean sealedByPlayer) {
     }
 
-    private record BrushableTarget(BlockEntity blockEntity, BrushableBlockEntityScanState state,
-                                   boolean alreadyScanned) {
+    private record BrushableTarget(BlockEntity blockEntity, boolean alreadyScanned) {
     }
 
     private record ScanTargets(List<BrushableTarget> suspicious, List<BlockPos> lootContainers, int cost) {

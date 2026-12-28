@@ -85,9 +85,9 @@ Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 
 
 ### 4.3 Lootr 战利品追踪
 
-- NeoForge 按 `lootr_neoforge_version_range` 启用整套追踪适配。该属性使用 Maven 左闭右开区间，端点采用包含 Minecraft 前缀的完整 Lootr 版本号。安装区间外的 Lootr 时，基础模组照常加载，启动日志记录联动停用原因。Fabric 默认关闭该联动。 [构建属性](../../../gradle.properties) · [Mixin 接线](mixin.md)
-- NeoForge 使用 Global Loot Modifier 注入考古奖励。启用 Fabric 联动时，Fabric 通过 `META-INF/services` 注册 Lootr Filter。 [Fabric Filter](../../../fabric/src/lootr/java/com/meteorite/unsuspiciousblock/core/plugin/lootr/LootrArchaeologyFilterProvider.java)
-- Lootr 管理玩家或队伍的库存分配，本模组按实际领取者记录考古笔记。扫描仪的授权与具体库存绑定。 [战利品追踪数据流](../internals/journal-tracking.md)
+- NeoForge 按 `lootr_neoforge_version_range` 启用整套追踪适配（Mixin 门禁通过后由 `NeoForgeLootrCompat` 装配公开 API 适配器）。该属性使用 Maven 左闭右开区间，端点采用包含 Minecraft 前缀的完整 Lootr 版本号。安装区间外的 Lootr 时，基础模组照常加载，启动日志记录联动停用原因。Fabric 在 `preLaunch` 检测到 `lootr` 后注册共用 Mixin，并在主初始化阶段装配 `LootrCompat`。 [构建属性](../../../gradle.properties) · [Mixin 接线](mixin.md)
+- NeoForge 使用 Global Loot Modifier 注入考古奖励；Fabric 通过 `META-INF/services` 注册 Lootr Filter 完成考古奖励注入。 [Fabric Filter](../../../fabric/src/lootr/java/com/meteorite/unsuspiciousblock/core/plugin/lootr/LootrArchaeologyFilterProvider.java)
+- Lootr 库存追踪与每玩家可疑方块扫描授权外置保存于本模组自管的主世界 `LootrTrackingSavedData`，通过 Lootr 公开 API（`ILootrInventory`、`ILootrSavedData`、`ILootrBlockEntity`、`IBrushable`、`LootrAPI`）完成菜单归属核验、扫描、提取与 Jade 服务端预览，不写入 Lootr 内部存档或方块实体 NBT；Lootr 装饰陶罐按即时结算归入 `DECORATED_POT`。 [战利品追踪数据流](../internals/journal-tracking.md)
 - 原版埋藏宝藏和村庄武器匠表被同 ID 数据包替换时，Fabric 不追加内置奖励；NeoForge 在 Global Loot Modifier 仍启用时按表 ID 继续追加。数据包作者在 NeoForge 可通过全局修改器列表移除对应规则。
 
 ### 4.4 Trinkets / Curios（饰品栏）

@@ -31,9 +31,9 @@ With **Jade** installed, looking at the following targets shows extra info:
 
 With **Relics** installed, the NeoForge version displays select Relics chest loot and conditions in the Archaeology Journal. By default, item signatures exclude `relics:data` so copies of the same relic with different random attributes share one collection entry.
 
-### Lootr (NeoForge Only)
+### Lootr
 
-- Each player's Archaeology Journal tracks only the loot that player personally collects.
+- Each player's Archaeology Journal tracks only the loot that player personally collects (supports Lootr containers, decorated pots, and suspicious blocks).
 - With Lootr team-shared inventories enabled, teammates share container loot while each player records their own pickups.
 - The Archaeological Shovel extracts from the specific Lootr inventory bound when you scanned the block; scan again if Lootr recreates that inventory.
 

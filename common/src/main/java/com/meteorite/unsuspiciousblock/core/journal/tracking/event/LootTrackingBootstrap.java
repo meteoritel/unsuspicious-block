@@ -72,7 +72,7 @@ public final class LootTrackingBootstrap {
                     var context = event.commit().rootContext();
                     String host = switch (deferred.pending()) {
                         case PendingTarget.Brush ignored -> "brush";
-                        case PendingTarget.Container ignored -> "container";
+                        case PendingTarget.TrackedContainer ignored -> "container";
                         case PendingTarget.Inventory ignored -> null;
                     };
                     if (host != null) {

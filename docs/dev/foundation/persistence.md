@@ -25,6 +25,7 @@
 | 战利品表实机观测 | `LootRuntimeObservationStore` | `<world>/data/unsuspiciousblock/loot_runtime_observations.dat`，按表的规则结构指纹校验，与派生缓存独立 |
 | 客户端静态目录内容缓存 | `CatalogContentCache` v3 | 位于 `<gameDir>/usb_client_data/usb_cache/catalog/`，按未压缩规范正文的 SHA-256 存放 `v3-index-<sha256>.bin` 与 `v3-table-<sha256>.bin` 压缩块及 `lru.txt`，总容量上限 `64 MiB`；坏块或旧版本直接清理并回源 |
 | 客户端笔记 UI 偏好 | NBT v1 | `JournalReadingStateCodec`；无标记 v0 经副本迁移，保留旧偏好与条件偏移键 |
+| Lootr 外置追踪与扫描授权 | `SavedData` NBT v1 | `LootrTrackingSavedData`（主世界 `unsuspiciousblock_lootr_tracking`），携带显式 `schema_version = 1`；按 `(infoUUID, playerUUID)` 存储库存待领取状态与可疑方块扫描授权，未知版本 fail-fast |
 | 淘洗账本、商人生成、结构回溯冷却、实体/方块实体扩展 | 各自现有格式 | 沿用既有序列化器与字段位置；若未来首次变更，以当前无标记格式作为隐式 v0 |
 
 ## 2. 通用迁移底座

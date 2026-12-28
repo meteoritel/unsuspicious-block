@@ -19,8 +19,16 @@ public final class LootrMixinPlugin implements IMixinConfigPlugin {
     private static final String LOOTR_MOD_ID = "lootr";
     private static final String ACTIVATION_RESOURCE = "/unsuspiciousblock.lootr-neoforge.properties";
 
+    private static volatile boolean compatActive;
+
+    /** 返回当前启动会话是否已启用 Lootr 联动（满足模组存在且版本位于允许区间）。 */
+    public static boolean isCompatActive() {
+        return compatActive;
+    }
+
     @Override
     public List<String> getMixins() {
+        compatActive = false;
         var mod = LoadingModList.get().getMods().stream()
                 .filter(candidate -> LOOTR_MOD_ID.equals(candidate.getModId()))
                 .findFirst().orElse(null);
@@ -39,6 +47,7 @@ public final class LootrMixinPlugin implements IMixinConfigPlugin {
                     installedVersion, versionRange);
             return List.of();
         }
+        compatActive = true;
         return List.of(activation.getProperty("mixins").split(","));
     }
 

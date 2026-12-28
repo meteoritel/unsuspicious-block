@@ -5,7 +5,6 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
-import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture.CaptureHandle;
 import com.meteorite.unsuspiciousblock.core.plugin.lootr.LootrTrackingBridge;
 import net.minecraft.resources.ResourceKey;
@@ -21,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 在 Lootr 普通容器的每玩家战利品生成边界接入考古笔记追踪。
+ * 在 Lootr 容器与装饰陶罐的每玩家战利品生成边界接入考古笔记追踪。
  */
 @Mixin(value = DefaultLootFiller.class, remap = false)
 public abstract class DefaultLootFillerMixin {
@@ -33,7 +32,7 @@ public abstract class DefaultLootFillerMixin {
             @Local(argsOnly = true) ILootrInfoProvider provider, @Local(argsOnly = true) Player player,
             @Local(argsOnly = true) ResourceKey<LootTable> tableKey,
             @Share("lootCapture") LocalRef<CaptureHandle> captureRef) {
-        CaptureHandle capture = LootrTrackingBridge.prepare(provider, player, tableKey, LootSourceType.LOOT_CONTAINER);
+        CaptureHandle capture = LootrTrackingBridge.prepareContainer(provider, player, tableKey);
         if (capture == null) {
             original.call(lootTable, container, params, seed);
             return;
@@ -44,10 +43,14 @@ public abstract class DefaultLootFillerMixin {
 
     // Lootr 清理填充状态后再通知笔记订阅者，避免订阅者触发的抽取沿用本次 Filter 上下文。
     @Inject(method = "performFill", at = @At("RETURN"))
-    private static void unsuspiciousblock$commitTracking(CallbackInfo ci,
-            @Local(argsOnly = true) Container container, @Share("lootCapture") LocalRef<CaptureHandle> captureRef) {
+    private static void unsuspiciousblock$commitTracking(
+            CallbackInfo ci,
+            @Local(argsOnly = true) ILootrInfoProvider provider,
+            @Local(argsOnly = true) Player player,
+            @Local(argsOnly = true) Container container,
+            @Share("lootCapture") LocalRef<CaptureHandle> captureRef) {
         try (var capture = captureRef.get()) {
-            LootrTrackingBridge.complete(capture, container);
+            LootrTrackingBridge.completeContainer(capture, provider, player, container);
         }
     }
 }

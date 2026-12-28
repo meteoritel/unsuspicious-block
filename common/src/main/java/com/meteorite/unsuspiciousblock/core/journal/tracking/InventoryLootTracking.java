@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStat
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry.GameTimestamp;
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.MergeAcquisition;
+import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
@@ -22,11 +23,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
-/** 将来源及余量附在实际库存上，个人取得记录由考古笔记持有。 */
+/** 保存外部动态分配库存的来源与待领取余量，个人取得记录由考古笔记持有。 */
 public final class InventoryLootTracking {
     private static final String GENERATION = "unsuspiciousblock_inventory_generation";
+
+    private static volatile @Nullable Resolver externalResolver;
 
     private final Runnable changed;
     private final ContainerLootTracking contents;
@@ -37,12 +41,29 @@ public final class InventoryLootTracking {
         this.contents = new ContainerLootTracking(changed);
     }
 
-    /** 库存来源可在新版扫描授权及正常世界重载之间比较。 */
+    /** 注册外部库存解析器，用于把菜单中的第三方容器映射到对应的外置追踪状态。 */
+    public static void registerResolver(Resolver resolver) {
+        externalResolver = Objects.requireNonNull(resolver, "resolver");
+    }
+
+    /** 解析当前仍分配给指定玩家的外部库存追踪状态；不匹配或无活跃追踪时返回 {@code null}。 */
+    public static @Nullable InventoryLootTracking resolve(ServerPlayer player, Container container) {
+        Resolver resolver = externalResolver;
+        return resolver == null ? null : resolver.resolve(player, container);
+    }
+
+    /** 外部库存解析契约，由第三方联动实现以公开 API 校验库存归属。 */
+    @FunctionalInterface
+    public interface Resolver {
+        @Nullable InventoryLootTracking resolve(ServerPlayer player, Container container);
+    }
+
+    /** 库存生成标识，用于跨重载核对扫描授权与库存一致性。 */
     public @Nullable UUID generation() {
         return generation;
     }
 
-    /** 扫描未收录的战利品也需要识别其原始库存。 */
+    /** 确保当前追踪具备稳定的库存生成标识。 */
     public UUID bindGeneration() {
         if (generation == null) {
             generation = UUID.randomUUID();
@@ -51,17 +72,17 @@ public final class InventoryLootTracking {
         return generation;
     }
 
-    /** 迁入旧扫描的来源时，调用方已核对扫描者、根表和实际槽位。 */
-    public void adoptScannedSource(ResourceLocation table, ExcavationLogEntry source) {
-        contents.pending().stage(source);
-        contents.track(table, source.expectedLoot());
-        generation = source.entryId();
-        changed.run();
+    /** 判断是否已无活跃来源与待领取余量，便于外置存储及时回收条目。 */
+    public boolean isEmpty() {
+        return contents.pending().current() == null && remaining().isEmpty();
     }
 
-    /** 旧方块待定日志仅在库存本身还没有来源时才可迁入。 */
-    public boolean hasSource() {
-        return contents.pending().current() != null;
+    /** 判断普通容器追踪是否已超过有效超时窗口；可疑方块追踪不按菜单超时自动回收。 */
+    public boolean isExpiredContainer(long gameTime, long timeoutTicks) {
+        ExcavationLogEntry source = contents.pending().current();
+        return source != null
+                && source.lootSource() == LootSourceType.LOOT_CONTAINER
+                && gameTime - source.createdGameTime() > timeoutTicks;
     }
 
     /** 保留填入库存的根表物品，以及已按最终库存校正的子表结果。 */
@@ -86,15 +107,18 @@ public final class InventoryLootTracking {
         return contents.remaining();
     }
 
-    /** 菜单校准只缩减余量。过期后仍保留扫描识别所需的库存 ID。 */
+    /** 菜单校准只缩减余量；过期或余量清空后清理来源以便外置存储回收。 */
     public void reconcileMenu(Container inventory, long gameTime) {
         ExcavationLogEntry source = contents.pending().current();
         if (source == null) return;
         long timeout = ServerLootTableConfigManager.effectiveSettings().timeoutTicks();
         if (gameTime - source.createdGameTime() > timeout) {
             contents.clear();
-        } else {
-            contents.reconcile(inventory);
+            return;
+        }
+        contents.reconcile(inventory);
+        if (remaining().isEmpty()) {
+            contents.clear();
         }
     }
 
@@ -115,6 +139,9 @@ public final class InventoryLootTracking {
             recordAcquisition(player, rootTable, source, acquired);
         }
         shares.forEach(contents::consume);
+        if (remaining().isEmpty()) {
+            contents.clear();
+        }
     }
 
     /** 只消费原始库存的待领取余量，并把本次取得量记到领取者名下。 */
@@ -132,6 +159,9 @@ public final class InventoryLootTracking {
         if (actual.isEmpty()) return;
         recordAcquisition(player, rootTable, source, actual);
         actual.forEach(contents::consume);
+        if (remaining().isEmpty()) {
+            contents.clear();
+        }
     }
 
     private void recordAcquisition(ServerPlayer player, ResourceLocation rootTable,
@@ -200,13 +230,13 @@ public final class InventoryLootTracking {
         return result;
     }
 
-    /** 保存到 Lootr 原有的库存 tag，沿用已有物品余量及日志来源字段。 */
+    /** 序列化到本模组外置追踪存储的 NBT 节点。 */
     public void write(CompoundTag tag, HolderLookup.Provider registries) {
         contents.write(tag, registries);
         if (generation != null) tag.putUUID(GENERATION, generation);
     }
 
-    /** 旧库存仍可从待定条目恢复其稳定 ID，旧记录的个人实得量带有原所有者。 */
+    /** 从本模组外置追踪存储的 NBT 节点恢复来源与余量。 */
     public void read(CompoundTag tag, HolderLookup.Provider registries) {
         contents.read(tag, registries);
         ExcavationLogEntry source = contents.pending().current();

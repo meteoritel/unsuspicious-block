@@ -102,8 +102,8 @@ flowchart LR
 - **扫描模式（`V` 键切换）**：`0` 级免费单方块查看内容；`1–3` 级以点击面反向偏移 `scanLevel` 格为中心扫描 `(2*level+1)^3` 立方体并高亮战利品容器，消耗 `等级数 + 新扫描可疑方块数` 点能量（已扫描过的不重复计费）。
 - **充能与浪费保护**：耐久条按绿/黄/红显示电量，范围扫描能量不足时自动消耗背包古代金币充能（`tryRecharge`）；潜行右键空气手动充能时，若已损能量不足 `256`，先提示可能浪费并在 `20` tick 窗口内再次操作才强制确认。
 - **客户端外观**：`ModClientLifecycle` 注册的物品属性根据物品栈选取模型。缺省能量按满能量处理，零能量优先显示熄灯的静态贴图。有能量时，单方块模式亮灯并收起扫描棒，范围模式使用各扫描等级对应的贴图帧间隔。
-- **主副手让位**：主手解析仪、副手考古铲面对**已扫描**的可疑方块时，`useOn` 开头识别并让位给副手取物（客户端须返回 `PASS` 以触发原版副手交互）。
-- **扫描宿主与追踪接线**：`ScanStateHost` 管理扫描身份，`BrushableBlockEntityScanState` 接收实际使用扫描仪或考古铲的玩家。普通可疑方块暂存待定日志，封存方块保存扫描身份和物品，Lootr 按扫描绑定的库存结算。`BlockEntitySync` 负责标脏和同步。 [追踪数据流](../internals/journal-tracking.md)
+- **主副手让位**：主手解析仪、副手考古铲面对**已扫描**的可疑方块时，`useOn` 开头识别并让位给副手取物（原版可疑方块客户端返回 `PASS` 触发副手；外部可疑方块由服务端权威直接委派副手执行）。
+- **扫描宿主与追踪接线**：`SuspiciousBlockTargets` 统一调度原版可疑方块、不可疑封存方块与外部可疑方块适配器。原版与封存方块通过 `ScanStateHost` / `BrushableBlockEntityScanState` 与 `BlockEntitySync` 维护状态；Lootr 可疑方块由 `LootrBrushableCompat` 经公开 API 与外置存储按每玩家维护扫描授权与结算。 [追踪数据流](../internals/journal-tracking.md)
 
 ### 5.2 考古铲 (`ArchaeologicalShovelItem`)
 

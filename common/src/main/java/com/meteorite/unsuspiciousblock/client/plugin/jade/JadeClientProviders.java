@@ -32,6 +32,8 @@ import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.SHIMMER_
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_CRAFTER_NAME;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_FIRING_PROGRESS;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_FIRING_STATE;
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SCANNED_LOOT_ITEM;
+import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SCANNED_LOOT_PRESENT;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SEALED_ITEM;
 import static com.meteorite.unsuspiciousblock.core.plugin.jade.JadeData.TAG_SHIMMER_DEADLINE;
 
@@ -119,12 +121,20 @@ public final class JadeClientProviders {
 
         @Override
         public void appendTooltip(ITooltip tooltip, BlockAccessor accessor, IPluginConfig config) {
-            BlockEntity blockEntity = accessor.getBlockEntity();
-            if (!(blockEntity instanceof BrushableBlockEntityScanState scanState)) {
+            CompoundTag serverData = accessor.getServerData();
+            if (serverData.getBoolean(TAG_SCANNED_LOOT_PRESENT)) {
+                Tag encodedItem = serverData.get(TAG_SCANNED_LOOT_ITEM);
+                ItemStack stack = encodedItem == null
+                        ? ItemStack.EMPTY
+                        : accessor.decodeFromNbt(ItemStack.OPTIONAL_STREAM_CODEC, encodedItem)
+                                .orElse(ItemStack.EMPTY);
+                appendLootTooltip(tooltip, stack);
                 return;
             }
 
-            if (!scanState.unsuspiciousblock$isScanned()) {
+            BlockEntity blockEntity = accessor.getBlockEntity();
+            if (!(blockEntity instanceof BrushableBlockEntityScanState scanState)
+                    || !scanState.unsuspiciousblock$isScanned()) {
                 return;
             }
 
@@ -133,8 +143,10 @@ public final class JadeClientProviders {
                 return;
             }
 
-            ItemStack stack = scanState.unsuspiciousblock$getItem();
+            appendLootTooltip(tooltip, scanState.unsuspiciousblock$getItem());
+        }
 
+        private static void appendLootTooltip(ITooltip tooltip, ItemStack stack) {
             if (stack.isEmpty()) {
                 tooltip.add(
                         Component.translatable("jade.unsuspiciousblock.suspicious_reader.empty")

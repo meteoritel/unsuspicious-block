@@ -31,7 +31,7 @@ None of the following mods are required:
 - **Artifacts**: Allows compatible artifacts stored inside a carried Specimen Box to keep their effects active.
 - On NeoForge, **Mekanism** Energized Smelters and **Create** Encased Fans can fire pottery sherds.
 - **Relics**: Adds a 2% chance to pull Relics items during open-water Mud Dredging; on NeoForge, the journal also tracks select Relics chest loot and merges copies with different random attributes into one entry.
-- **Lootr** (NeoForge only): Tracks Lootr containers and suspicious blocks per player.
+- **Lootr**: Tracks Lootr containers, decorated pots, and suspicious blocks per player.
 
 ## Upgrading or Switching Loaders
 

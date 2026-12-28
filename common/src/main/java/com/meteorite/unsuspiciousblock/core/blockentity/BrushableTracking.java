@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-/** 普通与 Lootr 可疑方块共享的持久状态；临时刷拭上下文归宿主。 */
+/** 原版可疑方块的持久状态；临时刷拭上下文归宿主。 */
 public final class BrushableTracking {
     private static final String PARSED = "unsuspiciousblock_loot_table_parsed";
     private static final String TABLE = "unsuspiciousblock_loot_table_name";

@@ -21,6 +21,8 @@ public final class JadeData {
 
     public static final String TAG_SEALED_ITEM = "SealedItem";
     public static final String TAG_CRAFTER_NAME = "CrafterName";
+    public static final String TAG_SCANNED_LOOT_PRESENT = "ScannedLootPresent";
+    public static final String TAG_SCANNED_LOOT_ITEM = "ScannedLootItem";
 
 
     private JadeData() {

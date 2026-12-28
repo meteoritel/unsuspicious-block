@@ -7,8 +7,6 @@
   "mixins": [
     "DefaultLootFillerMixin",
     "DefaultBrushableLootFillerMixin",
-    "LootrInventoryMixin",
-    "LootrSavedDataMixin",
     "LootrBrushableBlockEntityMixin"
   ],
   "client": [],

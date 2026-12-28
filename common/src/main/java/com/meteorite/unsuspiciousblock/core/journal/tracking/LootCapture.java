@@ -196,7 +196,7 @@ public final class LootCapture {
         public void complete(Map<String, Integer> counts, LootSettlementTarget target) {
             requireOpen();
             if (active != null && active.root()
-                    && target instanceof LootSettlementTarget.Deferred(PendingTarget.Container(var container))) {
+                    && target instanceof LootSettlementTarget.Deferred(PendingTarget.TrackedContainer(var container))) {
                 complete(() -> IntStream.range(0, container.getContainerSize()).mapToObj(container::getItem).iterator(),
                         target);
                 return;

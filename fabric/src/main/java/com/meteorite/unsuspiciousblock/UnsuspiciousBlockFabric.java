@@ -148,6 +148,12 @@ public class UnsuspiciousBlockFabric implements ModInitializer {
                     "com.meteorite.unsuspiciousblock.platform.plugin.trinket.FabricTrinketsIntegration",
                     Runnable.class).run();
         }
+        if (Services.PLATFORM.isModLoaded("lootr")
+                && UnsuspiciousBlockFabric.class.getResource("/unsuspiciousblock.lootr.mixins.json") != null) {
+            OptionalModIntegration.instantiate(
+                    "com.meteorite.unsuspiciousblock.core.plugin.lootr.LootrCompat",
+                    Runnable.class).run();
+        }
 
         // 注册 payload：遍历 ModPayloads 统一清单，避免手写重复
         for (ModPayloads.C2S<?> c2s : ModPayloads.C2S_PAYLOADS) {

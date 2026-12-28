@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.block.UnsuspiciousBlockInteractions;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState.Extraction;
 import com.meteorite.unsuspiciousblock.core.blockentity.PendingJournalHost;
+import com.meteorite.unsuspiciousblock.core.blockentity.SuspiciousBlockTargets;
 import com.meteorite.unsuspiciousblock.core.blockentity.UnsuspiciousBlockEntity;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -121,7 +122,7 @@ public class ArchaeologicalShovelItem extends ShovelItem {
             return false;
         }
         BlockEntity blockEntity = level.getBlockEntity(pos);
-        return blockEntity instanceof BrushableBlockEntityScanState
+        return SuspiciousBlockTargets.isSuspicious(blockEntity)
                 && !(blockEntity instanceof UnsuspiciousBlockEntity);
     }
 
@@ -172,12 +173,12 @@ public class ArchaeologicalShovelItem extends ShovelItem {
         }
 
         // 保护可疑方块本身
-        if (level.getBlockEntity(pos) instanceof BrushableBlockEntityScanState) {
+        if (SuspiciousBlockTargets.isSuspicious(level.getBlockEntity(pos))) {
             return false;
         }
 
         // 保护可疑方块下方的支撑方块（移除后可疑沙 / 砾石会掉落而丢失战利品）
-        if (level.getBlockEntity(pos.above()) instanceof BrushableBlockEntityScanState) {
+        if (SuspiciousBlockTargets.isSuspicious(level.getBlockEntity(pos.above()))) {
             return false;
         }
 
@@ -221,30 +222,42 @@ public class ArchaeologicalShovelItem extends ShovelItem {
         }
 
         // 可疑方块：取出已扫描的战利品
-        if (be instanceof BrushableBlockEntityScanState scanState) {
+        if (SuspiciousBlockTargets.isSuspicious(be)) {
             // 主手考古铲 + 副手扫描仪：若目标方块未被当前玩家扫描，让位给副手扫描仪优先触发
             Player player = context.getPlayer();
-            if (context.getHand() == InteractionHand.MAIN_HAND
+            boolean offhandReader = context.getHand() == InteractionHand.MAIN_HAND
                     && player != null
-                    && player.getItemInHand(InteractionHand.OFF_HAND).getItem() == ModItems.SUSPICIOUS_READER
-                    && !scanState.unsuspiciousblock$isScanner(player.getUUID())) {
-                return InteractionResult.PASS;
+                    && player.getItemInHand(InteractionHand.OFF_HAND).getItem() == ModItems.SUSPICIOUS_READER;
+            if (offhandReader) {
+                if (be instanceof BrushableBlockEntityScanState scanState
+                        && !scanState.unsuspiciousblock$isScanner(player.getUUID())) {
+                    return InteractionResult.PASS;
+                }
+                if (SuspiciousBlockTargets.isExternal(be)) {
+                    if (level.isClientSide() || !(player instanceof ServerPlayer serverPlayer)) {
+                        return InteractionResult.CONSUME;
+                    }
+                    if (!SuspiciousBlockTargets.isScannedBy(serverPlayer, be)) {
+                        return SuspiciousReaderItem.useReaderOn(
+                                context, serverPlayer, player.getItemInHand(InteractionHand.OFF_HAND),
+                                InteractionHand.OFF_HAND);
+                    }
+                }
             }
-            return extractFromSuspicious(context, level, pos, scanState);
+            if (level.isClientSide() || !(player instanceof ServerPlayer serverPlayer)) {
+                return InteractionResult.SUCCESS;
+            }
+            return extractFromTarget(level, pos, serverPlayer, be, context.getHand());
         }
 
         // 非可疑方块：执行原版铲子行为（铲出路径 / 熄灭篝火）
         return super.useOn(context);
     }
 
-    // 从已扫描的可疑方块中取出战利品
-    private InteractionResult extractFromSuspicious(UseOnContext context, Level level, BlockPos pos,
-                                                    BrushableBlockEntityScanState scanState) {
-        if (level.isClientSide() || !(context.getPlayer() instanceof ServerPlayer player)) {
-            return InteractionResult.SUCCESS;
-        }
-
-        if (!scanState.unsuspiciousblock$isScanner(player.getUUID())) {
+    /** 在服务端从已扫描的可疑方块中取出战利品（含双持时由主手扫描仪代副手触发）。 */
+    static InteractionResult extractFromTarget(Level level, BlockPos pos, ServerPlayer player,
+                                               BlockEntity blockEntity, InteractionHand hand) {
+        if (!SuspiciousBlockTargets.isScannedBy(player, blockEntity)) {
             player.sendSystemMessage(
                     Component.translatable("item.unsuspiciousblock.archaeological_shovel.not_scanned")
                             .withStyle(style -> style.withColor(0xFFAA00))
@@ -252,7 +265,7 @@ public class ArchaeologicalShovelItem extends ShovelItem {
             return InteractionResult.FAIL;
         }
 
-        Extraction extraction = scanState.unsuspiciousblock$takeScannedLoot(player);
+        Extraction extraction = SuspiciousBlockTargets.takeScannedLoot(player, blockEntity);
         ItemStack extracted = extraction.stack();
         if (extracted.isEmpty()) {
             player.sendSystemMessage(
@@ -263,7 +276,7 @@ public class ArchaeologicalShovelItem extends ShovelItem {
             return InteractionResult.SUCCESS;
         }
 
-        ResourceLocation lootTableName = scanState.unsuspiciousblock$getLootTableName();
+        ResourceLocation lootTableName = SuspiciousBlockTargets.getLootTableName(blockEntity);
         if (lootTableName != null) {
             LootCapture.recordEncounter(player, lootTableName);
         }
@@ -282,15 +295,15 @@ public class ArchaeologicalShovelItem extends ShovelItem {
         }
 
         extraction.recordDelivery(delivered);
-        if (lootTableName != null && scanState instanceof PendingJournalHost pendingHost) {
+        if (lootTableName != null && blockEntity instanceof PendingJournalHost pendingHost) {
             long gameTime = level.getGameTime();
             long dayTime = level.getDayTime();
             pendingHost.unsuspiciousblock$pendingJournal().mergeBrushLoot(
                     player, lootTableName, lootOrigin, delivered.getCount(), gameTime, dayTime);
         }
 
-        scanState.unsuspiciousblock$clearScanned();
-        player.swing(context.getHand());
+        SuspiciousBlockTargets.clearScanned(player, blockEntity);
+        player.swing(hand, true);
         Constants.LOG.debug(Constants.LOG_TAG + "Retrieved {}: {} x{}",
                 pos, delivered.getHoverName().getString(), delivered.getCount());
         return InteractionResult.SUCCESS;

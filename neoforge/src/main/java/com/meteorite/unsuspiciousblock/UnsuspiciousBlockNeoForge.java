@@ -318,6 +318,12 @@ public class UnsuspiciousBlockNeoForge {
                         "com.meteorite.unsuspiciousblock.platform.plugin.artifacts.ArtifactsLootConditionIntegration",
                         Runnable.class).run();
             }
+            if (Services.PLATFORM.isModLoaded("lootr")
+                    && UnsuspiciousBlockNeoForge.class.getResource("/unsuspiciousblock.lootr-neoforge.properties") != null) {
+                OptionalModIntegration.instantiate(
+                        "com.meteorite.unsuspiciousblock.platform.plugin.lootr.NeoForgeLootrCompat",
+                        Runnable.class).run();
+            }
         });
     }
 
