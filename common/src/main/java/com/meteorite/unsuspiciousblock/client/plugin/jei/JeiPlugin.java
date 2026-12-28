@@ -1,9 +1,9 @@
 package com.meteorite.unsuspiciousblock.client.plugin.jei;
 
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.client.ui.screen.PotteryWheelScreen;
-import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
 import com.meteorite.unsuspiciousblock.client.state.ArchaeologyJournalKeyHandler;
+import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
+import com.meteorite.unsuspiciousblock.client.ui.screen.PotteryWheelScreen;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.recipe.UnsuspiciousCreationRecipe;
 import mezz.jei.api.IModPlugin;
@@ -15,14 +15,7 @@ import mezz.jei.api.ingredients.subtypes.ISubtypeInterpreter;
 import mezz.jei.api.ingredients.subtypes.UidContext;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.category.extensions.vanilla.crafting.ICraftingCategoryExtension;
-import mezz.jei.api.registration.IExtraIngredientRegistration;
-import mezz.jei.api.registration.IGuiHandlerRegistration;
-import mezz.jei.api.registration.IRecipeCatalystRegistration;
-import mezz.jei.api.registration.IRecipeCategoryRegistration;
-import mezz.jei.api.registration.IRecipeRegistration;
-import mezz.jei.api.registration.ISubtypeRegistration;
-import mezz.jei.api.registration.IVanillaCategoryExtensionRegistration;
-import mezz.jei.api.runtime.IClickableIngredient;
+import mezz.jei.api.registration.*;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -36,7 +29,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Optional;
 
-/** JEI 联动入口，注册合成扩展、陶轮台和世界内陶罐烧制指引。 */
+/**
+ * JEI 联动入口，注册合成扩展、陶轮台和世界内陶罐烧制指引。
+ */
 @mezz.jei.api.JeiPlugin
 public class JeiPlugin implements IModPlugin {
     private static final ResourceLocation PLUGIN_UID =
@@ -103,8 +98,7 @@ public class JeiPlugin implements IModPlugin {
         PotteryWheelJeiGuiHandler potteryWheel = new PotteryWheelJeiGuiHandler();
         registration.addGuiScreenHandler(PotteryWheelScreen.class, potteryWheel);
         registration.addGuiContainerHandler(PotteryWheelScreen.class, potteryWheel);
-        registration.addGlobalGuiHandler(new JournalJeiGuiHandler(
-                registration.getJeiHelpers().getIngredientManager()));
+        registration.addGlobalGuiHandler(new JournalJeiGuiHandler());
         registration.addGuiScreenHandler(ArchaeologyJournalScreen.class, screen -> {
             // JEI 可能在 Screen.init 完成前查询属性，此时 Screen 的宽高仍为 0。
             int windowWidth = Minecraft.getInstance().getWindow().getGuiScaledWidth();
@@ -166,7 +160,7 @@ public class JeiPlugin implements IModPlugin {
             }
             return jeiRuntime.getScreenHelper()
                     .getClickableIngredientUnderMouse(screen, mouseX, mouseY)
-                    .map(IClickableIngredient::getIngredient)
+                    .map(clickable -> clickable.getTypedIngredient().getIngredient())
                     .filter(ItemStack.class::isInstance)
                     .map(ItemStack.class::cast)
                     .findFirst();
@@ -178,7 +172,9 @@ public class JeiPlugin implements IModPlugin {
         ArchaeologyJournalKeyHandler.clearHoveredItemProvider();
     }
 
-    /** 为不可疑方块特殊配方提供原版工作台布局。 */
+    /**
+     * 为不可疑方块特殊配方提供原版工作台布局。
+     */
     private static final class UnsuspiciousCreationCategoryExtension
             implements ICraftingCategoryExtension<UnsuspiciousCreationRecipe> {
         @Override

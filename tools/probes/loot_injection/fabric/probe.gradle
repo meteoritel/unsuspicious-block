@@ -20,9 +20,9 @@ gradle.projectsEvaluated {
         classpath output
         systemProperty 'usb.loot.profile', 'true'
         systemProperty 'usb.probe.directory', run.absolutePath
-        internalRunDir.set(host.relativePath(run))
+        internalRunDir.set(run)
         doFirst {
-            if (host.file(internalRunDir.get()).canonicalFile != run) throw new GradleException('Fabric probe working directory mismatch')
+            if (internalRunDir.get().asFile.canonicalFile != run) throw new GradleException('Fabric probe working directory mismatch')
         }
     }
 }

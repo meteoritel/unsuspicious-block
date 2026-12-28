@@ -3,11 +3,11 @@ import groovy.json.JsonSlurper
 
 plugins {
     id 'multiloader-loader'
-    id 'fabric-loom'
+    id 'net.fabricmc.fabric-loom-remap'
 }
 
 configurations {
-    // Lootr 使用比本项目更新的 Loom 构建，交由 Fabric Loader 在开发运行时完成 remap。
+    // Lootr 的 Fabric 发布包由 Fabric Loader 在开发运行时重映射。
     lootrFabricRuntime {
         canBeConsumed = false
         canBeResolved = true
@@ -41,12 +41,17 @@ dependencies {
     }
     modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+    // Loom 重映射 Cardinal Components 源码时需要解析 DataFixerUpper 的 Nullable 注解。
+    modCompileOnly 'com.google.code.findbugs:jsr305:3.0.2'
     modCompileOnly "maven.modrinth:jade:15.10.5+fabric"
     modRuntimeOnly "maven.modrinth:jade:15.10.5+fabric"
 
     // JEI：API 仅用于编译，完整模组只在开发运行环境中加载
     modCompileOnly "mezz.jei:jei-${minecraft_version}-fabric-api:${jei_version}"
-    modRuntimeOnly "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+    modRuntimeOnly("mezz.jei:jei-${minecraft_version}-fabric:${jei_version}") {
+        // Fabric 完整包已含 JEI 自身模块，保留其他组的运行依赖。
+        exclude group: 'mezz.jei'
+    }
 
     // Trinkets：可选联动，仅编译期引用 API，运行时由玩家自行安装
     modCompileOnly "dev.emi:trinkets:${trinkets_version}"
@@ -74,24 +79,25 @@ loom {
         accessWidenerPath.set(aw)
     }
     mixin {
+        useLegacyMixinAp.set(true)
         defaultRefmapName.set("${mod_id}.refmap.json")
     }
     runs {
         client {
             client()
-            setConfigName('Fabric Client')
-            ideConfigGenerated(true)
-            runDir('runs/client')
+            displayName.set('Fabric Client')
+            generateRunConfig.set(true)
+            runDirectory.set(layout.projectDirectory.dir('runs/client'))
             // 为 IDEA / Gradle 开发客户端开启战利品调试模式，考古笔记出现「开发者调试」分类。
-            vmArg '-Dusb.loot.debug=true'
+            jvmArguments.add('-Dusb.loot.debug=true')
             // 固定开发环境玩家身份，避免每次启动 UUID 随机导致玩家数据/调试状态丢失
-            programArgs.addAll('--username', 'Dev', '--uuid', '12345678-1234-1234-1234-123456789abc')
+            programArguments.addAll('--username', 'Dev', '--uuid', '12345678-1234-1234-1234-123456789abc')
         }
         server {
             server()
-            setConfigName('Fabric Server')
-            ideConfigGenerated(true)
-            runDir('runs/server')
+            displayName.set('Fabric Server')
+            generateRunConfig.set(true)
+            runDirectory.set(layout.projectDirectory.dir('runs/server'))
         }
     }
 }
@@ -111,6 +117,7 @@ if (lootrCompatEnabled) {
 processResources {
     def fabricMetadata = modMetadata + [
             fabric_loader_version: fabric_loader_version,
+            fabric_api_version_range: fabric_api_version_range,
             java_version: java_version,
             lootr_mod_version: lootrModVersion
     ]

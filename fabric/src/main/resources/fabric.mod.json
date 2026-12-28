@@ -52,7 +52,7 @@
   "depends": {
     "meteos_ui_kit": "${meteos_ui_kit_version}",
     "fabricloader": ">=${fabric_loader_version}",
-    "fabric-api": "*",
+    "fabric-api": "${fabric_api_version_range}",
     "fabric-data-attachment-api-v1": ">=1.4.3",
     "minecraft": "${minecraft_version}",
     "java": ">=${java_version}"

@@ -1,4 +1,4 @@
-plugins { id 'net.neoforged.moddev' version '2.0.49-beta' }
+plugins { id 'net.neoforged.moddev' version '2.0.152' }
 
 def host = new Properties()
 file('../../../../gradle.properties').withInputStream { host.load(it) }
