@@ -1,6 +1,6 @@
 # Compatibility and Settings
 
-This page covers optional mod integrations, default keybindings, and configurable settings in Unsuspicious Block `1.6.1`.
+This page lists optional integrations, default keybindings, and configuration files for Unsuspicious Block `1.6.4`.
 
 ## Optional Mod Integrations
 
@@ -13,7 +13,7 @@ This page covers optional mod integrations, default keybindings, and configurabl
 
 With **Jade** installed, looking at the following targets shows extra info:
 
-- **Suspicious Blocks**: Displays the loot inside blocks you have already scanned with the Suspicious Reader (unscanned blocks stay hidden).
+- **Suspicious blocks**: Jade shows the loot you scanned with the Suspicious Reader. For Lootr suspicious blocks, the server must also have Jade installed.
 - **Unsuspicious Blocks**: Displays the sealed item and which player sealed it.
 - **Unfired Decorated Pots** show firing progress, missing heat, or cooling from rain or water when the server also has Jade installed.
 - **Panning Spots**: Displays whether the spot is temporary or permanent and its remaining uses; if Jade is also installed on the server, shows the despawn timer (temporary) or next refill timer (permanent).
@@ -29,13 +29,18 @@ With **Jade** installed, looking at the following targets shows extra info:
 
 ### Relics
 
-With **Relics** installed, the NeoForge version displays select Relics chest loot and conditions in the Archaeology Journal. By default, item signatures exclude `relics:data` so copies of the same relic with different random attributes share one collection entry.
+With **Relics** installed on NeoForge, the Archaeology Journal shows relic drops from supported chests and the conditions for finding them. By default, copies of the same relic with different random attributes share one collection entry.
 
 ### Lootr
 
-- Each player's Archaeology Journal tracks only the loot that player personally collects (supports Lootr containers, decorated pots, and suspicious blocks).
-- With Lootr team-shared inventories enabled, teammates share container loot while each player records their own pickups.
-- The Archaeological Shovel extracts from the specific Lootr inventory bound when you scanned the block; scan again if Lootr recreates that inventory.
+- **Fabric**: The integration activates when Fabric detects Lootr. Version `1.11.37.121` or later is recommended.
+- **NeoForge**: The integration requires Lootr `1.21.1-1.11.37.121` (inclusive) to `1.21.1-1.11.38.129` (exclusive). Outside that range, Unsuspicious Block still loads and the startup log explains why the integration is disabled.
+
+**How the journal credits loot**
+
+- **Loot containers**: Even when teammates share an inventory, the [Archaeology Journal](en-Archaeology-Journal) credits you only for the items you take. While tracking is active, taking items from the same batch in several trips updates one log entry and keeps your notes.
+- **Decorated pots**: The journal records loot under **Pots** as soon as it generates, before you pick it up.
+- **Suspicious blocks**: Each player must scan the block personally. The Archaeological Shovel can only extract loot from the inventory you scanned. Scan again if Lootr regenerates the loot or the loot table changes.
 
 ## Default Keybindings
 
@@ -59,7 +64,8 @@ Stored per world in `<world>/serverconfig/unsuspiciousblock-loot-tracking.json` 
   - Enable/disable built-in rules, add prefix or exact table selectors, or exclude specific root tables
   - Log limit per table: default `512` (range `64–4096`)
   - Container tracking timeout: default `6000` ticks (5 minutes; range `600–60000`)
-  - Signature-excluded components (defaults to `relics:data`)
+  - Item components ignored for collection progress (includes `relics:data` by default)
+  - Black-box sampling (on by default): The journal estimates drop rates for unresolved modded loot rules when you open an affected table. To skip a source, enter one mod namespace or full modifier ID per line in the blacklist.
 - You can also edit the JSON file directly and run `/reload` in-game.
 
 ### 2. Supplemental Table Names

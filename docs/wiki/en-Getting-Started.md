@@ -18,7 +18,7 @@ As you explore, keep an eye out for two key resources:
 - **Ancient Coin**: Trail Ruins common pool (5%), river panning, digging sand/gravel with the Archaeological Shovel (0.3%), or Fossil Hunter bonus drops.
 - **Lost Page**: Trail Ruins rare pool (8%), river panning, or Fossil Hunter bonus drops.
 
-Every brushed block, opened loot chest, catch, or pan unlocks entries and records coordinates in your Archaeology Journal.
+After collecting your first find, press `C` and select the latest record on the home page to see its coordinates. When exploring a loot chest, take the items you want: opening it can reveal an item, but only the amount you take counts toward your total.
 
 ## 3. Craft Your Two Main Tools
 
@@ -33,8 +33,8 @@ Craft the [Suspicious Reader](en-Reader-and-Shovel) from **2 Ancient Coins, 1 gl
 ## 4. Scan First, Extract Instantly
 
 1. **Single-Block Scan (free)**: Right-click a suspicious block in default mode to inspect its loot on your HUD without spending energy.
-2. **Direct Extraction**: Right-click a block you have scanned using the **Archaeological Shovel** to take the item immediately. If you hold the Reader in your main hand and the Shovel in your off-hand, the first right-click scans and the second extracts automatically.
-3. **Ranged Scan**: Press `V` to switch scan range (`3×3×3`, `5×5×5`, `7×7×7`) and highlight nearby suspicious blocks and unopened loot containers. Press `H` to toggle the scan HUD panels.
+2. **Direct Extraction**: Use the Archaeological Shovel to right-click a suspicious block you scanned. You can also hold one tool in each hand, in either order. Right-click an unscanned block once to scan it and again to extract the loot.
+3. **Ranged Scan**: Press `V` to select a range (`3×3×3`, `5×5×5`, or `7×7×7`), then right-click a block to highlight nearby suspicious blocks and unopened loot containers. Press `H` to toggle the scan HUD panels.
 4. **Recharging**: Ranged scans spend energy and automatically consume Ancient Coins from your inventory when low; you can also sneak + right-click air to recharge manually (256 energy per coin).
 
 ## 5. Forge Enchanted Books from Lost Pages
@@ -44,6 +44,7 @@ Place **3 Pitcher Plants** in a row on a crafting table to make **3 Base Pages**
 ## 6. Other Useful Mechanics
 
 - **Penalty-Free Anvil Repair**: Use an Ancient Coin in an anvil to restore **25% of any item's maximum durability** without increasing prior-work penalty, or trade 1 coin for 5 emeralds with Wandering Traders.
-- **Duplicate Pottery Sherds**: Place an existing sherd, clay, and a water bottle into the [Pottery Wheel](en-Pottery-Wheel) to mold unfired copies without consuming the original sherd.
+- **Copy Sherds and Fire Pots**: Use clay and a water bottle at the [Pottery Wheel](en-Pottery-Wheel) to copy a sherd without consuming the original. Smelt unfired sherds in a furnace. Place an unfired pot directly above a lit campfire and keep it dry and heated for **30 seconds**.
 - **Carry Utilities in a Specimen Box**: Find a [Specimen Box](en-Specimen-Box) in village weaponsmith chests to store your [Eye of Cat](en-Eye-of-Cat), Archaeology Journal, or Totems of Undying while keeping their effects active.
-- **Grow Repellent Plants & Brew Spirit Cat Potions**: Find [Purrmint](en-Purrmint) seeds from Sniffer digging (50% chance) to keep Creepers and Phantoms away from your base; shear mature crops on farmland for sprigs to craft purple dye, or brew mature plants with an Awkward Potion to make **Potions of the Spirit Cat** for fall protection and silent movement. You can also turn Torchflowers into [Spark Dust and Rewind Dust](en-Spark-and-Rewind-Dust) to regenerate looted structures in place.
+- **Grow Purrmint**: Sniffers have a 50% chance to dig up [Purrmint](en-Purrmint) seeds. Mature plants repel creepers and phantoms and can be brewed with an Awkward Potion to make a Potion of the Spirit Cat. Leave a dry, level space beside a mature or potted plant for visiting cats to nap. Feed a wild cat resting there one raw cod or raw salmon to tame it.
+- **Revisit Ruins**: Use Torchflowers to make [Spark Dust and Rewind Dust](en-Spark-and-Rewind-Dust). Rewind Dust regenerates a structure in place, **overwriting player builds inside its bounds**.

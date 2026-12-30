@@ -1,6 +1,6 @@
 # Suspicious Reader & Archaeological Shovel
 
-These two tools pair together for a "scan first, excavate fast" workflow. When held across your main hand and off-hand, unscanned blocks are scanned by the Reader first, while already-scanned blocks are extracted by the Shovel first.
+Use the Suspicious Reader to preview the loot, then extract it with the Archaeological Shovel. For a chance to double the drop with [Precision Excavation](en-Lost-Pages-and-Enchantments), use a brush with that enchantment instead.
 
 ## Suspicious Reader
 
@@ -61,10 +61,10 @@ Craft the Archaeological Shovel with **3 iron ingots, 1 copper ingot, and 1 stic
 
 ### Direct Extraction
 
-Right-click a suspicious block that **you** have scanned to extract its loot immediately without waiting for brushing, finalizing its journal unlock and log entry.
+After scanning a suspicious block yourself, right-click it with the Archaeological Shovel. The loot goes straight into your inventory. Anything that does not fit drops above the block.
 
-- Unscanned blocks, blocks scanned by another player, or empty blocks cannot be extracted.
-- With the Reader in one hand and the Shovel in the other, right-clicking an unscanned block scans it first, and a second right-click extracts the loot.
+- **Dual wielding**: Hold the Reader in one hand and the Shovel in the other, in either order. Right-click an unscanned block once to inspect it and again to extract the loot. This works on vanilla and [Lootr](en-Compatibility-and-Settings#lootr) suspicious blocks.
+- **Multiplayer**: Vanilla suspicious blocks remember only the last player to scan them. Lootr saves scans separately for each player. Scan again after the loot refreshes.
 
 ### Vein Digging and Safe Mining
 
@@ -77,5 +77,5 @@ Right-click a suspicious block that **you** have scanned to extract its loot imm
 Mining sand, red sand, or gravel with the Archaeological Shovel has a **0.3%** chance to drop an extra Ancient Coin. Ancient Coins can be used to:
 
 - Recharge the Suspicious Reader (256 energy per coin)
-- Repair any damageable item on an anvil for **25% of its max durability** with no prior-work penalty
+- Repair any damageable item on an anvil for **25% of its max durability** without increasing its existing prior-work penalty
 - Trade with Wandering Traders (1 Ancient Coin for 5 emeralds)

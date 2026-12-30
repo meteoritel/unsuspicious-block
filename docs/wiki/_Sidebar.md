@@ -7,7 +7,7 @@
 - [Installation](en-Installation)
 - [Getting Started](en-Getting-Started)
 - [Archaeology Journal](en-Archaeology-Journal)
-- [Suspicious Reader & Archaeology Shovel](en-Reader-and-Shovel)
+- [Suspicious Reader & Archaeological Shovel](en-Reader-and-Shovel)
 - [Lost Pages and Enchantments](en-Lost-Pages-and-Enchantments)
 - [Fishing and Panning](en-Fishing-and-Panning)
 - [Eye of Cat](en-Eye-of-Cat)

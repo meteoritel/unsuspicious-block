@@ -6,27 +6,27 @@
 
 ## Select Language / 选择语言
 
-- [English (en)](en-Home)
-- [简体中文 (zh)](zh-Home)
+- [English](en-Home) · [Installation](en-Installation) · [Getting Started](en-Getting-Started) · [Lootr](en-Compatibility-and-Settings#lootr)
+- [简体中文](zh-Home) · [安装与升级](zh-Installation) · [快速上手](zh-Getting-Started) · [Lootr 联动](zh-Compatibility-and-Settings#lootr)
 
 ---
 
 ## What This Mod Adds / 模组内容概览
 
-Unsuspicious Block expands Minecraft archaeology with tools to locate and excavate suspicious blocks, a journal to track loot tables and simulate drop odds, river and Nether panning, pottery duplication, protective Purrmint plants and Spirit Cat potions, and Rewind Dust for regenerating world structures.
+Scan suspicious blocks, extract their loot, and use the Archaeology Journal to compare drop chances and revisit past finds. Pan rivers and Nether lava, copy pottery sherds, fire decorated pots over a heat source, or grow Purrmint to attract visiting cats and repel creepers and phantoms. Rewind Dust regenerates structures in place.
 
-Unsuspicious Block 围绕 Minecraft 考古扩展了全套探索与收集玩法：可疑解析仪与考古铲帮助你扫描并快速发掘战利品，考古笔记负责整理掉落表、模拟不同条件下的掉落概率与探索日志；此外还提供河流与下界淘洗、纹饰陶轮台复制、可酿造灵猫药水的咕噜荆芥，以及用于原位重生成结构的回溯粉。
+扫描可疑方块、取出战利品，再用考古笔记比较掉率、查找上次发掘的坐标。你还可以在河流与下界熔岩中淘洗，复制陶片，在热源上方烧制纹饰陶罐，或种下咕噜荆芥吸引猫咪、驱避苦力怕与幻翼。回溯粉能让遗迹在原址重新生成。
 
 ## Supported Environments / 支持环境
 
 | Item / 项目 | Support / 支持情况 |
 |---|---|
 | Minecraft | 1.21.1 |
-| Mod Version / 模组版本 | 1.6.1 |
+| Development version / 开发版本 | `1.6.4` |
 | Fabric | Fabric Loader 0.17.0+, Fabric API 0.116.x |
 | NeoForge | NeoForge 21.1.233+ |
 | Java | 21 |
-| Multiplayer / 多人游戏 | Required on both client and server / 客户端与服务端都需要安装 |
+| Multiplayer / 多人游戏 | Matching client and server versions / 客户端与服务端须安装相同版本 |
 | License / 许可协议 | MIT (Code) · CC BY 4.0 (Original Textures) / MIT（代码）· CC BY 4.0（原创纹理） |
 
 ## Links / 相关链接

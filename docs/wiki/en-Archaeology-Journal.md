@@ -1,6 +1,6 @@
 # Archaeology Journal
 
-The Archaeology Journal tracks what loot you have found and helps you figure out where undiscovered or conditional items come from, what conditions they require, and how likely they are to drop.
+The Archaeology Journal records where you found loot and how much you collected. Select a tracked loot table to compare drop chances across locations, equipment, and luck values.
 
 ## Crafting and Opening
 
@@ -97,7 +97,7 @@ Click the expand icon in the top-right corner of the **Scenario** tab to open th
 
 ![Excavation log detail view showing coordinates, loot, and actions](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-log-en_us.png)
 
-The **Log** tab records every completed discovery, including items and counts, coordinates, dimension, biome, structure, timestamp, and exact source.
+Select an entry on the **Log** tab to view items and counts, coordinates, dimension, biome, structure, timestamp, and exact source.
 
 - Group logs by time range, dimension, biome or note status. If loading fails, select **Retry loading log**.
 - Open a log entry to write a note (up to 500 UTF-16 units) or copy a `/tp` command back to the site.
@@ -106,17 +106,15 @@ The **Log** tab records every completed discovery, including items and counts, c
 
 ## What Unlocks Entries and Progress?
 
-The following actions unlock catalog entries and create logs:
+The journal tracks loot tables included in your world’s catalog. **Discovering an item** and **collecting it** can happen at different times.
 
-- Brushing suspicious blocks (or extracting scanned loot with the [Archaeological Shovel](en-Reader-and-Shovel))
-- Breaking loot-bearing decorated pots
-- Catching fishing loot
-- Opening loot containers (including chest minecarts and other storage entities)
-- [Panning](en-Fishing-and-Panning) or mining natural bone blocks with [Fossil Hunter](en-Lost-Pages-and-Enchantments)
+- **Suspicious blocks**: Scanning with the [Suspicious Reader](en-Reader-and-Shovel) can reveal an item. Your collected total increases when you brush the item out or extract it with the Archaeological Shovel.
+- **Loot containers**: Opening a chest or chest minecart can reveal items. Only the amount you take counts toward your total. If the chest generates 5 emeralds and you take 2, the journal credits you with 2.
+- **Other sources**: Loot from decorated pots, fishing, [panning](en-Fishing-and-Panning), and mining natural bone blocks with [Fossil Hunter](en-Lost-Pages-and-Enchantments) counts as soon as it generates.
 
-> Scanning with the [Suspicious Reader](en-Reader-and-Shovel) previews a block's contents, but progress and logs only finalize when you actually collect the loot.
+Lootr credits each player separately, even when teammates share a container. See [Lootr integration](en-Compatibility-and-Settings#lootr) for what happens when you take loot in stages or an inventory refreshes.
 
-Unlocking every static/integration item in a table reaches 100% completion and grants a one-time reward of **1 Ancient Coin**.
+Unlock every item that counts toward completion in a table and its subtables to reach 100% and earn **1 Ancient Coin**. Each table pays out once.
 
 ## Managing Loot Tables and World Rules
 

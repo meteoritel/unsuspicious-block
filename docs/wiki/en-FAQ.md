@@ -14,12 +14,18 @@ This is intentional protection against accidental destruction: normal left-click
 
 ## Why can't I extract loot from a block my friend scanned?
 
-Scan ownership is tracked per player. Each player must scan a suspicious block with their own Suspicious Reader before extracting it with the Archaeological Shovel.
+Scan the block yourself with the Suspicious Reader before extracting the loot. Vanilla suspicious blocks remember only the last player to scan them. [Lootr suspicious blocks](en-Compatibility-and-Settings#lootr) store scans separately for each player.
+
+## Why didn’t “Total acquired” increase when I took loot from a Lootr container after upgrading to 1.6.4?
+
+Items from a Lootr inventory generated before the upgrade do not count retroactively. Take loot from a newly generated inventory. If the journal still shows no change, check [Lootr compatibility](en-Compatibility-and-Settings#lootr) and confirm that your world tracks the loot table.
 
 ## How do “No result”, “No hits” and 0% differ in the Archaeology Journal?
 
 - **No result** means the calculation has yet to return a result. Wait for the current table to finish. If you see “Failed”, retry from the Scenarios tab.
-- **No hits** means the sample contained no drops. The item may still drop. **0%** means the chance is zero under the current rules and scenario. For “Unmet”, hover to see the missing conditions or adjust your location and gear. For “Uncertain”, check which conditions are still unknown.
+- **No hits** means the simulation did not roll this item in the sample. You may still find it in play.
+- **Found in play** means a player has obtained the item in-game, but the journal has no drop chance to display.
+- **0%** means the chance is zero under the current rules and scenario. For “Unmet”, hover to see the missing conditions or adjust your location and gear. For “Uncertain”, check which conditions are still unknown.
 - `≈` marks an estimate. A reference value marked with `*` omits some rules. Hover for the reason. Turn on advanced tooltips with `F3+H` for sampling details.
 
 ## Where do I find each special mod item?

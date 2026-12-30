@@ -1,13 +1,13 @@
 # 安装与运行环境
 
-> 适用于 Minecraft 1.21.1 和 Unsuspicious Block 1.6.1。
+> Minecraft 1.21.1 · Unsuspicious Block `1.6.4` 开发版
 
 ## 运行条件
 
 - **Minecraft**：1.21.1
 - **Java**：21
 - **加载器**：Fabric Loader 0.17.0 及以上，或 NeoForge 21.1.233 及以上
-- **前置依赖**　Fabric 版需安装适用于 Minecraft 1.21.1 的 Fabric API 0.116.x。NeoForge 版无需额外模组。两端均已内嵌 Meteo's UI Kit。
+- **前置依赖**：Fabric 版需安装适用于 Minecraft 1.21.1 的 Fabric API 0.116.x。NeoForge 版无需额外模组。两个版本均已内嵌 Meteo's UI Kit。
 
 ## 单人游戏安装
 
@@ -18,7 +18,7 @@
 
 ## 多人游戏说明
 
-客户端和服务端都需要安装相同版本的 Unsuspicious Block（`1.6.1`）。如果只有客户端安装，考古笔记同步、解析仪扫描、考古铲取物和淘洗点都无法正常工作。
+客户端和服务端都要安装**相同版本**的 Unsuspicious Block。升级时请同步更新两端，确保考古笔记、扫描、取物和淘洗都能正常工作。
 
 ## 可选联动模组
 
@@ -30,13 +30,13 @@
 - **Trinkets**（Fabric）或 **Curios**（NeoForge）：为考古笔记、标本箱和猫之瞳提供饰品槽位。
 - **Artifacts**：让放入标本箱中的兼容饰品继续生效。
 - **Mekanism** 与 **Create** 在 NeoForge 上可分别通过电力熔炼炉和鼓风机烧制陶片。
-- **Relics**：在开阔水域使用「泥底打捞」钓鱼时，有 2% 概率额外捞出其饰品；NeoForge 端还收录了部分 Relics 宝箱掉落，并将不同随机属性的同件饰品合并为一个收集条目。
-- **Lootr**：兼容 Lootr 战利品容器、装饰陶罐与可疑方块。
+- **Relics**（NeoForge）：在考古笔记中查看部分宝箱的饰品掉落和获取条件。
+- **[Lootr](zh-Compatibility-and-Settings#lootr)**（Fabric / NeoForge）：按玩家记录容器、装饰陶罐和可疑方块的战利品。安装前请核对对应加载器的 Lootr 版本。
 
 ## 从旧版升级或更换加载器
 
 升级或切换 Fabric / NeoForge 前，建议先备份存档。
 
-- 从 `1.6.0` 或更早版本升级到 `1.6.1` 时，**客户端与服务端须一同升级**。
-- 考古笔记的世界战利品追踪规则由 Fabric 和 NeoForge 共用，保存在存档目录下的 `serverconfig/unsuspiciousblock-loot-tracking.json`。首次以 `1.6.1` 打开缺少该文件的 `1.5.2` 或更早版本旧存档时，会自动导入旧版的追踪规则与日志设置；因此如需从旧版切换加载器，请先用原加载器运行 `1.6.1` 打开一次存档完成导入。
-- 全局配置（如淘盘参数）与部分可选联动仍由各自加载器管理，详见[联动与设置](zh-Compatibility-and-Settings)。
+- **使用 Lootr 的存档**：升级到 `1.6.4` 时，旧版保存的可疑方块扫描记录和容器中尚未领取的战利品追踪记录不会迁移。升级后，请先重新扫描 Lootr 可疑方块再用考古铲取物。已生成的旧库存要等 Lootr 重新生成战利品后，笔记才会追踪新一批物品。
+- **从 `1.5.2` 或更早版本切换加载器**：先用原加载器和新版模组打开一次存档。若存档中还没有 `serverconfig/unsuspiciousblock-loot-tracking.json`，模组会将旧的追踪规则和日志设置导入这个共用文件。完成导入后再切换加载器。
+- **淘洗设置**：Fabric 使用全局配置，NeoForge 按存档保存。切换加载器后，请按[联动与设置](zh-Compatibility-and-Settings)核对参数。

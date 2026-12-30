@@ -1,6 +1,6 @@
 # Installation
 
-> For Minecraft 1.21.1 and Unsuspicious Block 1.6.1.
+> Minecraft 1.21.1 · Unsuspicious Block `1.6.4` (development build)
 
 ## Requirements
 
@@ -18,7 +18,7 @@
 
 ## Multiplayer
 
-Both the client and the server must install Unsuspicious Block `1.6.1`. With the mod installed on the client only, journal syncing, Suspicious Reader scanning, direct shovel excavation, and panning spots will not work.
+Install the **same version** of Unsuspicious Block on the client and server. Update both together so the journal, scanning, extraction, and panning work in multiplayer.
 
 ## Optional Integrations
 
@@ -30,13 +30,13 @@ None of the following mods are required:
 - **Trinkets** (Fabric) or **Curios** (NeoForge): Adds accessory slots for the Archaeology Journal, Specimen Box, and Eye of Cat.
 - **Artifacts**: Allows compatible artifacts stored inside a carried Specimen Box to keep their effects active.
 - On NeoForge, **Mekanism** Energized Smelters and **Create** Encased Fans can fire pottery sherds.
-- **Relics**: Adds a 2% chance to pull Relics items during open-water Mud Dredging; on NeoForge, the journal also tracks select Relics chest loot and merges copies with different random attributes into one entry.
-- **Lootr**: Tracks Lootr containers, decorated pots, and suspicious blocks per player.
+- **Relics** (NeoForge): Check the journal for relic drops from supported chests and the conditions for finding them.
+- **[Lootr](en-Compatibility-and-Settings#lootr)** (Fabric / NeoForge): Track loot from containers, decorated pots, and suspicious blocks per player. Check the Lootr version for your loader before installing.
 
 ## Upgrading or Switching Loaders
 
 Back up your world before upgrading or switching between Fabric and NeoForge.
 
-- When upgrading from `1.6.0` or earlier to `1.6.1`, **update both the client and the server**.
-- World loot-tracking rules are shared between Fabric and NeoForge in `<world>/serverconfig/unsuspiciousblock-loot-tracking.json`. Opening an older (`1.5.2` or earlier) world in `1.6.1` for the first time automatically imports legacy rules and log settings; if you plan to switch loaders from an older version, open the world once in `1.6.1` using its original loader first so the settings import completes.
-- Loader-specific global configs (such as panning settings) and optional integrations are managed separately by each loader. See [Compatibility and Settings](en-Compatibility-and-Settings).
+- **Worlds with Lootr**: Upgrading to `1.6.4` does not import previous scans of Lootr suspicious blocks or tracking records for unclaimed container loot. Scan those blocks again before using the Archaeological Shovel. For existing inventories, tracking resumes with the next batch of loot that Lootr generates.
+- **Switching loaders from `1.5.2` or earlier**: Open the world once with the updated mod on the original loader. If the world lacks `serverconfig/unsuspiciousblock-loot-tracking.json`, the mod imports the old tracking rules and log settings into this shared file. Switch loaders after the import.
+- **Panning settings**: Fabric uses a global configuration, while NeoForge saves settings per world. Check your values after switching loaders using [Compatibility and Settings](en-Compatibility-and-Settings).
