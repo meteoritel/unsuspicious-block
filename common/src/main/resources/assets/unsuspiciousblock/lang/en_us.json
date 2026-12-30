@@ -335,6 +335,7 @@
   "item.unsuspiciousblock.unsuspicious_block.tooltip.fill": "Disguises as a suspicious block; craft with any item to seal",
   "effect.unsuspiciousblock.cat_favor": "Nine Lives",
   "effect.unsuspiciousblock.catfooted": "Catfooted",
+  "effect.unsuspiciousblock.hissing": "Hissing",
   "config.jade.plugin_unsuspiciousblock.scanned_loot": "Scanned Loot",
   "config.jade.plugin_unsuspiciousblock.sealed_contents": "Unsuspicious Block Contents",
   "unsuspiciousblock.sealed.item": "Sealed item: ",

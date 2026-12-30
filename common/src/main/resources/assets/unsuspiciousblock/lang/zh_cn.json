@@ -334,6 +334,7 @@
   "item.unsuspiciousblock.unsuspicious_block.tooltip.fill": "可伪装为可疑方块；与任意物品合成即可封存",
   "effect.unsuspiciousblock.cat_favor": "猫之九命",
   "effect.unsuspiciousblock.catfooted": "喵步",
+  "effect.unsuspiciousblock.hissing": "哈气",
   "item.unsuspiciousblock.suspicious_reader": "可疑解析仪",
   "item.unsuspiciousblock.suspicious_reader.not_suspicious": "这不是一个可疑方块。",
   "item.unsuspiciousblock.suspicious_reader.result_header": "[可疑解析仪]",

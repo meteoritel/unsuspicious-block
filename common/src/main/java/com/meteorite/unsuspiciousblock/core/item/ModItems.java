@@ -342,8 +342,7 @@ public class ModItems {
 
     /** 创建从耕地成熟咕噜荆芥上剪下的花枝。 */
     public static Item createPurrmintSprig() {
-        return new DescribedItem(new Item.Properties(),
-                "item.unsuspiciousblock.purrmint_sprig.tooltip.desc");
+        return new PurrmintSprigItem(new Item.Properties());
     }
 
     /** 创建半个胡萝卜（上半）实例。 */

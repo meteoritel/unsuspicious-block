@@ -27,7 +27,8 @@
 | 猫之手 | `core/item/HandOfCatItem` | 绑定玩家 UUID 的猫族信物（详见[猫族关系系统](cat-favor.md)） |
 | 标本箱 | `core/item/SpecimenBoxItem` | 5 格便携容器，代理箱内随身物品、图腾与饰品效果 |
 | 回溯粉 | `core/item/RewindDustItem` | 在原位置重新放置世界生成结构 |
-| 古代金币 / 失落书页 / 基页 / 花火粉 / 咕噜荆芥花枝 | `ModItems` 工厂返回 `Item` 或 `DescribedItem` | 货币、合成材料、燃料与采剪产物（`DescribedItem` 统一按 `TooltipBuilder` 规范输出并支持安全折行） |
+| 古代金币 / 失落书页 / 基页 / 花火粉 | `ModItems` 工厂返回 `Item` 或 `DescribedItem` | 货币、合成材料与燃料（`DescribedItem` 统一按 `TooltipBuilder` 规范输出并支持安全折行） |
+| 咕噜荆芥花枝 | `core/item/PurrmintSprigItem`、`core/effect/HissingEffect` | 采剪产物，作为原版迷之炖菜的花材提供一次哈气反击 |
 | 半截胡萝卜（带缨 / 尖尖）/ 勉强粘好的胡萝卜 | `core/item/HalfCarrotItem`、`core/item/BarelyGluedCarrotItem` | 雨天胡萝卜彩蛋掉落与蜂蜜粘合奖励食物（默认隐藏于创造模式物品栏） |
 
 **数据资源与平台差异**
@@ -148,6 +149,7 @@ flowchart LR
 
 客户端按瓶型和药水变体选择专属模型。Fabric 和 NeoForge 各自加载独立模型资源，渲染时从当前烘焙结果查询。专属全彩图所在层保留其原色，普通药水及其他药水变体按各自模型绘制。[药水模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/render/PurrmintPotionModels.java)
 - **剪刀采剪花枝**：`PurrmintBlock#useItemOn` 结合原版 `Items.SHEARS`、`instanceof ShearsItem`、`#c:tools/shear`（`ModItems.COMMON_SHEAR_TOOLS`）与 `Services.PLATFORM.canShearBlock`（NeoForge 检查 `ItemAbilities.SHEARS_HARVEST` / `SHEARS_TRIM`）识别剪刀，并经目标幼苗状态（`age=1`）的 `canSurvive` 确认植株位于耕地上；满足条件时弹出 1–3 个 `ModItems.PURRMINT_SPRIG`、以 `UPDATE_ALL` 退化回 `PurrmintCropBlock(age=1)`（同步触发 `onRemove` 注销光环源）、播放 `SoundEvents.GROWING_PLANT_CROP` 并扣除 1 点耐久。`ShearsDispenseItemBehaviorMixin` 在原版发射器未命中蜂巢或实体时复用 `PurrmintBlock.tryShearByDispenser` 支持自动修剪。咕噜荆芥花枝两端均注册为 `65%` 堆肥概率（Fabric 通过 `CompostingChanceRegistry`，NeoForge 通过 `data/neoforge/data_maps/item/compostables.json`）。
+- **迷之炖菜**：原版配方用 `#minecraft:small_flowers` 物品标签匹配花枝，合成时调用 `PurrmintSprigItem#getSuspiciousEffects` 读取哈气效果。[`HissingEffect`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/effect/HissingEffect.java) 在服务端判定近身目标，击退后由原版效果更新流程移除。
 
 ## 10. 配方与熔炼
 
@@ -163,6 +165,7 @@ flowchart LR
 ## 11. 扩展点
 
 - **新增物品 / 方块**：按[注册架构](../foundation/registration.md)在 `ModItems` / `ModBlocks` 清单添加一行。
+- **新增迷之炖菜花材**：将物品加入[小型花标签](../../../common/src/main/resources/data/minecraft/tags/item/small_flowers.json)，并实现 `SuspiciousEffectHolder`。物品先于效果注册，参照 [`PurrmintSprigItem`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/item/PurrmintSprigItem.java) 在查询时读取 `ModEffects` 句柄。
 - **新增便携容器**：实现 `PortableContainer` 接口提供第一层物品流与写回逻辑，`CarriedItems` 自动将其纳入查询范围。
 - **新增封存方块**：参考 `UnsuspiciousBlock` 与 `SealedContents` 读写 `CONTAINER` 组件。
 - **新增自定义配方序列化器**：实现 `RecipeSerializer` 并在 `ModRecipeSerializers` 清单登记，同步添加 `data/unsuspiciousblock/recipe/*.json`。

@@ -16,6 +16,7 @@ public class ModEffects {
     public static Holder<MobEffect> CAT_FAVOR;
     // 喵步：灵猫药水赋予的摔落缓震与静音反幽匿状态效果。
     public static Holder<MobEffect> CATFOOTED;
+    public static Holder<MobEffect> HISSING;
 
     // 效果注册清单条目，供各平台遍历注册
     public record EffectEntry(String name, Supplier<MobEffect> factory, Consumer<Holder<MobEffect>> setter) {}
@@ -23,7 +24,8 @@ public class ModEffects {
     // 效果注册清单--新增效果只需在此添加一行
     public static final List<EffectEntry> REGISTRY_MANIFEST = List.of(
             new EffectEntry("cat_favor", ModEffects::createCatFavor, holder -> CAT_FAVOR = holder),
-            new EffectEntry("catfooted", ModEffects::createCatfooted, holder -> CATFOOTED = holder)
+            new EffectEntry("catfooted", ModEffects::createCatfooted, holder -> CATFOOTED = holder),
+            new EffectEntry("hissing", HissingEffect::new, holder -> HISSING = holder)
     );
 
     // 创建猫之恩惠实例
