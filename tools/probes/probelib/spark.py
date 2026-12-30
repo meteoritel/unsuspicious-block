@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from .autojs import ProbeError
-from .runtime import write_json
+from .execution import write_json
 from .verdicts import wait_for
 
 

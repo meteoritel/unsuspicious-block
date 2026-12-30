@@ -56,7 +56,7 @@ class Verdict:
             actual = observe()
             if actual == expected or time.monotonic() >= deadline:
                 self.check(check, actual, expected, actions=actions)
-                return
+                return actual
             time.sleep(.15)
 
     def complete(self):

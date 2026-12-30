@@ -22,6 +22,8 @@ import java.util.UUID;
 
 /** 在服务端主线程观察笔记和扫描宿主，提供用例所需的显式写入。 */
 public final class JournalProbe {
+    private static final String LIFETIME_ENTRY_COUNT = "lifetime_entry_count";
+
     private JournalProbe() {}
 
     /** 读取玩家笔记进度和指定表的服务端日志。 */
@@ -31,12 +33,13 @@ public final class JournalProbe {
         var logs = JournalLogStorage.getPlayerState(player.serverLevel().getServer(), player.getUUID());
         var history = logs.getTable(id);
         if (history != null) {
-            var counts = history.toTag().getCompound("lifetime_source_counts");
             Map<String, String> sources = new LinkedHashMap<>();
-            counts.getAllKeys().forEach(key -> sources.put(key, Long.toString(counts.getLong(key))));
+            history.getLifetimeSourceCounts().forEach((key, count) -> sources.put(key.toString(), count.toString()));
+            // getTotalEntryCount 只统计保留窗口内的日志，跨裁剪的累计值保存在存档中。
+            long lifetime = history.toTag().getLong(LIFETIME_ENTRY_COUNT);
             result.put("history", Map.of("retentionLimit", history.getRetentionLimit(),
                     "effectiveRetentionLimit", history.getEffectiveRetentionLimit(),
-                    "lifetimeEntryCount", Long.toString(history.getLifetimeEntryCount()),
+                    "lifetimeEntryCount", Long.toString(lifetime),
                     "lifetimeSourceCounts", sources,
                     "firstUnlock", JournalSnapshot.firstUnlock(history.getFirstUnlockedGameTime(),
                             history.getFirstUnlockedDayTime(), history.getFirstUnlockLootSource())));

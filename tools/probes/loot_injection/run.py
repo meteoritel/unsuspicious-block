@@ -11,8 +11,8 @@ from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
 from probelib.cases import Case, catalog_generation
 from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
-from probelib.execution import ERROR, FAILED, PASSED, SKIPPED, finalize_run, scenario_result
-from probelib.runtime import write_json
+from probelib.evidence import batch_item
+from probelib.execution import ERROR, PASSED, SKIPPED, ExecutionResult, finalize_run, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
 from probelib.workspace import resolve_run_directory
@@ -221,17 +221,12 @@ def observe_client(runtime, expected, result, frequency_specs):
         'weather clear',
         'time set 6000',
     )
-    result['screenshots'] = []
-    record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=result['screenshots'])
-    case = Case(runtime, record)
-    result['clientCase'] = record
+    case = Case(runtime, result)
     try:
         discover_client_tables(case, expected)
         observe_client_tables(case, expected, result, frequency_specs)
     finally:
         case.cleanup()
-    if record['cleanupErrors']:
-        raise ProbeError(f'客户端场景清理失败 {record["cleanupErrors"]}')
 
 
 def reveal_removal(case, table, item):
@@ -443,8 +438,6 @@ def add_session_arguments(parser, *, include_heap=False):
         parser,
         artifact_default=ROOT / 'build/probes/artifact.json',
         config_default=ROOT / DEFAULT_CONFIG_PATH,
-        run_dir_aliases=('--run-dir', '--output'),
-        run_dir_dest='output',
         include_neoforge=True,
         include_offline=True,
         include_heap=include_heap,
@@ -514,21 +507,15 @@ def verify_blackbox_client(runtime, server, expected, result, *, fixture):
 
         table, = expected['tables']
         execute = lambda case, record: run(case, table, expected['linkedModUi'], record)
-    record = dict(name='blackbox-fixture' if fixture else 'linked-mod-ui', actions=[], assertions=[], screenshots=[])
-    # 先将 clientCase 挂入总记录，确保中途抛异常也能保留已采集动作、断言、PNG 与首发错误。
-    result['clientCase'] = record
-    case = Case(runtime, record)
+    case = Case(runtime, result)
     try:
         runtime.start('server', wait_for_tick=True)
-        execute(case, record)
-    except Exception as error:
-        record['failure'] = str(error)
+        execute(case, result)
+    except Exception:
         case.diagnostic_screenshot()
         raise
     finally:
         case.cleanup()
-        write_json(runtime.directory / 'client-assertions.json', record)
-    return record
 
 
 SESSION_COMMANDS = {
@@ -561,24 +548,7 @@ def main(argv):
     if len(names) > 1:
         return run_batch(args, names)
     args.scenario = names[0]
-    return run_single(args, None)
-
-
-def _batch_case_view(entry):
-    return dict(
-        name=entry['name'],
-        surface=entry.get('surface', 'server'),
-        status=entry['status'],
-        executed=entry['executed'],
-        message=entry.get('failure') or entry.get('reason', ''),
-        reason=entry.get('reason', ''),
-        relativeResult=entry.get('relativeResult'),
-        relativeReport=entry.get('relativeReport'),
-        assertions=[],
-        actions=[],
-        checks=[],
-        screenshots=[],
-    )
+    return _execute(args, None)['exitCode']
 
 
 def run_batch(args, names):
@@ -586,7 +556,7 @@ def run_batch(args, names):
     from probelib.preparation import PreparationBatch
 
     try:
-        base = resolve_run_directory(ROOT, args.output, prefix='loot-batch-')
+        base = resolve_run_directory(ROOT, args.run_dir, prefix='loot-batch-')
     except (ProbeError, OSError, ValueError) as error:
         print(f'批次目录校验失败: {error}', file=sys.stderr)
         return 2
@@ -611,71 +581,36 @@ def run_batch(args, names):
     batch_record = dict(scenarios=list(names), status='running', exitCode=None, items=entries)
     write_json(base / 'batch.json', batch_record)
 
-    interrupted = False
+    remaining = iter(entries)
     try:
-        for index, name in enumerate(names):
+        for entry in remaining:
+            name = entry['name']
+            subdir = base / name
             options = deepcopy(args)
             options.scenario = name
-            options.output = base / name
-            if hasattr(options, 'run_dir'):
-                options.run_dir = None
-            code, summary = _execute(options, batch)
-            subdir = base / name
-            entries[index].update(
-                status=summary.get('status', ERROR),
-                executed=summary.get('executed', subdir.is_dir()),
-                exitCode=code,
-                failureClass=summary.get('failureClass'),
-                failure=summary.get('failure', ''),
-                reason=summary.get('reason', ''),
-                surface=summary.get('surface', 'server'),
+            options.run_dir = subdir
+            summary = _execute(options, batch)
+            entry.update(
+                **summary,
                 relativeResult=f'{name}/result.json' if (subdir / 'result.json').is_file() else None,
                 relativeReport=f'{name}/index.html' if (subdir / 'index.html').is_file() else None,
             )
-            if code == 2:
-                reason = f'前序场景 {name} 发生工具错误，未执行'
-                for tail in entries[index + 1:]:
-                    tail.update(status=SKIPPED, executed=False, exitCode=None, reason=reason, failure='')
-                write_json(base / 'batch.json', batch_record)
+            if summary['exitCode'] == 2:
                 break
             write_json(base / 'batch.json', batch_record)
-    except KeyboardInterrupt:
-        interrupted = True
-        for entry in entries:
-            if entry['status'] == 'pending':
-                entry.update(status=SKIPPED, executed=False, reason='收到中断信号，未执行')
-        batch_record['status'] = ERROR
-        batch_record['failure'] = '批次被中断 (KeyboardInterrupt)'
-        write_json(base / 'batch.json', batch_record)
-        raise
+    except (Exception, KeyboardInterrupt) as error:
+        failure = f'{name}: {type(error).__name__}: {error}'
+        batch_record['failure'] = failure
+        if entry['status'] == 'pending':
+            entry.update(status=ERROR, failureClass='tool', failure=failure, executed=True, exitCode=2)
+        if isinstance(error, KeyboardInterrupt):
+            raise
     finally:
-        if not interrupted:
-            cases = [_batch_case_view(entry) for entry in entries]
-            finalize_run(
-                base, batch_record, cases,
-                primary_file='batch.json',
-                title='neoforge-loot-batch',
-                extra_dirs=[base / name for name in names if (base / name).is_dir()],
-                summary=dict(scenarios=list(names)),
-            )
+        for tail in remaining:
+            tail.update(status=SKIPPED, reason=f'批次在 {name} 停止，未执行')
+        finalize_run(base, batch_record, primary_file='batch.json', title='neoforge-loot-batch',
+                     summary=dict(scenarios=list(names)))
     return batch_record['exitCode']
-
-
-def run_single(args, batch):
-    code, _ = _execute(args, batch)
-    return code
-
-
-def _normalize_screenshots(result, client_case):
-    if client_case.get('screenshots'):
-        return list(client_case['screenshots'])
-    normalized = []
-    for shot in result.get('screenshots', ()):
-        if isinstance(shot, dict):
-            normalized.append(shot)
-        elif isinstance(shot, str):
-            normalized.append(dict(relative=shot))
-    return normalized
 
 
 def _execute(args, batch):
@@ -683,7 +618,7 @@ def _execute(args, batch):
         scenario = assemble(args)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'场景装配失败: {error}', file=sys.stderr)
-        return 2, dict(status=ERROR, failureClass='scene', failure=str(error), executed=False)
+        return dict(exitCode=2, status=ERROR, failureClass='scene', failure=str(error), executed=False)
     expected = scenario.expected
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
@@ -692,10 +627,11 @@ def _execute(args, batch):
         runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'会话准备失败: {error}', file=sys.stderr)
-        return 2, dict(status=ERROR, failureClass='config', failure=str(error), executed=False, surface=surface)
+        return dict(exitCode=2, status=ERROR, failureClass='config', failure=str(error), executed=False, surface=surface)
     if 'phases' in expected:
         runtime.config = {**runtime.config, 'sparkJar': ''}
-    result = dict(name=args.scenario or 'loot-injection', expected=expected)
+    result = dict(name=args.scenario or 'loot-injection', expected=expected,
+                  artifactDir=str(runtime.directory), actions=[], assertions=[], screenshots=[], cleanupErrors=[])
     if excluded := scenario.plan['excludedPhases']:
         result['excludedPhases'] = excluded
     failure = None
@@ -711,35 +647,18 @@ def _execute(args, batch):
             verify_compatibility(runtime, server, expected, result, scenario.plan['phasePackages'][0]['enable'])
         elif blackbox_fixture or linked_ui:
             verify_blackbox_client(runtime, server, expected, result, fixture=blackbox_fixture)
-            if result['clientCase']['cleanupErrors']:
-                raise ProbeError('黑箱掉落场景清理失败，见 client-assertions.json')
-            result['passed'] = True
         else:
             verify_existing_expectations(args, expected, scenario.frequency, runtime, server, expected['tables'], result)
+        result.setdefault('status', PASSED)
     except Exception as error:
         failure = error
         result['failure'] = str(error)
     finally:
-        result['cleanupErrors'] = runtime.close()
+        result['cleanupErrors'].extend(runtime.close())
         result['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
-    result['artifactDir'] = str(runtime.directory)
-    client_case = result.get('clientCase', {})
-    # 仅在场景本身未写入 assertions/actions 时投影 clientCase，严禁覆盖条件兼容的原始阶段记录。
-    if 'assertions' not in result and 'assertions' in client_case:
-        result['assertions'] = client_case['assertions']
-    if 'actions' not in result and 'actions' in client_case:
-        result['actions'] = client_case['actions']
-    result['screenshots'] = _normalize_screenshots(result, client_case)
-    execution = scenario_result(result['name'], surface, result, runtime)
-    code = execution.finish(failure, result['cleanupErrors'])
-    summary = dict(
-        status=result.get('status', ERROR),
-        failureClass=result.get('failureClass'),
-        failure=result.get('failure', ''),
-        executed=True,
-        surface=surface,
-    )
-    return code, summary
+    execution = ExecutionResult(result, surface)
+    execution.finish(failure)
+    return dict(batch_item(result), executed=True)
 
 
 def inspect_explanations(runtime, server, result, expectations):
@@ -853,7 +772,6 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
             basis=str(args.expect),
             source=f'result.json#{section_key}',
             passed=mismatch is None,
-            status=PASSED if mismatch is None else FAILED,
             reason='' if mismatch is None else mismatch,
             evidence=['result.json'],
         ))
@@ -875,7 +793,6 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
                 basis=str(args.expect),
                 source=f'result.json#{key}',
                 passed=mismatch is None,
-                status=PASSED if mismatch is None else FAILED,
                 reason='' if mismatch is None else mismatch,
                 evidence=['result.json'],
             ))
@@ -896,7 +813,6 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
             basis=str(args.expect),
             source='result.json#configuration',
             passed=mismatch is None,
-            status=PASSED if mismatch is None else FAILED,
             reason='' if mismatch is None else mismatch,
             evidence=['result.json'],
         ))
@@ -908,4 +824,3 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
         result['nativeMap'] = native_map(runtime, control, args.native_map_data)
     if args.structure_facts:
         result['locationFacts'] = location_facts(runtime, control, args.structure_facts)
-    result['passed'] = True

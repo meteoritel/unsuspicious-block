@@ -10,12 +10,11 @@ from loot_injection.packages import SOURCE
 from loot_injection.run import add_session_arguments, expression, session
 from probelib.cases import Case
 from probelib.definition import LaunchNeeds, ScriptModule, WITH_CLIENT
-from probelib.execution import scenario_result
+from probelib.execution import PASSED, ExecutionResult, write_json
 from probelib.loot_ui_scenes import (
     active_control, invocation, scenario_label, open_and_take_chest, open_journal_screen,
     select_table_via_ui, settle, scenario_snapshot,
 )
-from probelib.runtime import write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
 
@@ -301,7 +300,7 @@ def main(argv):
             print(f'Relics {name}', flush=True)
             section(case, result)
             write_json(runtime.directory / 'result.json', result)
-        result['passed'] = True
+        result['status'] = PASSED
     except Exception as error:
         failure = error
         result['failure'] = str(error)
@@ -309,10 +308,7 @@ def main(argv):
         case.diagnostic_screenshot()
         print(f'Relics 会话失败 {error}', flush=True)
     finally:
-        if all(process.poll() is None for process in runtime.processes.values()):
-            case.cleanup()
-        result['runtimeCleanupErrors'] = runtime.close()
+        case.close_session()
     result['artifactDir'] = str(runtime.directory)
-    cleanup_errors = result.get('runtimeCleanupErrors', []) + result.get('cleanupErrors', [])
-    execution = scenario_result('relics-unified', 'gui', result, runtime)
-    return execution.finish(failure, cleanup_errors)
+    execution = ExecutionResult(result, 'gui')
+    return execution.finish(failure)

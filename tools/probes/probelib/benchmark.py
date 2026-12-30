@@ -13,9 +13,8 @@ from toolslib.repo import repo_root
 from .autojs import ProbeError
 from .benchmarks import BENCHMARKS, collect
 from .environment import add_session_arguments, open_session
-from .execution import ERROR, PASSED, ExecutionResult
+from .execution import ExecutionResult, write_json
 from .preparation import gradle
-from .runtime import write_json
 
 
 SCHEMA = 1
@@ -104,14 +103,13 @@ def run(args):
     runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile)
     directory = runtime.directory
     record = dict(schema=SCHEMA, name=args.only, artifactDir=str(directory), status='error', cleanupErrors=[],
-                  samples=[], warmupSamples=[], actions=[],
+                  samples=[], warmupSamples=[], actions=[], assertions=[], screenshots=[],
                   comparable=dict(benchmark=args.only, primary=spec.primary, inputs=spec.inputs, cache=spec.cache,
                                   workloadVersion=WORKLOAD_VERSION, profile=args.profile,
                                   hostMachine=platform.node(), os=platform.platform(),
                                   processor=platform.processor(), worldSeed=1,
                                   sampling=dict(warmup=args.warmup, rounds=args.rounds)))
     failure = None
-    sampled = False
     try:
         artifact = args.artifact
         if artifact is None:
@@ -130,41 +128,19 @@ def run(args):
         collect(runtime, spec, args, record)
         record['status'] = 'sampled'
         metric_values(record)
-        sampled = True
     except Exception as error:
         failure = error
         record.update(status='error', error=str(error), failure=str(error))
     finally:
         record['cleanupErrors'].extend(runtime.close())
 
-    # 保持 benchmark.json 供 compare 读取的 'sampled' 状态契约，同时走统一终态原子落盘与报告。
-    record['passed'] = sampled and not record['cleanupErrors']
-    benchmark_ok = record['passed']
-    execution = ExecutionResult(
-        name='neoforge-benchmark',
-        surface='benchmark',
-        primary_file='benchmark.json',
-        record=record,
-        summary=record.get('comparable'),
-        cases=[dict(
-            name=args.only,
-            surface='benchmark',
-            status=PASSED if benchmark_ok else ERROR,
-            message=record.get('error') or '; '.join(record['cleanupErrors']),
-            actions=record.get('actions', []),
-            assertions=[],
-            checks=[dict(id=args.only, basis=spec.primary, source='benchmark', passed=benchmark_ok)],
-            screenshots=[],
-            cleanupErrors=record['cleanupErrors'],
-        )],
-    )
-    code = execution.finish(failure, record['cleanupErrors'])
-    if code == 0 and sampled:
-        record['status'] = 'sampled'
-        write_json(directory / 'benchmark.json', record)
+    execution = ExecutionResult(record, 'benchmark', 'benchmark.json', summary=record['comparable'])
+    code = execution.finish(failure)
     print(directory / 'benchmark.json')
-    if code != 0:
-        print(record.get('error') or record.get('failure') or record['cleanupErrors'], file=sys.stderr)
+    if code and record.get('failure'):
+        print(record['failure'], file=sys.stderr)
+    if 'reportError' in record:
+        print(f'报告发布失败: {record["reportError"]}', file=sys.stderr)
     return code
 
 

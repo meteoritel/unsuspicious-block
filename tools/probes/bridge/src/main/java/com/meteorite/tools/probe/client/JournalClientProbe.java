@@ -5,22 +5,17 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClien
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.toast.JournalUnlockToast;
-import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.GuiMessage;
 import net.minecraft.client.gui.components.ChatComponent;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 在客户端主线程读取笔记镜像与扫描输入目标。 */
+/** 在客户端主线程读取笔记镜像和玩家通知。 */
 public final class JournalClientProbe {
     private JournalClientProbe() {}
 
@@ -78,14 +73,5 @@ public final class JournalClientProbe {
     public static int logCount(ResourceLocation id) {
         var summary = JournalClientConnection.log().summary(id);
         return summary == null ? 0 : summary.count();
-    }
-
-    /** 检查实际准星指向、窗口状态和扫描所需的双手物品。 */
-    public static boolean scanInputReady(Minecraft client, BlockPos pos) {
-        return client.screen == null && client.getOverlay() == null
-                && client.player.getMainHandItem().is(ModItems.SUSPICIOUS_READER)
-                && client.player.getOffhandItem().is(ModItems.ARCHAEOLOGICAL_SHOVEL)
-                && client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
-                && hit.getBlockPos().equals(pos) && client.level.getBlockState(pos).is(Blocks.SUSPICIOUS_SAND);
     }
 }

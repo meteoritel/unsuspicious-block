@@ -21,7 +21,7 @@ def prepare_journal(case, language):
     require_blocks(case, *((pos, 'minecraft:suspicious_sand') for pos in sand),
                    ((20, 100, 0), 'minecraft:chest'))
     desert = json.dumps(DESERT_TABLE)
-    case.action('server', f'Probe.equipScan({desert})')
+    case.action('server', 'Probe.equipScan()')
     for x, y, z in sand:
         wiki_scenes.look_at(case, [22.0, 100.0, -3.0], [x + .5, y + .5, z + .5], face='north', reader=True)
         dispatched = case.action('client', 'Probe.use()')

@@ -17,8 +17,8 @@ from loot_injection.observation_fixture import (
 from loot_injection.run import add_session_arguments, expression, session
 from probelib.cases import Case, catalog_generation
 from probelib.definition import LaunchNeeds, ScriptModule, WITH_CLIENT
-from probelib.execution import scenario_result
-from probelib.runtime import read_artifact, write_json
+from probelib.execution import PASSED, ExecutionResult, write_json
+from probelib.runtime import read_artifact
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
 from probelib.screenshots import capture_frame
 from probelib.verdicts import wait_for
@@ -478,14 +478,13 @@ def main(argv=None):
         write_json(tracking, settings)
         runtime.start('server', wait_for_tick=True)
         run(case, pack, record)
-        record['passed'] = True
+        record['status'] = PASSED
     except Exception as error:
         failure = error
         record['failure'] = str(error)
         case.diagnostic_screenshot()
     finally:
-        case.cleanup()
-        record['runtimeCleanupErrors'] = runtime.close()
+        case.close_session()
     record['artifactDir'] = str(runtime.directory)
-    execution = scenario_result('loot-observation', 'gui', record, runtime)
-    return execution.finish(failure, record['runtimeCleanupErrors'] + record.get('cleanupErrors', []))
+    execution = ExecutionResult(record, 'gui')
+    return execution.finish(failure)

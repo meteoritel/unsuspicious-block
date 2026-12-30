@@ -6,7 +6,7 @@ from loot_injection.observation_fixture import BURIAL, GUARDED, MARKER_ITEM, OPA
 from loot_injection.observation_relics import sync_actor
 from loot_injection.run import expression
 from probelib.cases import catalog_generation
-from probelib.runtime import write_json
+from probelib.execution import write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player
 from probelib.verdicts import wait_for
 

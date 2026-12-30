@@ -1,8 +1,6 @@
 # NeoForge 探针
 
-探针使用独立 NeoForge 启动工程和指定构建 JAR，采集真实游戏内的命令返回、服务端状态、客户端镜像和 PNG。用例按需使用控制台日志或 AutoJS。界面外观和操作手感由用户复核。
-
-实装 GLM、加载期注入和整包概率回归使用[战利品注入探针](loot_injection/README.md)。
+探针使用独立 NeoForge 启动工程和指定构建 JAR，采集命令返回、服务端状态、客户端镜像和 PNG。用例按需使用控制台或 AutoJS。运行、原图复核与写回见[探针使用与诊断指南](../../docs/guides/probes.md)。
 
 新增或修改探针见[探针编写指南](../../docs/guides/probe-authoring.md)。
 
@@ -20,27 +18,14 @@ Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授�
 
 AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；每端独立进程、端口和 JS 作用域。脚本经 `Probe.type` 封装调用 `Java.loadClass`，仅依赖 Rhino，无需安装 KubeJS。客户端需要可用的桌面与 OpenGL 环境。Windows 使用 `--background` 或本地配置 `background: true` 在独立 desktop 启动客户端；启动器保留原生进程所有权，不切换用户输入 desktop。服务端与 Gradle 隐藏控制台运行。游戏与 MCP 仅监听 loopback，端口须互异且空闲。
 
+宿主构建和各会话串行执行。已有指定构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本轮证据目录，目录与文件约定见[运行目录与机器结果](../../docs/guides/probes.md#3-运行目录与机器结果)。
+
 ```powershell
-python tools/probes/run.py --list
-python tools/probes/run.py --validate --only runtime-artifact
-python tools/probes/run.py --only runtime-artifact
-python tools/probes/run.py --background --only scan-take-journal --only journal-viewport
+python tools/probes/run.py --background --artifact build/probes/artifact.json --only scan-take-journal --only journal-restart
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite journal-catalog
-python tools/probes/run.py --background --artifact build/probes/artifact.json --suite core
-python tools/probes/run.py --background --artifact build/probes/artifact.json --suite all
-python tools/probes/run.py --background --artifact build/probes/artifact.json --only ui-member-tree --only ui-form-bodies
-python tools/probes/run.py --background --artifact build/probes/artifact.json --only recipe-card-export
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets --recipe-card-sealing-previews
-python tools/probes/run.py --artifact build/probes/artifact.json --only cat-bond-command
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
-python tools/probes/run.py loot-injection --plan --scenario joint-input
-python tools/probes/run.py loot-injection --background --scenario joint-input
-python tools/probes/run.py inspect-tooltips --background --artifact build/probes/artifact.json --lang both --shift both
 ```
-
-宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本轮证据目录。运行目录和临时脚本遵循[运行目录与证据](../../docs/guides/probes.md#运行目录与证据)。
-
-运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非资产、非手动的自动功能用例；配方卡片等发布素材由 `--suite assets` 或 `--only recipe-card-export` 单独运行。`--validate` 输出会话计划。
 
 已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)（该门禁同时已并入 `tools/checks/check-all.py`）。门禁核对 Python 语法、探针目录与夹具组、`Check` 声明完整性、脚本模块存在性、按实际会话端集合检查重复导出与 `Probe` 引用、桥接公开操作清单及参数数量、宿主类型隔离、环境配置键、战利品场景结构与装配、未挂接 GLM 与自证汇总反模式。发现漂移时中止启动并报告位置。
 
@@ -55,9 +40,7 @@ python tools/probes/run.py inspect-tooltips --background --artifact build/probes
 - 范围扫描用例在 HUD 聚焦后自动触发原版 F2，可与其余素材一起在 Windows 后台采集。考古笔记用例通过实际扫描和取物生成发掘记录，然后依次采集首页、已解锁及未解锁表、日志详情、场景、模拟装备、宽屏工作台及物品获取详情。
 - 在控制台给出的运行目录打开 `index.html`，按用例和语言打开相应 PNG 或配方清单。截图保存在编号会话目录，JEI 卡片和清单保存在对应会话的 `recipe-cards/`。选定发布素材后复制到文档图片目录。
 
-> `run.py inspect-tooltips` 在单次双端会话内通过热切语言、服务端真实猫族同步与容器槽位真实悬停检查物品 Tooltip 的双语文案、配色与行宽，经 `ExecutionResult` 落盘 `tooltip-report.json`、`tooltip-report.md`、悬停 PNG 与四块式报告。可用 `--lang`、`--shift` 和 `--items` 选择样本，或传 `--no-screenshots` 只采集结构化信息。[Tooltip 脚本](scripts/tooltip_inspect.js)
-
-运行器先请求游戏正常退出，以保留存档。Windows 上 Gradle 和每个游戏进程在执行前加入本次启动的 Job Object。回收时等待仍存活的子进程退出，运行器异常退出时由系统终止 Job 中的进程。游戏进程的回收结果记入会话清单。超时后的 AutoJS 动作先查询结果，状态不明时结束实例。退出码 `0` 为选定集合通过，`1` 为业务断言失败，`2` 为配置、协议、采集或环境错误。
+`run.py inspect-tooltips` 在单次双端会话内切换语言，检查服务端猫族同步与容器槽位悬停，保存 `tooltip-report.json`、`tooltip-report.md` 和悬停 PNG。`--lang`、`--shift` 和 `--items` 选择样本；缺少真实 Shift 按键态时登记未覆盖。`--no-screenshots` 标记为 `text-only`，只审文本、色值和行宽。换行、裁切与遮挡须查看原图。[Tooltip 脚本](scripts/tooltip_inspect.js)
 
 ### JEI 配方卡片
 
@@ -85,18 +68,27 @@ flowchart TD
     Control --> Client["真实客户端进入世界与正常输入"]
     Client --> PNG["UI Kit 帧末 PNG 或原版 F2"]
     Client -. "可选 recipe-card-export" .-> Cards["探针桥接接入 JEI，帧末导出 PNG"]
-    Assert --> Record["probe-run.json 与 manifest.json"]
+    Assert --> Record["用例、会话清单与原件"]
     Logs --> Record
     PNG --> Record
     Cards --> Record
-    Record --> Report["JUnit XML、HTML 与日志链接"]
+    Record --> Publish["进程收尾后扫描日志并发布机器结果"]
+    Publish --> Primary["probe-run.json 与日志索引"]
+    Publish --> JUnit["JUnit XML"]
+    Primary --> Review["校验原件与分项复核"]
+    Review --> Report["HTML 与离线摘要"]
+    Review -->|提交判断| Primary
 ```
 
 [`selection.py`](probelib/selection.py) 在 `probelib/*_cases.py` 中发现本模块的 `@probe` 定义，校验 ID、套件和必验项。共享用例按启动材料分组，脚本按首次声明顺序合并。独立世界、手动用例和素材分别隔离。素材按语言展开会话。
 
 [`LaunchNeeds.scripts`](probelib/definition.py) 按启用 AutoJS 的端展开基础脚本及用例声明。静态门禁、计划预览和 `Runtime` 使用同一清单。启动、重启和资源重载均按清单顺序安装脚本。
 
-核心回归与战利品批次按输入指纹复用准备材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。隔离环境默认关闭 AutoJS `logEval` 整段脚本回显，改在 `{side}-rpc-{pid}.jsonl` 记录精简请求摘要与 `actionId`。会话的 `manifest.json` 记录产物、夹具摘要、脚本模块、进程与图形环境。
+核心回归与战利品批次按输入指纹复用准备材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。`manifest.json` 记录产物、夹具摘要、脚本模块、进程与图形环境。
+
+- [RPC 轨迹](probelib/autojs.py)：每端每个进程独占 `{side}-rpc-{pid}.jsonl`。默认关闭 `logEval`；轨迹保留请求摘要、响应 `body` 和耗时，步骤内的调用带 `stepId`，关联动作时带 `actionId`。连接阶段 `scriptGeneration` 为 0，首次安装为 1，重装递增。
+- [通知](bridge/src/main/java/com/meteorite/tools/probe/client/NotificationProbe.java)：客户端保留最近 64 条聊天、系统消息、覆盖提示与 Toast，按序号增量读回。步骤保存通知文本、时点、隐藏标记及来源 RPC；跨步骤或重装时归属不明的事件写入会话清单的 `sessionNotifications`，漏序登记为证据缺口。
+- [进程日志](probelib/runtime.py)：步骤按端、PID 和 stdout / stderr 记录文件及字节区间。重启步骤跨新旧进程，后续步骤只跟踪在用进程。核心会话另在 `tailLogs` 保留关闭期间的日志区间。
 
 会话结束后，`metrics` 记录阶段耗时、Gradle 调用、游戏 JVM 启动、重载命令和分端 RPC 请求及响应字节。`preparations` 标记独立准备、首次构建、复用或失效。核心入口的 `probe-run.json` 汇总整批数据。阶段耗时存在嵌套，比较总耗时使用最外层 `elapsedMs`。
 
@@ -104,17 +96,15 @@ flowchart TD
 
 `scripts/shared.js` 统一双端的物品签名和日志条目表示。服务端保存完整历史、终身累计与来源统计。客户端从 `JournalMirror` 读取日志摘要，并在实际日志页打开后核对已同步的条目。Java long 经十进制字符串传递，Python 计算时转 int。扫描和淘洗的实物数量预期来自固定场景，日志身份差集与终身累计增量用于识别新结算。
 
-场景模块负责区块加载、布景回执和玩家落点同步。Case 按用例登记资源，在清理时恢复窗口、GUI scale、已登记的玩家状态和 op 权限。领域脚本清理各自创建的实体与材料。重启保留本次会话的存档，清理通过 Runtime 当前连接执行。业务等待超时记为 fail。启动、场景、布局和采集前置失败记为 error。[探针编写指南](../../docs/guides/probe-authoring.md)
+场景模块负责区块加载、布景回执和玩家落点同步。`Case` 负责松键、关屏和恢复已登记的窗口、玩家状态及权限，重启后通过当前连接清理。`Runtime` 先请求游戏正常退出以保存存档，依次回收客户端、服务端和隔离桌面，退出码与桌面状态写入会话清单。Windows 以 Job Object 持有本轮进程树。
 
-UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scripts/ui_scenarios.js` 装配注册配置对应的真实 Screen。`probelib/desktop.py` 管理独立 desktop，`probelib/windows_process.py` 持有 Windows 进程树。Runtime 关闭客户端后释放 desktop。`manifest.json` 保存运行进程、退出码和 desktop 状态。
-
-`probe-run.json` 等主记录是唯一判定源，固定四块式 `index.html`（改动结果、日志异常、玩家界面、缺口）与规范 `junit.xml`（含 `<skipped>`）从已持久化状态派生，并由 `probelib/log_scanner.py` 统一扫描分端日志、stderr、崩溃报告与 RPC 轨迹。全部探针运行入口（含 `loot-injection`、`benchmark` 与 `inspect-tooltips`）均经 `probelib/workspace.py` 落盘至 `.local/probes/runs/<run_name>/`；核心回归与战利品批次经 `execution.finalize_run` 发布终态，专项入口经 `ExecutionResult` 发布终态，共用同一套状态推导与原子写入。状态分为 `pass`、`fail`、`error`、`skipped`、`not_covered`：任一项 `error` 或清理失败返回 `2`（同时保留 `primaryStatus`/`primaryFailure`），否则任一项 `fail` 返回 `1`，其余返回 `0`；存在必验覆盖缺口时标记 `acceptable: false`，不可仅凭退出码 `0` 结案。用例发现项与附属产物使用通用 `findings` / `artifacts` 字段，报告与摘要工具不再认识具体探针字段。Agent 统一通过 [`tools/diagnostics/probe_digest.py`](../diagnostics/probe_digest.py) 读取紧凑摘要与按字节偏移切片。
+[证据模型](probelib/evidence.py)统一解析主记录、步骤、发现项和附件路径。[发布器](probelib/execution.py)通过[日志扫描器](probelib/log_scanner.py)建立分端日志、RPC 与崩溃报告索引。[复核判定](probelib/review.py)基于当前证据重算完整性和结论，供 [HTML](probelib/report.py) 和[离线摘要](../diagnostics/probe_digest.py)共用。
 
 ## 用例清单与选择
 
 `python tools/probes/run.py --list` 展示用例清单。用 `describe <id>` 查看源码位置、套件、必验项和单独运行的分端脚本。用 `plan --suite journal-ui` 查看合并会话后的脚本与夹具。编写与检查用例见[探针编写指南](../../docs/guides/probe-authoring.md)。
 
-`--only` 精确选例，`--suite core` 运行日常核心回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非资产、非手动的自动功能用例，`--suite assets` 运行 Wiki 素材与配方卡片。`--validate` 在启动前输出按 `session_key` 聚合后的共享会话计划。
+重复 `--only` 精确选例，按首次出现的顺序去重。`--suite core` 运行日常核心回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部非素材、非手动的自动功能用例，`--suite assets` 运行 Wiki 素材与配方卡片。`--validate` 还会校验本机环境、端口与指定产物。
 
 用例纳入条件：属于核心玩法、有确定输入和独立预期、需要重复执行，并且容易跨层回归或难以逐次人工核对。优先覆盖记账、结算、同步、持久化和输入坐标的交汇处。
 

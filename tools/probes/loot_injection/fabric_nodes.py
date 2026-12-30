@@ -9,9 +9,8 @@ from loot_injection.packages import install_pack, invocation_files, pack_files, 
 from loot_injection.scenarios import SCENARIOS, read_scenario
 from probelib.autojs import ProbeError
 from probelib.environment import DEFAULT_CONFIG_PATH, load_environment
-from probelib.execution import ExecutionResult
+from probelib.execution import PASSED, ExecutionResult, write_json
 from probelib.preparation import digest, gradle
-from probelib.runtime import write_json
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 
 
@@ -23,21 +22,21 @@ PREFIX = 'usb_loot_probe:archaeology/evolution_'
 def main(argv):
     parser = argparse.ArgumentParser(prog='run.py loot-injection fabric-nodes', description=__doc__)
     parser.add_argument('--config', type=Path, default=ROOT / DEFAULT_CONFIG_PATH, help='本地依赖配置，默认 .local/probes.json')
-    parser.add_argument('--run-dir', '--output', dest='output', type=Path, help=RUN_DIR_HELP)
+    parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--offline', action='store_true', help='使用 Gradle 离线缓存')
     parser.add_argument('--mod', action='append', required=True, type=Path)
     args = parser.parse_args(argv)
 
     try:
         load_environment(args.config, (), check_ports=False, bind_ports=False)
-        run = resolve_run_directory(ROOT, args.output, prefix='fabric-nodes-')
+        run = resolve_run_directory(ROOT, args.run_dir, prefix='fabric-nodes-')
     except (ProbeError, OSError, ValueError) as error:
         print(f'Fabric 探针预检失败: {error}', file=sys.stderr)
         return 2
 
     run.mkdir(parents=True)
     print(f'证据目录 {run}', flush=True)
-    record = dict(name='fabric-loot-nodes', artifactDir=str(run), actions=[], assertions=[], checks=[], screenshots=[])
+    record = dict(name='fabric-loot-nodes', artifactDir=str(run), buildManifest='mods.json', checks=[])
     failure = None
     try:
         (run / 'mods').mkdir()
@@ -70,18 +69,13 @@ def main(argv):
             gradle_args.insert(1, '--offline')
         gradle(ROOT, gradle_args, run / 'server.log')
         verify(run, record)
-        record['passed'] = True
+        record['status'] = PASSED
     except Exception as error:
         failure = error
         record['failure'] = str(error)
 
-    execution = ExecutionResult(
-        name='fabric-loot-nodes',
-        surface='server',
-        primary_file='result.json',
-        record=record,
-    )
-    return execution.finish(failure, [])
+    execution = ExecutionResult(record, 'server')
+    return execution.finish(failure)
 
 
 def verify(run, record):

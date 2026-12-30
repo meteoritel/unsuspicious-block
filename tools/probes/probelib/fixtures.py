@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .autojs import ProbeError
-from .runtime import write_json
+from .execution import write_json
 
 
 DATAPACK_ROOT = Path(__file__).resolve().parents[1] / 'datapack'

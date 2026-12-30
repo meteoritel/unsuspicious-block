@@ -8,12 +8,12 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogDa
 import com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger;
 import com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger.Source;
 import com.meteorite.unsuspiciousblock.core.pan.variant.ShimmerVariants;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import io.netty.buffer.Unpooled;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,7 +32,7 @@ public final class BenchmarkProbe {
             var snapshot = ArchaeologyJournalServerCatalog.readSnapshot();
             var registries = server.registryAccess();
             var payload = LootCatalogProbe.decodeSnapshot(snapshot, registries);
-            var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+            var buffer = Services.NETWORK.canonicalBuffer(Unpooled.buffer(), registries);
             var members = payload.catalog().stream().map(entry -> entry.id().toString()).sorted().toList();
             try {
                 long started = System.nanoTime();

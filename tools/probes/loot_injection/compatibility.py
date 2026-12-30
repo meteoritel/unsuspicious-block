@@ -10,8 +10,8 @@ from loot_injection.run import bind_order_expectations, contains
 from loot_injection.scenarios import SCENARIOS, read_scenario
 from probelib.autojs import ProbeError
 from probelib.cases import catalog_generation
-from probelib.execution import NOT_COVERED
-from probelib.runtime import digest, write_json
+from probelib.execution import NOT_COVERED, write_json
+from probelib.runtime import digest
 from probelib.verdicts import wait_for
 
 
@@ -170,11 +170,10 @@ def verify_compatibility(runtime, server, expected, result, overlay_input):
         blocked = [dict(id=entry['id'], phase=entry['phase'], reason=entry['reason'])
                    for entry in assertions if entry['status'] == 'blocked']
         if blocked:
-            result['incompleteCoverage'] = blocked
+            result['coverageGaps'] = blocked
         result['status'] = NOT_COVERED
         result['failureClass'] = 'coverage'
         result['failure'] = str(stop)
-        result['passed'] = False
 
 
 def _verify_compatibility_body(runtime, server, expected, result, overlay_input):
@@ -190,15 +189,16 @@ def _verify_compatibility_body(runtime, server, expected, result, overlay_input)
     result['startupSeconds'] = monotonic() - started
     records = result['phases'] = {}
     assertions = result['assertions'] = []
-    actions = result['actions'] = {}
+    actions = result['actions'] = []
     specs = expected['tables']
     reload_targets = {table: wanted for table, wanted in specs.items() if table.startswith(PREFIX)}
     reports = {}
 
     def action(key, code, *, console=False):
-        if key in actions:
+        if any(entry['id'] == key for entry in actions):
             raise ProbeError(f'重复动作 {key}')
-        record = actions[key] = dict(phase=phase, generation=current, command=code)
+        record = dict(id=key, phase=phase, generation=current, command=code)
+        actions.append(record)
         start = monotonic()
         try:
             return runtime.console.command(code) if console else control.action(key, code)
@@ -216,7 +216,7 @@ def _verify_compatibility_body(runtime, server, expected, result, overlay_input)
             if blocked is not None:
                 status, reason = 'blocked', blocked
             assertions.append(dict(id=label, phase=phase, generation=current, actual=actual,
-                                   expected=wanted, passed=passed, table=table, position=position,
+                                   expected=wanted, table=table, position=position,
                                    evidence=['result.json', *stage['files']],
                                    status=status, reason=reason))
             if critical and status == 'fail':
@@ -412,7 +412,7 @@ def _verify_compatibility_body(runtime, server, expected, result, overlay_input)
     blocked = [dict(id=entry['id'], phase=entry['phase'], reason=entry['reason'])
                for entry in assertions if entry['status'] == 'blocked']
     if blocked:
-        result['incompleteCoverage'] = blocked
+        result['coverageGaps'] = blocked
     if failed:
         raise AssertionError(f'条件兼容断言失败 {failed}')
     if blocked:
@@ -420,9 +420,6 @@ def _verify_compatibility_body(runtime, server, expected, result, overlay_input)
         result['status'] = NOT_COVERED
         result['failureClass'] = 'coverage'
         result['failure'] = f'条件兼容存在未覆盖项: {names}'
-        result['passed'] = False
-        return
-    result['passed'] = True
 
 
 def check_model(check, rows):

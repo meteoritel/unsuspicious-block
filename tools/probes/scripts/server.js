@@ -89,24 +89,40 @@ Probe.catalogReady = function(table) {
     return JSON.parse(String(this.lootCatalogBridge().ready(this.id(table))));
 };
 Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.server.JournalProbe'); };
-Probe.equipScan = function(table) {
+Probe.equipScan = function() {
     this.journalBridge().equipScan(this.player());
-    return this.scanState(table);
 };
 Probe.journal = function(table) {
     return JSON.parse(String(this.journalBridge().journal(this.player(), this.id(table))));
 };
-Probe.scanState = function(table) {
-    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    var block = JSON.parse(String(this.journalBridge().scanBlock(this.player(), pos)));
-    var result = this.journal(table);
-    result.scanned = block !== null && block.scanned;
-    result.pending = block !== null && block.pending;
-    result.loot = block === null ? 0 : block.count;
-    result.iron = this.inventoryCount('minecraft:iron_ingot');
-    result.emerald = this.inventoryCount('minecraft:emerald');
-    result.coins = this.inventoryCount('unsuspiciousblock:ancient_coin');
-    return result;
+Probe.scanSnapshot = function(table, target) {
+    var player = this.player(), inventory = player.getInventory();
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(target[0], target[1], target[2]);
+    var registries = this.type('net.minecraft.core.registries.BuiltInRegistries');
+    var block = JSON.parse(String(this.journalBridge().scanBlock(player, pos)));
+    var state = this.journal(table);
+    state.target = target;
+    state.block = String(registries.BLOCK.getKey(player.serverLevel().getBlockState(pos).getBlock()));
+    state.scanned = block === null ? null : block.scanned;
+    state.pending = block === null ? null : block.pending;
+    state.loot = block === null ? null : block.count;
+    state.player = this.scenePlayerState();
+    state.uuid = String(player.getUUID());
+    state.generation = String(this.lootCatalogBridge().generation());
+    var registry = registries.ITEM;
+    state.inventory = [];
+    for (var i = 0; i < inventory.getContainerSize(); i++) {
+        var stack = inventory.getItem(i);
+        if (!stack.isEmpty()) state.inventory.push({slot: i, id: String(registry.getKey(stack.getItem())), count: stack.getCount()});
+    }
+    var entities = player.serverLevel().getEntitiesOfClass(this.type('net.minecraft.world.entity.item.ItemEntity'),
+        new (this.type('net.minecraft.world.phys.AABB'))(-6, 98, -6, 6, 107, 6)).iterator();
+    state.drops = [];
+    while (entities.hasNext()) {
+        var drop = entities.next().getItem();
+        state.drops.push({id: String(registry.getKey(drop.getItem())), count: drop.getCount()});
+    }
+    return state;
 };
 Probe.inventoryCount = function(itemId) {
     var item = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.get(this.id(itemId));
@@ -135,5 +151,6 @@ Probe.cleanArena = function() {
     return true;
 };
 Probe.prepareRestartMetadata = function(table, entry) {
-    return JSON.parse(String(this.journalBridge().prepareRestartMetadata(this.player(), this.id(table), entry)));
+    var journal = this.journalBridge().prepareRestartMetadata(this.player(), this.id(table), entry);
+    return {tick: this.ready().tick, journal: JSON.parse(String(journal))};
 };

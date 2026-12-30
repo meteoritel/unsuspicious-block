@@ -1,12 +1,16 @@
 """统一探针结果、失败分类、原子落盘与进程退出码。"""
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 import json
 import math
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
-from .report import render_subcommand
+from .evidence import RunEvidence, publication_error
+from .report import render_html, write_junit
+from .review import machine_state, review_state, review_template
 
 
 PASSED = 'pass'
@@ -14,7 +18,6 @@ FAILED = 'fail'
 ERROR = 'error'
 SKIPPED = 'skipped'
 NOT_COVERED = 'not_covered'
-STATUSES = (PASSED, FAILED, ERROR, SKIPPED, NOT_COVERED)
 
 
 def sanitize_json(value: Any) -> Any:
@@ -32,7 +35,7 @@ def sanitize_json(value: Any) -> Any:
     return value
 
 
-def write_json_safe(path: Path, value: Any) -> None:
+def write_json(path: Path, value: Any) -> None:
     """使用同目录临时文件原子替换写入 JSON，避免中途失败留下半成品。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(sanitize_json(value), ensure_ascii=False, indent=2, allow_nan=False) + '\n'
@@ -41,264 +44,154 @@ def write_json_safe(path: Path, value: Any) -> None:
     os.replace(temporary, path)
 
 
-def exit_code(statuses) -> int:
-    """任一项工具/清理错误返回 2，否则业务失败返回 1，其余返回 0。"""
-    items = list(statuses)
-    if any(status == ERROR for status in items):
-        return 2
-    if any(status == FAILED for status in items):
-        return 1
-    return 0
+def _outcome(record: dict, status: str, failure_class: str | None, failure: str, cleanup: list[str],
+             publication_errors=()):
+    if cleanup or publication_errors:
+        record.update(primaryStatus=status, primaryFailureClass=failure_class, primaryFailure=failure,
+                      cleanupErrors=list(dict.fromkeys(cleanup)))
+    if cleanup:
+        message = '清理失败: ' + '; '.join(record['cleanupErrors'])
+        failure = f'{failure} | {message}' if failure else message
+        status, failure_class = ERROR, 'cleanup'
+    if publication_errors:
+        failure = ' | '.join(filter(None, (failure, *publication_errors)))
+        status, failure_class = ERROR, 'publication'
+    record.update(status=status, failureClass=failure_class)
+    if failure:
+        record['failure'] = failure
 
 
-def classify_error(error: BaseException) -> str:
-    """区分业务断言失败与配置、准备、协议、采集和清理错误。"""
-    return FAILED if isinstance(error, AssertionError) else ERROR
-
-
-def _coverage_gaps(record: dict) -> list[dict]:
-    gaps = list(record.get('coverageGaps') or ())
-    seen = {(item.get('phase'), item.get('id'), item.get('reason')) for item in gaps if isinstance(item, dict)}
-    for item in record.get('incompleteCoverage') or ():
-        if not isinstance(item, dict):
-            continue
-        signature = (item.get('phase'), item.get('id'), item.get('reason'))
-        if signature not in seen:
-            seen.add(signature)
-            gaps.append(item)
-    return gaps
-
-
-def publish_result(
-    directory: Path,
-    record: dict,
-    cases: list[dict],
-    *,
-    primary_file: str,
-    title: str,
-    extra_dirs: list[Path] | None = None,
-    summary: dict | None = None,
-) -> int:
-    """按已确定的终态原子写主记录并派生报告，返回实际退出码。"""
-    statuses = [record['status'], *(case.get('status', ERROR) for case in cases)]
-    code = exit_code(statuses)
-    record['exitCode'] = code
-    primary_path = directory / primary_file
-    write_json_safe(primary_path, record)
+def _publish(directory: Path, filename: str, record: dict, title: str, summary: dict | None,
+             markdown: Callable[[dict], str] | None = None) -> int:
+    """进程退出后冻结机器结果和日志；只有此处可写 JUnit。"""
+    record.setdefault('runId', directory.name)
+    record['acceptable'] = False
+    record['exitCode'] = {ERROR: 2, FAILED: 1}.get(record['status'], 0)
+    primary = directory / filename
     try:
-        render_subcommand(
-            directory,
-            title=title,
-            exit_code=code,
-            primary_file=primary_file,
-            cases=cases,
-            extra_dirs=extra_dirs,
-            summary=summary,
-        )
-    except Exception as report_error:
-        # 派生报告失败不覆盖首发业务/工具结果，仅补充 reportError 并提升退出码。
-        record['reportError'] = str(report_error)
-        record['exitCode'] = 2
-        record['acceptable'] = False
-        write_json_safe(primary_path, record)
-        return 2
-    return code
+        run = RunEvidence(directory, filename, sanitize_json(record))
+        if run.projection_errors:
+            raise ValueError('; '.join(run.projection_errors))
+        states = set()
+        for raw, case in zip(run.entries, run.cases, strict=True):
+            execution, mechanical = machine_state(case)
+            raw.update(execution=execution, mechanical=mechanical)
+            case.update(execution=execution, mechanical=mechanical)
+            states.add(mechanical)
+        if 'mismatched' in states:
+            mechanical = 'mismatched'
+        elif not states or 'missing' in states or record.get('coverageGaps'):
+            mechanical = 'missing'
+        else:
+            mechanical = 'matched'
+        run.record.update(execution='error' if record['status'] == ERROR else 'completed', mechanical=mechanical,
+                          publication=dict(title=title, summary=sanitize_json(summary)), logIndex=run.logs)
+        run.record['review'] = review_state(run, publishing=True)
+        record.update(run.record)
+        write_json(primary, record)
+        write_junit(run)
+        if markdown is not None:
+            primary.with_suffix('.md').write_text(markdown(record), encoding='utf-8', newline='\n')
+        render_html(run, record['review'])
+    except Exception as error:
+        record.setdefault('primaryStatus', record['status'])
+        record.setdefault('primaryFailureClass', record['failureClass'])
+        record.setdefault('primaryFailure', record.get('failure', ''))
+        record.update(reportError=str(error), exitCode=2, execution=ERROR, status=ERROR, failureClass='publication')
+        record.pop('review', None)
+        try:
+            write_json(primary, record)
+        except OSError as write_error:
+            print(f'{primary}: 发布失败: {error}；主记录写入失败: {write_error}', file=sys.stderr)
+    return record['exitCode']
 
 
-def finalize_run(
-    directory: Path,
-    record: dict,
-    cases: list[dict],
-    *,
-    primary_file: str = 'probe-run.json',
-    title: str = 'neoforge-probes',
-    extra_dirs: list[Path] | None = None,
-    summary: dict | None = None,
-) -> int:
-    """核心回归批处理的唯一终态入口，与专项共享状态推导、原子写入与报告发布。"""
-    gaps = _coverage_gaps(record)
-    seen = {(item.get('phase'), item.get('id'), item.get('reason')) for item in gaps}
+def review_run(directory: Path, draft: dict | None = None) -> dict:
+    """仅对已发布的机器记录导出或提交复核，保留全部原始机器字段。"""
+    run = RunEvidence.open(directory)
+    if error := publication_error(run.record):
+        raise ValueError(error)
+    if run.projection_errors:
+        raise ValueError('; '.join(run.projection_errors))
+    if draft is None:
+        return review_template(run)
+    review = review_state(run, draft)
+    updated = dict(run.record, review=review, acceptable=review['status'] == 'accepted')
+    write_json(directory / run.filename, updated)
+    try:
+        render_html(run, review)
+    except Exception:
+        write_json(directory / run.filename, run.record)
+        raise
+    return review
+
+
+def finalize_run(directory: Path, record: dict, *, primary_file: str = 'probe-run.json',
+                 title: str = 'neoforge-probes', summary: dict | None = None) -> int:
+    """从各项首发结果聚合整轮，清理失败单独升级退出码。"""
+    cases = record['items' if primary_file == 'batch.json' else 'cases']
+    cleanup = list(record.get('cleanupErrors', ()))
+    gaps = list(record.get('coverageGaps', ()))
+    failures = {}
+    publication_errors = []
     for case in cases:
-        for item in (*(case.get('coverageGaps') or ()), *(case.get('incompleteCoverage') or ())):
-            if not isinstance(item, dict):
-                continue
-            signature = (item.get('phase'), item.get('id'), item.get('reason'))
-            if signature not in seen:
-                seen.add(signature)
-                gaps.append(item)
+        cleanup.extend(case.get('cleanupErrors', ()))
+        gaps.extend(case.get('coverageGaps', ()))
+        if 'reportError' in case:
+            publication_errors.append(f'{case["name"]}: 报告发布失败: {case["reportError"]}')
+        status = case.get('primaryStatus', case['status'])
+        if status == 'pending':
+            status = ERROR
+        failures.setdefault(status, case)
     if gaps:
         record['coverageGaps'] = gaps
-    if primary_file == 'batch.json':
-        record.setdefault('items', cases)
+    if record.get('error') or record.get('failure'):
+        status, category, message = ERROR, 'tool', record.get('error') or record['failure']
+    elif ERROR in failures or FAILED in failures:
+        status = ERROR if ERROR in failures else FAILED
+        case = failures[status]
+        category = 'assertion' if status == FAILED else case.get('primaryFailureClass', case.get('failureClass')) or 'tool'
+        message = case.get('primaryFailure') or case.get('message') or case.get('failure', '')
+        if case['status'] == 'pending':
+            message = f'{case["name"]}: 用例未生成完整终态'
+    elif gaps or NOT_COVERED in failures or (SKIPPED in failures and not publication_errors and not cleanup):
+        status, category, message = NOT_COVERED, 'coverage', '存在未执行或未覆盖项'
+    elif not cases or failures.keys() - {PASSED, SKIPPED}:
+        status, category, message = ERROR, 'tool', '用例未生成完整终态'
     else:
-        record['cases'] = cases
-    statuses = [case.get('status', ERROR) for case in cases]
-    cleanup = [str(item) for item in record.get('cleanupErrors') or () if item]
-    cleanup.extend(str(item) for case in cases for item in case.get('cleanupErrors') or () if item)
-    runner_failure = record.get('error') or record.get('failure')
-    if runner_failure:
-        status, failure_class, failure = ERROR, record.get('failureClass') or 'tool', str(runner_failure)
-    elif ERROR in statuses:
-        failed = next(case for case in cases if case.get('status') == ERROR)
-        status, failure_class = ERROR, failed.get('failureClass') or 'tool'
-        failure = str(failed.get('message', '')) or '用例发生工具或清理错误'
-    elif FAILED in statuses:
-        failed = next(case for case in cases if case.get('status') == FAILED)
-        status, failure_class, failure = FAILED, 'assertion', str(failed.get('message', ''))
-    elif gaps or any(status in (SKIPPED, NOT_COVERED) for status in statuses):
-        status, failure_class = NOT_COVERED, 'coverage'
-        failure = '; '.join(f'{item.get("phase", "")}/{item.get("id", "")}: {item.get("reason", "")}'.strip('/') for item in gaps)
-        if not failure:
-            failure = next((str(case.get('message', '')) for case in cases if case.get('status') in (SKIPPED, NOT_COVERED)), '存在未覆盖项')
-    elif statuses:
-        status, failure_class, failure = PASSED, None, ''
-    else:
-        status, failure_class, failure = FAILED, record.get('failureClass') or 'assertion', record.get('failure', '')
-    if cleanup:
-        record['primaryStatus'] = status
-        record['primaryFailureClass'] = failure_class
-        if failure:
-            record['primaryFailure'] = failure
-        record['status'] = ERROR
-        record['failureClass'] = 'cleanup'
-        cleanup_text = '; '.join(dict.fromkeys(cleanup))
-        record['failure'] = f'{failure} | 清理失败: {cleanup_text}' if failure else f'清理失败: {cleanup_text}'
-    else:
-        record['status'] = status
-        record['failureClass'] = failure_class
-        if failure:
-            record['failure'] = failure
-    record['acceptable'] = record['status'] == PASSED and not gaps and not cleanup
-    return publish_result(
-        directory, record, cases, primary_file=primary_file, title=title,
-        extra_dirs=extra_dirs, summary=summary,
-    )
+        status, category, message = PASSED, None, ''
+    _outcome(record, status, category, message, cleanup, publication_errors)
+    return _publish(directory, primary_file, record, title, summary)
 
 
 @dataclass
 class ExecutionResult:
-    """单次探针会话的唯一终态发布对象，负责原子持久化与派生报告。"""
+    """单会话专项直接发布自己的观察记录。"""
 
-    name: str
+    record: dict
     surface: str
     primary_file: str = 'result.json'
-    record: dict = field(default_factory=dict)
-    extra_dirs: list[Path] = field(default_factory=list)
     summary: dict | None = None
-    cases: list[dict] | None = None
+    markdown: Callable[[dict], str] | None = None
 
-    def finish(self, error: BaseException | None, cleanup_errors: list[str]) -> int:
+    def finish(self, error: BaseException | None) -> int:
         record = self.record
-        gaps = _coverage_gaps(record)
-        if gaps:
-            record['coverageGaps'] = gaps
-
-        primary_status, primary_class, primary_failure = self._resolve_primary(error, gaps)
-        cleanup = [str(item) for item in cleanup_errors if item]
-        if cleanup:
-            record['primaryStatus'] = primary_status
-            record['primaryFailureClass'] = primary_class
-            if primary_failure:
-                record['primaryFailure'] = primary_failure
-            record['cleanupErrors'] = cleanup
-            record['status'] = ERROR
-            record['failureClass'] = 'cleanup'
-            cleanup_text = '; '.join(cleanup)
-            record['failure'] = (
-                f'{primary_failure} | 清理失败: {cleanup_text}' if primary_failure else f'清理失败: {cleanup_text}'
-            )
-        else:
-            record['status'] = primary_status
-            record['failureClass'] = primary_class
-            if primary_failure:
-                record['failure'] = primary_failure
-
-        record['acceptable'] = record['status'] == PASSED and not gaps and not cleanup
-
-        rendered_cases = self.cases if self.cases is not None else [self._case_record()]
-        directory = Path(record['artifactDir'])
-        return publish_result(
-            directory, record, rendered_cases, primary_file=self.primary_file, title=self.name,
-            extra_dirs=self.extra_dirs, summary=self.summary,
-        )
-
-    def _resolve_primary(self, error: BaseException | None, gaps: list[dict]) -> tuple[str, str | None, str]:
-        record = self.record
+        record['surface'] = self.surface
+        if 'elapsedMs' in (record.get('metrics') or {}):
+            record['duration'] = round(record['metrics']['elapsedMs'] / 1000, 3)
         if error is not None:
-            status = classify_error(error)
-            failure_class = 'assertion' if status == FAILED else 'tool'
-            failure = record.get('failure') or str(error)
-            return status, failure_class, failure
-
-        explicit_status = record.get('status')
-        if explicit_status in (FAILED, ERROR, SKIPPED, NOT_COVERED):
-            default_class = (
-                'assertion' if explicit_status == FAILED
-                else 'tool' if explicit_status == ERROR
-                else 'coverage' if explicit_status == NOT_COVERED
-                else None
-            )
-            return explicit_status, record.get('failureClass') or default_class, record.get('failure', '')
-
-        if gaps:
-            gap_summary = '; '.join(
-                f'{item.get("phase", "")}/{item.get("id", "")}: {item.get("reason", "")}'.strip('/')
-                for item in gaps
-            )
-            return NOT_COVERED, 'coverage', record.get('failure') or f'存在未覆盖项: {gap_summary}'
-
-        if record.get('passed') or explicit_status == PASSED:
-            return PASSED, None, ''
-
-        return FAILED, record.get('failureClass') or 'assertion', record.get('failure', '')
-
-    def _case_record(self) -> dict:
-        record = self.record
-        metrics = record.get('metrics')
-        duration = round(metrics['elapsedMs'] / 1000, 3) if isinstance(metrics, dict) and 'elapsedMs' in metrics else 0
-        case = dict(
-            name=record.get('name', self.name),
-            surface=self.surface,
-            status=record.get('status', ERROR),
-            message=record.get('failure', ''),
-            duration=duration,
-            executed=record.get('executed', True),
-            assertions=record.get('assertions', []),
-            actions=record.get('actions', []),
-            checks=record.get('checks', []),
-            screenshots=record.get('screenshots', []),
-            findings=record.get('findings', []),
-            artifacts=record.get('artifacts', []),
-        )
-        for field_name in (
-            'primaryStatus', 'primaryFailure', 'cleanupErrors', 'coverageGaps', 'incompleteCoverage',
-            'phases', 'excludedPhases', 'acceptable', 'reportError',
-        ):
-            if field_name in record and record[field_name]:
-                case[field_name] = record[field_name]
-        return case
-
-
-def scenario_result(
-    name: str,
-    surface: str,
-    record: dict,
-    runtime,
-    *,
-    primary_file: str = 'result.json',
-    extra_dirs: list[Path] | None = None,
-    summary: dict | None = None,
-    cases: list[dict] | None = None,
-) -> ExecutionResult:
-    """为专项探针构造唯一结果对象。"""
-    record.setdefault('name', name)
-    record.setdefault('artifactDir', str(runtime.directory))
-    return ExecutionResult(
-        name=name,
-        surface=surface,
-        primary_file=primary_file,
-        record=record,
-        extra_dirs=list(extra_dirs or ()),
-        summary=summary,
-        cases=cases,
-    )
+            status = FAILED if isinstance(error, AssertionError) else ERROR
+            category = 'assertion' if status == FAILED else 'tool'
+            message = str(error)
+        elif record.get('status') in (FAILED, ERROR, NOT_COVERED, SKIPPED):
+            status = record['status']
+            category = record.get('failureClass') or {FAILED: 'assertion', ERROR: 'tool'}.get(status, 'coverage')
+            message = record.get('failure', '')
+        elif record.get('coverageGaps'):
+            status, category, message = NOT_COVERED, 'coverage', '存在未覆盖项'
+        elif record.get('status') in (PASSED, 'sampled'):
+            status, category, message = record['status'], None, ''
+        else:
+            status, category, message = ERROR, 'tool', '专项未生成完整终态'
+        _outcome(record, status, category, message, record.get('cleanupErrors', []))
+        return _publish(Path(record['artifactDir']), self.primary_file, record, record['name'], self.summary, self.markdown)

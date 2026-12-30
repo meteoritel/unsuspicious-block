@@ -9,7 +9,7 @@
 | [`toolslib/`](toolslib/) | 跨工具公共底座 | 深度无关的 `repo_root()`、Git 可分发文件清单、`mod_assets_dir()` 与控制台编码初始化 |
 | [`checks/`](checks/) | 源码、文档、i18n、隔离、UI Kit 与发布物校验 | 独占 [`checkslib/`](checks/checkslib/) 解析源码与配置，不修改被检文件 |
 | [`drawer/`](drawer/) | 程序化像素艺术与 UI 纹理生成框架及脚本 | 基于 [`drawlib/`](drawer/drawlib/) 封装画布、色板、ASCII 字形、九宫格、防重叠图集与预览 |
-| [`diagnostics/`](diagnostics/) | 游戏运行期日志性能分析与存档检验 | 读取指定或最新测试日志与 `.dat` 缓存，只读源存档、仅向显式路径输出报告 |
+| [`diagnostics/`](diagnostics/) | 运行日志分析、存档检验和探针离线复核 | 源存档只读；探针复核写回与 HTML 重绘限定在指定运行目录 |
 | [`probes/`](probes/README.md) | NeoForge 功能探针、素材采集、专项巡检与性能基准 | 按用例准备隔离会话，采集游戏日志、客户端截图和 JEI 卡片 |
 
 ```mermaid
@@ -17,7 +17,9 @@ flowchart LR
     CK["checks/ (源码与构建门禁)"] --> CL["checks/checkslib/"]
     DR["drawer/ (贴图生成与 --check)"] --> DL["drawer/drawlib/"]
     DG["diagnostics/ (日志与存档诊断)"] --> TL["toolslib/ (仓库定位与 CLI)"]
-    PR["probes/run.py (本地开发探针)"] --> TL
+    DG --> EV["probelib (证据读取、复核与报告)"]
+    PR["probes/run.py (本地开发探针)"] --> EV
+    PR --> TL
     PR --> Bridge["probes/bridge/ (AutoJS 与 JEI 桥接)"]
     CL --> TL
     DL --> TL
@@ -41,7 +43,7 @@ flowchart LR
 
 每个入口支持 `--root <项目目录>`；具体参数查 `--help`。通过返回 `0`，发现违规返回 `1`，缺少必需输入或工具环境错误返回 `2`。诊断包含文件、可确定的行号、规则 ID 和问题。
 
-脚本探针的 Java 契约检查随已授权的 AutoJS 会话准备运行，入口和声明格式见[探针指南](probes/README.md#本地运行)。
+已授权的 AutoJS 会话在准备阶段执行探针契约门禁。脚本与桥接声明见[探针编写指南](../docs/guides/probe-authoring.md)。
 
 文档检查解析文件目标和 Wiki 无扩展名页名，隔离代码围栏与行内代码，核对文档入口可达性。标题锚点由编辑核对，新增交叉引用使用文件链接与小节名称。写作语义按[文档维护](../docs/README.md)审校。
 
@@ -83,7 +85,7 @@ Gradle 默认使用 `python`，可通过 `-Prepository_python=<解释器路径>`
 
 | 入口 | 用途 | 参数查 `--help` |
 |---|---|---|
-| [`probe_digest.py`](diagnostics/probe_digest.py) | 统一机械解析探针运行目录，输出低 Token 四块摘要、按字节偏移/聚类 ID/RPC ID 切片与隐性异常快筛 | 支持 `summary`（`--format md|json`、`--include-noise`）、`triage`、`slice`（`--cluster`、`--file`/`--byte-offset`、`--rpc-id`） |
+| [`probe_digest.py`](diagnostics/probe_digest.py) | 按运行目录复核机器结果、证据完整性与分项判断，见[离线复核与写回](../docs/guides/probes.md#4-离线复核与写回) | `summary` 摘要、`triage` 快筛、`slice` 按步骤或原文位置切片、`review` 导出复核表或用 `--input` 写回、`refresh` 仅重绘 HTML |
 | [`loot_simulation_profile.py`](diagnostics/loot_simulation_profile.py) | 关联目录重建或启动会话日志，导出逐表计时、测量与黑箱试抽磁盘命中、惰性预热、场景投递、四层编码与客户端阶段耗时 | 支持 `--log`、`--client-log`、`--round`（含 `session`）、`--baseline`、`--csv`、`--report`、`--evidence` |
 | [`read_loot_probability_save.py`](diagnostics/read_loot_probability_save.py) | 扫描 `<world>/data/unsuspiciousblock/loot_cache/` 的测量与黑箱试抽分区，输出格式版本、桶分布与按表汇总 | 支持显式缓存目录、`--table` 展开条目、`--show-items` 展开逐签名与来源概率 |
 

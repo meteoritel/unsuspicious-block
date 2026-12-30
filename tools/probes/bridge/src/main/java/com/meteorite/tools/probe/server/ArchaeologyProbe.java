@@ -5,7 +5,7 @@ import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScan
 import com.meteorite.unsuspiciousblock.core.blockentity.PendingJournalHost;
 import com.meteorite.unsuspiciousblock.core.blockentity.PotteryWheelBlockEntity;
 import com.meteorite.unsuspiciousblock.core.enchantment.EnchantedBookRoller;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.GeneratedLootInventory;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.InventoryLootTracking;
 import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxContents;
 import com.meteorite.unsuspiciousblock.core.world.NaturalBoneBlockTracker;
 import net.minecraft.core.BlockPos;
@@ -50,9 +50,21 @@ public final class ArchaeologyProbe {
         return JournalSnapshot.json(result);
     }
 
-    /** 检查实际生成的第三方库存是否具备结算能力。 */
-    public static boolean tracksGeneratedLoot(Container inventory) {
-        return inventory instanceof GeneratedLootInventory;
+    /** 外置追踪在取空时可回收，独立保留物理库存和当前玩家可领取的签名余量。 */
+    public static String inventorySnapshot(ServerPlayer player, Container inventory) {
+        var items = new LinkedHashMap<String, Integer>();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            var stack = inventory.getItem(slot);
+            if (!stack.isEmpty()) {
+                items.merge(itemId(stack), stack.getCount(), Integer::sum);
+            }
+        }
+        var tracking = InventoryLootTracking.resolve(player, inventory);
+        var snapshot = new LinkedHashMap<String, Object>();
+        snapshot.put("items", items);
+        snapshot.put("generation", tracking == null ? null : tracking.generation());
+        snapshot.put("remaining", tracking == null ? null : tracking.remaining());
+        return JournalSnapshot.json(snapshot);
     }
 
     /** 执行真实伤害和菜单取物，读回标本盒内容及菜单失效状态。 */

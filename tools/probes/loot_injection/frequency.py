@@ -8,7 +8,7 @@ from random import Random
 from probelib.cases import catalog_generation
 from loot_injection.run import expression, rebuild_tables
 from probelib.autojs import ProbeError
-from probelib.runtime import write_json
+from probelib.execution import write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
 

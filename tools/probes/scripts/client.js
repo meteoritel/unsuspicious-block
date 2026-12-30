@@ -31,11 +31,20 @@ Probe.use = function() {
     client.options.keyUse.setDown(false);
     return {tick: client.player.tickCount};
 };
-Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.client.JournalClientProbe'); };
-Probe.scanInputReady = function() {
-    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    return this.journalBridge().scanInputReady(this.client(), pos);
+Probe.useBridge = function() { return this.type('com.meteorite.tools.probe.client.UseClientProbe'); };
+Probe.useTracked = function(actionId) {
+    return JSON.parse(String(this.useBridge().useTracked(actionId)));
 };
+Probe.scanInteraction = function(actionId) {
+    return {receipt: JSON.parse(String(this.useBridge().useReceipt(actionId))), client: this.scanView()};
+};
+Probe.scanView = function() {
+    return JSON.parse(String(this.useBridge().scanView()));
+};
+Probe.notifications = function(afterSeq) {
+    return JSON.parse(String(this.type('com.meteorite.tools.probe.client.NotificationProbe').notifications(afterSeq)));
+};
+Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.client.JournalClientProbe'); };
 Probe.entityInput = function() {
     var client = this.client(), hit = client.hitResult;
     return {ready: client.screen === null && client.getOverlay() === null,
@@ -51,6 +60,13 @@ Probe.holdUse = function() {
     this.type('net.minecraft.client.KeyMapping').click(this.type('com.mojang.blaze3d.platform.InputConstants$Type').MOUSE.getOrCreate(1));
     client.options.keyUse.setDown(true);
     return {tick: client.player.tickCount};
+};
+Probe.journalInput = function() {
+    var client = this.client(), state = this.ready();
+    var registry = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    state.loading = client.getOverlay() !== null;
+    state.item = String(registry.getKey(client.player.getInventory().getItem(1).getItem()));
+    return state;
 };
 Probe.openJournal = function() {
     var client = this.client();
@@ -103,6 +119,7 @@ Probe.guiScale = function(scale) {
 };
 Probe.releaseInput = function() {
     var client = this.client();
+    this.useBridge().cancelTracking();
     client.options.keyUse.setDown(false);
     client.options.keyAttack.setDown(false);
     if (client.player !== null && client.player.isUsingItem()) client.gameMode.releaseUsingItem(client.player);
@@ -120,7 +137,6 @@ Probe.presentation = function() {
     return {width: window.getScreenWidth(), height: window.getScreenHeight(), scale: client.options.guiScale().get()};
 };
 Probe.restorePresentation = function(value) {
-    this.releaseInput(); this.closeScreen();
     this.guiScale(value.scale); this.resize(value.width, value.height);
     return true;
 };

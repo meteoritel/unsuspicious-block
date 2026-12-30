@@ -10,7 +10,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolslib.cli import configure_console
 from toolslib.repo import repo_root
-from probelib.autojs import ProbeError
+from probelib.autojs import ProbeError, active_case
 from probelib.cases import Case
 from probelib.environment import (
     DEFAULT_CONFIG_PATH,
@@ -21,53 +21,33 @@ from probelib.environment import (
 )
 from probelib.metrics import Metrics
 from probelib.preparation import PreparationBatch, gradle
-from probelib.execution import finalize_run
-from probelib.runtime import Runtime, digest, read_artifact, validate_mod_jar, write_json
+from probelib.execution import finalize_run, write_json
+from probelib.runtime import Runtime, digest, read_artifact, validate_mod_jar
 from probelib.workspace import resolve_run_directory
 
 
 def case_record(spec, *, status='error', **fields):
     return dict(name=spec.id, surface=spec.surface, status=status, assertions=[], screenshots=[], duration=0,
+                requiredChecks=[check.id for check in spec.required],
                 **fields)
 
 
-def _control_snapshot_counts(runtime):
-    sides = set(runtime.controls) | set(runtime.archived_diagnostics) | set(runtime.archived_recoveries)
-    diag = {}
-    rec = {}
-    for side in sides:
-        live = runtime.controls.get(side)
-        diag[side] = len(runtime.archived_diagnostics.get(side, ())) + (len(live.diagnostics) if live else 0)
-        rec[side] = len(runtime.archived_recoveries.get(side, ())) + (len(live.recoveries) if live else 0)
-    return diag, rec
+def _checkpoint(directory, snapshot, case):
+    try:
+        write_json(directory / 'probe-run.json', snapshot)
+    except (OSError, ValueError, TypeError) as error:
+        case.setdefault('evidenceGaps', []).append(f'{snapshot["phase"]} 保存用例现场失败: {error}')
 
 
-def _control_delta(runtime, before_diag, before_rec):
-    sides = set(runtime.controls) | set(runtime.archived_diagnostics) | set(runtime.archived_recoveries)
-    diagnostics = {}
-    recoveries = {}
-    for side in sides:
-        live = runtime.controls.get(side)
-        all_diag = list(runtime.archived_diagnostics.get(side, ())) + (live.diagnostics[:] if live else [])
-        all_rec = list(runtime.archived_recoveries.get(side, ())) + (live.recoveries[:] if live else [])
-        diagnostics[side] = all_diag[before_diag.get(side, 0):]
-        recoveries[side] = all_rec[before_rec.get(side, 0):]
-    return diagnostics, recoveries
-
-
-def run_case(spec, runtime):
-    name = spec.id
-    record = case_record(spec, session=runtime.directory.name)
-    if spec.asset:
-        record['language'] = runtime.needs.language
+def run_case(spec, runtime, run_record):
+    record = case_record(spec, session=runtime.directory.name, language=runtime.needs.language, phase='case')
     started = time.monotonic()
-    before_diag, before_rec = _control_snapshot_counts(runtime)
-    evidence = dict(name=name, phase='case', assertions=[], screenshots=[])
-    probe = Case(runtime, evidence, spec.required)
+    probe = Case(runtime, record, spec.required)
+    token = active_case.set(record)
     try:
         spec.execute(probe)
         probe.verdict.complete()
-        if spec.surface == 'gui' and not any(not shot.get('diagnostic') for shot in evidence['screenshots']):
+        if spec.surface == 'gui' and not any(not shot.get('diagnostic') for shot in record['screenshots']):
             raise ProbeError('GUI 用例缺少实际 PNG')
         record['status'] = 'pass'
     except AssertionError as error:
@@ -75,17 +55,22 @@ def run_case(spec, runtime):
     except Exception as error:
         record.update(status='error', message=str(error), traceback=traceback.format_exc())
     finally:
-        if record['status'] != 'pass':
-            probe.diagnostic_screenshot()
-        if probe.cleanup():
-            record['primaryStatus'] = record['status']
-            record['primaryFailure'] = record.get('message', '')
-            record.update(status='error', message='清理失败: ' + '; '.join(evidence['cleanupErrors']))
+        record['checks'] = list(probe.verdict.results.values())
+        try:
+            if record['status'] != 'pass':
+                probe.diagnostic_screenshot()
+            checkpoint = dict(run_record, cases=[*run_record['cases'], record], phase='before-cleanup')
+            _checkpoint(runtime.directory.parent, checkpoint, record)
+        finally:
+            try:
+                probe.cleanup()
+            finally:
+                active_case.reset(token)
+        if errors := record.get('cleanupErrors'):
+            record.update(primaryStatus=record['status'], primaryFailure=record.get('message', ''),
+                          status='error', message='清理失败: ' + '; '.join(errors))
         record['duration'] = round(time.monotonic() - started, 3)
-        record['diagnostics'], record['actionRecoveries'] = _control_delta(runtime, before_diag, before_rec)
-    record.update(assertions=evidence['assertions'], screenshots=evidence['screenshots'],
-                  checks=list(probe.verdict.results.values()))
-    return evidence | record
+    return record
 
 
 def execute_plan(root, directory, plan, config, arguments, record, recipe_cards, metrics):
@@ -100,7 +85,7 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
             gradle(root, ['build', 'writeProbeArtifact'], directory / 'build.log')
         artifact = root / 'build/probes/artifact.json'
     release_hash = digest(Path(read_artifact(artifact)['jar']))
-    exit_code = 0
+    record['buildHash'] = release_hash
     for index, session_plan in enumerate(plan, start=1):
         needs, names = session_plan.needs, session_plan.cases
         session_dir = directory / f'{index:02d}'
@@ -121,24 +106,22 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
             record['phase'] = 'cases'
             for name in names:
                 with runtime.metrics.measure('case.' + name):
-                    result = run_case(CASES[name], runtime)
+                    result = run_case(CASES[name], runtime, record)
                 record['cases'].append(result)
-                write_json(directory / 'probe-run.json', record)
+                _checkpoint(directory, record, result)
                 print(f'{name} [{needs.language}]: {result["status"]}', flush=True)
-                exit_code = max(exit_code, {'pass': 0, 'fail': 1, 'error': 2}[result['status']])
-                if exit_code == 2:
-                    break
+                if result['status'] == 'error':
+                    return
+                runtime.require_live_processes()
         finally:
-            errors = runtime.close()
+            with runtime.capture_logs(session, 'tailLogs'):
+                errors = runtime.close()
             session['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
             metrics.include(runtime.metrics)
             record['cleanupErrors'].extend(f'{session_dir.name}: {message}' for message in errors)
             session['manifest'] = f'{session_dir.name}/manifest.json' if runtime.manifest else None
-            if errors:
-                exit_code = 2
-        if exit_code == 2:
-            break
-    return exit_code
+        if errors:
+            return
 
 
 def run_env_command(argv):
@@ -296,16 +279,15 @@ def main(argv=None):
             ]), ensure_ascii=False, indent=2))
             return 0
         directory.mkdir(parents=True)
+        record['runId'] = directory.name
         owns_directory = True
-        exit_code = execute_plan(root, directory, plan, config, arguments, record, recipe_cards, metrics)
+        execute_plan(root, directory, plan, config, arguments, record, recipe_cards, metrics)
     except (ProbeError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
         record.update(error=str(error), traceback=traceback.format_exc())
         print(f'[{record["phase"]}] {error}', file=sys.stderr)
         exit_code = 2
     finally:
         if owns_directory:
-            if record['cleanupErrors']:
-                exit_code = 2
             for needs, name in planned_cases[len(record['cases']):]:
                 reason = record.get('error') or '前序工具错误，未执行'
                 skipped = case_record(CASES[name], status='skipped', message=reason, reason=reason, executed=False)
@@ -313,8 +295,7 @@ def main(argv=None):
                     skipped['language'] = needs.language
                 record['cases'].append(skipped)
             record['metrics'] = metrics.summary()
-            bases = [directory / session['name'] for session in record.get('sessions', []) if session.get('name')]
-            exit_code = finalize_run(directory, record, record['cases'], extra_dirs=bases)
+            exit_code = finalize_run(directory, record)
             print(f'证据: {directory}')
     return exit_code
 

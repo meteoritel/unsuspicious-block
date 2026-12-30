@@ -12,99 +12,51 @@ if str(TOOLS_DIR / 'probes') not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR / 'probes'))
 
 from toolslib.cli import configure_console
-from probelib.evidence import case_entries, collect_findings, discover_bases, load_primary
-from probelib.log_scanner import decode_rpc_line, read_byte_slice, scan_run_logs
+from probelib.evidence import RunEvidence, evidence_path
+from probelib.execution import review_run
+from probelib.log_scanner import decode_rpc_line, read_byte_slice
+from probelib.report import render_html
+from probelib.review import review_state
 
 
-def _extract_outcomes(primary_name: str | None, primary: dict[str, Any]) -> dict[str, Any]:
+def _extract_outcomes(run: RunEvidence) -> dict:
+    primary = run.record
+    review = review_state(run)
     items = []
-    gaps = []
-    cleanup_errors = list(primary.get('cleanupErrors') or ())
-    for case in case_entries(primary_name, primary):
-        status = case.get('status', 'unknown')
+    for case in run.cases:
         entry = dict(
-            name=case.get('name', 'unknown'),
-            status=status,
-            executed=case.get('executed', True),
-            message=case.get('message') or case.get('failure') or case.get('reason', ''),
+            name=case['name'], session=case['session'], language=case.get('language'),
+            execution=case.get('execution'), mechanical=case.get('mechanical'),
+            status=case['status'], executed=case.get('executed', True), message=case['message'],
         )
-        if case.get('primaryStatus'):
-            entry['primaryStatus'] = case['primaryStatus']
-            entry['primaryFailure'] = case.get('primaryFailure') or case.get('primaryMessage', '')
-        failed_checks = [
-            dict(
-                id=check.get('id'),
-                phase=check.get('phase'),
-                status=check.get('status') or ('pass' if check.get('passed') else 'fail'),
-                reason=check.get('reason', ''),
-                expected=check.get('expected'),
-                actual=check.get('actual'),
-            )
-            for check in case.get('checks', ())
-            if isinstance(check, dict) and (check.get('passed') is False or check.get('status') in ('fail', 'blocked', 'not_covered'))
-        ]
-        failed_assertions = [
-            dict(
-                id=assertion.get('id') or assertion.get('label'),
-                phase=assertion.get('phase'),
-                status=assertion.get('status') or ('pass' if assertion.get('passed') else 'fail'),
-                reason=assertion.get('reason', ''),
-                expected=assertion.get('expected'),
-                actual=assertion.get('actual'),
-            )
-            for assertion in case.get('assertions', ())
-            if isinstance(assertion, dict) and (assertion.get('passed') is False or assertion.get('status') in ('fail', 'blocked', 'not_covered'))
-        ]
-        if failed_checks:
-            entry['failedChecks'] = failed_checks
-        if failed_assertions:
-            entry['failedAssertions'] = failed_assertions
+        for key in ('primaryStatus', 'primaryFailure', 'cleanupErrors', 'reportError', 'framePolicy', 'links'):
+            if key in case:
+                entry[key] = case[key]
+        if case['steps']:
+            entry['steps'] = [dict(id=step['id'], label=step['label'], purpose=step['purpose'],
+                                   frames=step['frames'], inputAction=step.get('inputAction')) for step in case['steps']]
+        for field, label in (('checks', 'failedChecks'), ('assertions', 'failedAssertions')):
+            failures = [row for row in case[field] if row['status'] != 'pass']
+            if failures:
+                entry[label] = failures
         items.append(entry)
-        if entry['executed'] is False or status in ('skipped', 'not_covered'):
-            gaps.append(dict(kind='skipped' if status == 'skipped' else 'not_covered',
-                             name=entry['name'], reason=entry['message']))
-        for gap in case.get('coverageGaps') or case.get('incompleteCoverage') or ():
-            if isinstance(gap, dict):
-                gaps.append(dict(kind='coverage_gap', **gap))
-        cleanup_errors.extend(case.get('cleanupErrors') or ())
     return dict(
-        primaryFile=primary_name,
-        status=primary.get('status'),
-        exitCode=primary.get('exitCode'),
-        acceptable=primary.get('acceptable'),
-        reportError=primary.get('reportError'),
-        items=items,
-        gaps=gaps,
-        cleanupErrors=cleanup_errors,
+        runId=primary.get('runId', run.directory.name), primaryFile=run.filename,
+        execution=primary.get('execution'), mechanical=primary.get('mechanical'),
+        primaryStatus=primary.get('primaryStatus'), primaryFailure=primary.get('primaryFailure'),
+        review=review, status=primary.get('status'), exitCode=primary.get('exitCode'),
+        acceptable=review['status'] == 'accepted', reportError=primary.get('reportError'),
+        items=items, sessions=run.sessions, gaps=review['gaps'], cleanupErrors=primary.get('cleanupErrors', []),
     )
 
 
-def _extract_ui(primary_name: str | None, primary: dict[str, Any]) -> dict[str, Any]:
-    """收集截图元数据与通用发现项；不解释任何具体探针字段。"""
-    screenshots = []
-    cases = case_entries(primary_name, primary)
-    for case in cases:
-        name = case.get('name', 'run')
-        for shot in case.get('screenshots', ()):
-            if isinstance(shot, dict):
-                screenshots.append(dict(
-                    case=name,
-                    relative=shot.get('relative') or shot.get('path'),
-                    screen=shot.get('screen'),
-                    width=shot.get('width'),
-                    height=shot.get('height'),
-                    diagnostic=bool(shot.get('diagnostic', False)),
-                ))
-    return dict(screenshots=screenshots, findings=collect_findings(cases))
-
-
 def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any]:
-    """生成运行目录的紧凑结构化摘要，供 Agent 或报告消费。"""
-    primary_name, primary = load_primary(run_dir)
-    bases = discover_bases(run_dir, primary_name, primary)
-    logs = scan_run_logs(run_dir, bases)
-    outcomes = _extract_outcomes(primary_name, primary)
-    ui = _extract_ui(primary_name, primary)
+    """生成当前证据摘要，机器状态和日志索引保持发布时口径。"""
+    run = RunEvidence.open(run_dir)
+    logs = run.logs
+    outcomes = _extract_outcomes(run)
+    ui = dict(screenshots=[shot for case in run.cases for shot in case['screenshots']],
+              findings=[item for case in run.cases for item in case['findings']])
 
     triage_alerts: list[dict[str, Any]] = []
     if logs['crashes']:
@@ -117,6 +69,9 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
                            count=cluster['count'], first=cluster['first'], sample=cluster['sample'][:220])
                       for cluster in unknown_errors],
         ))
+    warnings = [item['clusterId'] for item in logs['unknownIssues'] if item['severity'] == 'WARN']
+    if warnings:
+        triage_alerts.append(dict(kind='unknown_warnings', clusters=warnings))
     if logs['missingLogs']:
         triage_alerts.append(dict(kind='missing_logs', details=logs['missingLogs']))
     notable_findings = [item for item in ui['findings'] if item.get('severity') in ('warn', 'error')]
@@ -162,27 +117,55 @@ def format_markdown(digest: dict) -> str:
     outcomes = digest['outcomes']
     logs = digest['logs']
     ui = digest['ui']
+    review = outcomes['review']
     lines = [
-        f'# 探针运行摘要：{Path(digest["runDir"]).name}',
+        f'# 探针运行摘要：{outcomes["runId"]}',
         '',
         f'- 主记录：`{outcomes["primaryFile"] or "缺失"}` · 状态：`{outcomes["status"]}` · 退出码：`{outcomes["exitCode"]}` · 可验收：`{outcomes["acceptable"]}`',
         '',
         '## 1. 改动结果',
+        f'- 执行：`{outcomes["execution"]}` · 机械检查：`{outcomes["mechanical"]}` · 当前完整性：`{review["integrity"]}` · 复核：`{review["status"]}`',
+        f'- 构建（会话 / SHA-256）：`{review["binding"]["build"]}`',
     ]
+    if outcomes['primaryStatus']:
+        lines.append(f'- 首发判定：`{outcomes["primaryStatus"]}` {outcomes["primaryFailure"] or ""}')
+    if review['reviewer']:
+        lines.append(f'- 复核者：{review["reviewer"]}')
+    for decision in (*review['items'], *review['childReviews']):
+        if 'scenario' in decision:
+            lines.append(f'- 子场景 `{decision["scenario"]}` · 复核者：{decision["reviewer"]}')
+        refs = ', '.join(decision['evidence'])
+        lines.append(f'  - `{decision["id"]}` **{decision["status"]}** {decision["reason"]} · 证据：`{refs}`')
+        for note in decision['unexpected']:
+            lines.append(f'    - 意外现象：{note}')
+        if decision['next']:
+            lines.append(f'    - 补证：{decision["next"]}')
     for item in outcomes['items']:
-        line = f'- `{item["name"]}`: **{item["status"]}**'
+        scope = '/'.join(filter(None, (item['session'], item['name'], item['language'])))
+        line = f'- `{scope}`: **{item["status"]}** · {item["execution"]} / {item["mechanical"]}'
         if item.get('executed') is False:
             line += ' (未执行)'
         if item.get('message'):
             line += f' — {item["message"]}'
         lines.append(line)
-        for fail in item.get('failedChecks', ()) + item.get('failedAssertions', ()):
+        if item.get('reportError'):
+            lines.append(f'  - 报告发布失败：{item["reportError"]}')
+        if item.get('framePolicy') == 'text-only':
+            lines.append('  - 仅采集 Tooltip 文本，未审画面。')
+        for step in item.get('steps', ()):
+            lines.append(f'  - `{step["id"]}` {step["label"]} · {step["purpose"]} · {", ".join(step["frames"])}')
+        for fail in (*item.get('failedChecks', ()), *item.get('failedAssertions', ())):
             lines.append(
                 f'  - `[{fail["status"].upper()}]` {fail.get("phase") or ""}/{fail.get("id")}: '
                 f'{fail.get("reason") or ""} (expected={fail.get("expected")!r}, actual={fail.get("actual")!r})'
             )
 
     lines.extend(['', '## 2. 日志异常'])
+    for session in outcomes['sessions']:
+        for row in session['tailLogs']:
+            lines.append(f'- 尾段 PID {row["pid"]} `{row["file"]}:{row["byteOffset"]}+{row["byteLength"]}`')
+        for event in session['sessionNotifications']:
+            lines.append(f'- 会话通知：`{json.dumps(event, ensure_ascii=False)}`')
     if logs['crashes']:
         lines.append(f'- **崩溃报告**：{", ".join(logs["crashes"])}')
     if logs['unknownIssues']:
@@ -200,17 +183,23 @@ def format_markdown(digest: dict) -> str:
     if logs['rpc']['errorCount'] or logs['rpc']['slowCalls']:
         lines.append(f'- RPC 异常 `{logs["rpc"]["errorCount"]}` 条，慢调用 `{len(logs["rpc"]["slowCalls"])}` 条。')
 
-    lines.extend(['', '## 3. 玩家界面（需人工复核视觉效果）'])
+    lines.extend(['', '## 3. 玩家界面'])
     if ui['screenshots']:
         for shot in ui['screenshots']:
-            meta = f'{shot.get("screen") or ""} {shot.get("width") or ""}x{shot.get("height") or ""}'.strip()
-            lines.append(f'- `{shot["relative"]}` ({meta})' + (' [诊断图]' if shot['diagnostic'] else ''))
+            size = f'{shot["width"]}x{shot["height"]}' if shot.get('width') and shot.get('height') else ''
+            tags = ' · '.join(filter(None, (shot['case'], shot['language'], shot['source'], shot['purpose'],
+                                             shot.get('screen'), size)))
+            lines.append(f'- `{shot["relative"]}` ({tags})' + ('' if shot['available'] else ' **缺少原图**'))
     else:
         lines.append('- 无截图产物。')
     for finding in ui['findings']:
         lines.append(f'- **[{str(finding.get("severity", "info")).upper()}]** `{finding.get("case")}/{finding.get("id")}`: {finding.get("message", "")}')
 
     lines.extend(['', '## 4. 缺口与隐性告警'])
+    for gap in outcomes['gaps']:
+        lines.append(f'- {gap}')
+    for error in outcomes['cleanupErrors']:
+        lines.append(f'- 清理失败：{error}')
     if digest['triageAlerts']:
         for alert in digest['triageAlerts']:
             lines.append(f'- **{alert["kind"]}**')
@@ -244,38 +233,45 @@ def cmd_triage(args) -> int:
 
 def cmd_slice(args) -> int:
     run_dir = args.run_dir
+    run = RunEvidence.open(run_dir)
+    if args.step:
+        print(json.dumps(run.step(args.step), ensure_ascii=False, indent=2))
+        return 0
     if args.cluster:
-        digest = build_digest(run_dir, include_noise=True)
-        pool = (
-            digest['logs']['unknownIssues']
-            + digest['logs']['expectedFixtureWarnings']
-            + digest['logs'].get('knownEnvNoise', [])
-        )
+        logs = run.logs
+        pool = [*logs['unknownIssues'], *logs['expectedFixtureWarnings'], *logs['knownEnvNoise']]
         cluster = next((item for item in pool if item['clusterId'] == args.cluster), None)
         if cluster is None:
             print(f'未找到聚类 ID: {args.cluster}', file=sys.stderr)
             return 2
-        loc = cluster['last'] if args.occurrence == 'last' else cluster['first']
+        if args.occurrence in ('first', 'last'):
+            loc = cluster[args.occurrence]
+        else:
+            occurrence = int(args.occurrence)
+            if not 1 <= occurrence <= len(cluster['locations']):
+                raise ValueError(f'聚类出现序号越界: {occurrence}')
+            loc = cluster['locations'][occurrence - 1]
         sliced = read_byte_slice(run_dir, loc['file'], loc['byteOffset'], loc['byteLength'],
                                  context_bytes=args.context_bytes)
         print(json.dumps(dict(cluster=cluster, slice=sliced), ensure_ascii=False, indent=2))
         return 0
 
     if args.rpc_id is not None:
-        primary_name, primary = load_primary(run_dir)
-        bases = discover_bases(run_dir, primary_name, primary)
-        rpc_info = scan_run_logs(run_dir, bases)['rpc']
+        rpc_info = run.logs['rpc']
         matches = []
         for rel in rpc_info['files']:
             if args.file and rel != args.file:
                 continue
-            with (run_dir / rel).open('r', encoding='utf-8', errors='replace') as stream:
+            path = run_dir / evidence_path(run_dir, '', rel)
+            with path.open('r', encoding='utf-8', errors='replace') as stream:
                 for line_no, raw in enumerate(stream, start=1):
                     if not raw.strip():
                         continue
-                    decoded = decode_rpc_line(raw)
+                    try:
+                        decoded = decode_rpc_line(raw)
+                    except ValueError:
+                        continue  # 损坏行在 RPC 错误索引中按字节定位，继续寻找后续有效回执。
                     if str(decoded.get('id')) == str(args.rpc_id) or decoded.get('actionId') == args.rpc_id:
-                        decoded.pop('body', None)
                         matches.append(dict(file=rel, line=line_no, record=decoded))
         if not matches:
             print(f'未找到 RPC 记录: {args.rpc_id}', file=sys.stderr)
@@ -304,10 +300,18 @@ def main(argv=None) -> int:
     p_tri = sub.add_parser('triage', help='快筛假绿灯与隐性异常（发现告警返回 1，无告警返回 0）')
     p_tri.add_argument('run_dir', type=Path, help='探针运行目录')
 
-    p_slc = sub.add_parser('slice', help='按聚类 ID、字节偏移或 RPC ID 精准拉取局部原文切片')
+    p_refresh = sub.add_parser('refresh', help='按当前证据重绘 HTML，保留机器记录和 JUnit')
+    p_refresh.add_argument('run_dir', type=Path, help='探针运行目录')
+
+    p_review = sub.add_parser('review', help='导出复核模板或按模板写回判断并刷新 HTML')
+    p_review.add_argument('run_dir', type=Path, help='探针运行目录')
+    p_review.add_argument('--input', type=Path, help='填写完毕的 JSON 复核表，省略时输出模板')
+
+    p_slc = sub.add_parser('slice', help='按步骤、聚类 ID、字节偏移或 RPC ID 拉取原文')
+    p_slc.add_argument('--step', help='步骤 ID，显示回执、前后状态与分端原文位置')
     p_slc.add_argument('run_dir', type=Path, help='探针运行目录')
     p_slc.add_argument('--cluster', help='异常聚类 ID')
-    p_slc.add_argument('--occurrence', choices=('first', 'last'), default='first')
+    p_slc.add_argument('--occurrence', default='first', help='first、last 或从 1 开始的聚类出现序号')
     p_slc.add_argument('--file', help='相对运行目录的文件路径')
     p_slc.add_argument('--byte-offset', type=int, help='起始字节偏移')
     p_slc.add_argument('--bytes', type=int, default=512, help='目标字节长度')
@@ -318,11 +322,26 @@ def main(argv=None) -> int:
     if not args.run_dir.is_dir():
         print(f'运行目录不存在: {args.run_dir}', file=sys.stderr)
         return 2
-    if args.command == 'summary':
-        return cmd_summary(args)
-    if args.command == 'triage':
-        return cmd_triage(args)
-    return cmd_slice(args)
+    try:
+        if args.command == 'summary':
+            return cmd_summary(args)
+        if args.command == 'triage':
+            return cmd_triage(args)
+        if args.command == 'refresh':
+            run = RunEvidence.open(args.run_dir)
+            if not run.filename:
+                raise ValueError('缺少运行主记录')
+            render_html(run, review_state(run))
+            print(run.directory / 'index.html')
+            return 0
+        if args.command == 'review':
+            draft = json.loads(args.input.read_text(encoding='utf-8-sig')) if args.input else None
+            print(json.dumps(review_run(args.run_dir, draft), ensure_ascii=False, indent=2))
+            return 0
+        return cmd_slice(args)
+    except (OSError, ValueError) as error:
+        print(f'{args.command}: {error}', file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':

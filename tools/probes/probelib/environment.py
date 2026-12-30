@@ -247,15 +247,13 @@ def add_session_arguments(
     *,
     artifact_default: Path | None = None,
     config_default: Path | None = None,
-    run_dir_aliases: tuple[str, ...] = ('--run-dir',),
-    run_dir_dest: str = 'run_dir',
     include_neoforge: bool = False,
     include_offline: bool = False,
     include_heap: bool = False,
 ):
     """向命令解析器注册统一的探针环境与运行目录参数。"""
     parser.add_argument('--config', type=Path, default=config_default, help='本地依赖配置，默认 .local/probes.json')
-    parser.add_argument(*run_dir_aliases, dest=run_dir_dest, type=Path, help=RUN_DIR_HELP)
+    parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--artifact', type=Path, default=artifact_default, help='宿主 artifact.json 路径')
     parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端，不抢焦点或鼠标')
     if include_neoforge:
@@ -280,18 +278,15 @@ def open_session(root: Path, args, needs, prefix: str, **runtime_options):
     """统一执行目录解析、环境校验与隔离会话构建。"""
     from .runtime import Runtime
 
-    requested = getattr(args, 'run_dir', None)
-    if requested is None:
-        requested = getattr(args, 'output', None)
-    directory = resolve_run_directory(root, requested, prefix=prefix)
+    directory = resolve_run_directory(root, args.run_dir, prefix=prefix)
     config_path = args.config or (root / DEFAULT_CONFIG_PATH)
     overrides = {}
-    if getattr(args, 'background', False):
+    if args.background:
         overrides['background'] = True
     if getattr(args, 'heap_gib', None) is not None:
         overrides['heapGib'] = args.heap_gib
     config, _ = load_environment(config_path, needs.script_sides, overrides=overrides)
-    if getattr(args, 'artifact', None) is not None:
+    if args.artifact is not None:
         read_artifact(args.artifact)
     directory.mkdir(parents=True)
     print(f'证据目录 {directory}', flush=True)

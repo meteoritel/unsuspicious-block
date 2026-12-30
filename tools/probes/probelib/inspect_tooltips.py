@@ -9,7 +9,7 @@ from .autojs import ProbeError
 from .cases import Case
 from .verdicts import wait_for
 from .environment import DEFAULT_CONFIG_PATH, add_session_arguments, apply_cli_overrides, load_environment
-from .execution import ERROR, FAILED, NOT_COVERED, PASSED, ExecutionResult
+from .execution import FAILED, PASSED, ExecutionResult
 from .runtime import Runtime, read_artifact
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from .fixtures import ARENA, fixture_files
@@ -85,14 +85,12 @@ def run_shared_session(
     shift_modes: list[bool],
     take_screenshots: bool,
     max_line_px: int,
-) -> tuple[list[dict], list[dict], list[str], list[dict], list[dict]]:
+    record: dict,
+) -> None:
     """在单次双端会话内完成全部语种的 Tooltip 巡检，避免按语种重复启停 JVM。"""
     runtime = Runtime(root, base_dir, config, replace(NEEDS, language=langs[0]))
-    record = dict(name='inspect-tooltips', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
-    locales = []
-    coverage_gaps = []
-    cleanup_errors = []
+    coverage_gaps = record['coverageGaps']
     try:
         runtime.prepare(artifact)
         runtime.start('server')
@@ -114,6 +112,7 @@ def run_shared_session(
             _switch_language_in_session(case, lang)
             results = []
             warnings = []
+            record['locales'].append(dict(lang=lang, samples=results, warnings=warnings))
             for idx, sample_id in enumerate(slots):
                 if items_filter and sample_id not in items_filter and not any(sample_id.startswith(f) for f in items_filter):
                     continue
@@ -149,7 +148,8 @@ def run_shared_session(
                             png_path = base_dir / 'screenshots' / lang / f'{sample_id}{suffix}.png'
                             capture = capture_frame(case, png_path)
                             screenshot_rel = f'screenshots/{lang}/{png_path.name}'
-                            record['screenshots'].append(capture | {'relative': screenshot_rel})
+                            record['screenshots'].append(dict(capture, relative=screenshot_rel, language=lang,
+                                                              source='ui-kit', purpose='acceptance'))
 
                         results.append(dict(
                             id=sample_id,
@@ -163,14 +163,10 @@ def run_shared_session(
                         ))
             if items_filter and not results:
                 raise ProbeError(f'语种 {lang} 未匹配任何 --items 样本: {sorted(items_filter)}')
-            locales.append(dict(lang=lang, count=len(results), warnings=warnings, samples=results))
+            record['checks'].append(dict(id=f'tooltip-{lang}', basis='真实槽位悬停文案、行宽与富组件检查',
+                                         source='container-tooltip', passed=not warnings, expected=[], actual=warnings))
     finally:
-        try:
-            case.cleanup()
-        finally:
-            cleanup_errors.extend(runtime.close())
-            cleanup_errors.extend(record.get('cleanupErrors', []))
-    return locales, coverage_gaps, cleanup_errors, record.get('actions', []), record.get('screenshots', [])
+        case.close_session()
 
 
 def render_markdown(report: dict) -> str:
@@ -242,68 +238,25 @@ def main(argv) -> int:
     shift_modes = [False, True] if args.shift == 'both' else [args.shift == 'down']
     items_filter = {s.strip() for s in args.items.split(',') if s.strip()} if args.items else None
 
-    locales = []
-    coverage_gaps = []
-    cleanup_errors = []
-    actions = []
-    screenshots = []
+    report = dict(name='neoforge-inspect-tooltips', artifactDir=str(base_dir), artifact=str(artifact_path),
+                  maxLinePx=args.max_line_px, framePolicy='required' if args.screenshots else 'text-only',
+                  locales=[], checks=[], assertions=[], actions=[], screenshots=[], coverageGaps=[], cleanupErrors=[])
     failure = None
     try:
-        locales, coverage_gaps, cleanup_errors, actions, screenshots = run_shared_session(
-            root, config, artifact_path, base_dir, langs, items_filter, shift_modes, args.screenshots, args.max_line_px
-        )
+        run_shared_session(root, config, artifact_path, base_dir, langs, items_filter, shift_modes,
+                           args.screenshots, args.max_line_px, report)
     except Exception as error:
         failure = error
 
-    all_warnings = [warning for loc in locales for warning in loc['warnings']]
-    report = dict(
-        name='neoforge-inspect-tooltips',
-        artifactDir=str(base_dir),
-        artifact=str(artifact_path),
-        maxLinePx=args.max_line_px,
-        warnings=all_warnings,
-        locales=locales,
-        actions=actions,
-        screenshots=screenshots,
-        coverageGaps=coverage_gaps,
-        passed=failure is None and not all_warnings and not cleanup_errors and not coverage_gaps,
-    )
-    if failure is not None:
-        report['failure'] = str(failure)
-    elif all_warnings:
-        report['status'] = FAILED
-        report['failureClass'] = 'assertion'
-        report['failure'] = '; '.join(all_warnings[:5])
-    elif coverage_gaps:
-        report['status'] = NOT_COVERED
-        report['failureClass'] = 'coverage'
-        report['failure'] = '存在未覆盖的 Shift 展开观察项'
-
-    (base_dir / 'tooltip-report.md').write_text(render_markdown(report), encoding='utf-8', newline='\n')
-    cases = [
-        dict(
-            name=f'inspect-tooltips-{loc["lang"]}',
-            surface='gui',
-            status=ERROR if cleanup_errors else (FAILED if loc['warnings'] else PASSED),
-            message='; '.join(cleanup_errors or loc['warnings'][:5]),
-            actions=actions,
-            assertions=[dict(label=warning, expected=[], actual=warning, passed=False) for warning in loc['warnings']],
-            checks=[dict(id=f'tooltip-{loc["lang"]}', basis='真实槽位悬停文案、行宽与富组件检查',
-                         source='container-tooltip', passed=not loc['warnings'] and not cleanup_errors)],
-            screenshots=[dict(relative=s['screenshot']) for s in loc['samples'] if s.get('screenshot')],
-            coverageGaps=[g for g in coverage_gaps if g.get('phase') == loc['lang']],
-            cleanupErrors=cleanup_errors,
-        )
-        for loc in locales
-    ]
-    execution = ExecutionResult(
-        name='neoforge-inspect-tooltips',
-        surface='gui',
-        primary_file='tooltip-report.json',
-        record=report,
-        summary=dict(maxLinePx=args.max_line_px, warningCount=len(all_warnings), gapCount=len(coverage_gaps)),
-        cases=cases if cases else None,
-    )
-    code = execution.finish(failure, cleanup_errors)
+    all_warnings = [warning for loc in report['locales'] for warning in loc['warnings']]
+    coverage_gaps = report['coverageGaps']
+    report['warnings'] = all_warnings
+    if all_warnings:
+        report.update(status=FAILED, failure='; '.join(all_warnings[:5]))
+    elif failure is None and not coverage_gaps:
+        report['status'] = PASSED
+    summary = dict(maxLinePx=args.max_line_px, warningCount=len(all_warnings), gapCount=len(coverage_gaps))
+    execution = ExecutionResult(report, 'gui', 'tooltip-report.json', summary, markdown=render_markdown)
+    code = execution.finish(failure)
     print(f'Tooltip 巡检完成：{base_dir}（告警 {len(all_warnings)} 条，缺口 {len(coverage_gaps)} 条，退出码 {code}）')
     return code

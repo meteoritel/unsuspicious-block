@@ -1,9 +1,14 @@
 """将 AutoJS 的传输信封收敛成显式 side 的短求值。"""
+from contextvars import ContextVar
+from http.client import HTTPException
 import json
-import socket
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+
+active_case = ContextVar('active_case', default=None)
+active_step = ContextVar('active_step', default=None)
 
 
 class ProbeError(RuntimeError):
@@ -11,23 +16,38 @@ class ProbeError(RuntimeError):
 
 
 class AutoJS:
-    def __init__(self, port: int, side: str, trace, metrics=None):
+    def __init__(self, port: int, side: str, trace, pid: int, metrics, manifest):
         self.url = f'http://127.0.0.1:{port}/mcp'
         self.side = side
         self.trace = trace
+        self.pid = pid
+        self.script_generation = 0
+        self.notification_cursor = 0
+        self.notification_gap = False
         self.metrics = metrics
+        self.manifest = manifest
         self.sequence = 0
-        self.diagnostics = []
-        self.recoveries = []
+        self.last_rpc = None
 
     def rpc(self, method: str, params: dict, *, meta: dict | None = None):
         self.sequence += 1
         payload = dict(jsonrpc='2.0', id=self.sequence, method=method, params=params)
         request = Request(self.url, json.dumps(payload).encode(), {'Content-Type': 'application/json'})
         started = time.monotonic()
-        exchange = dict(id=self.sequence, side=self.side, method=method)
+        exchange = dict(id=self.sequence, side=self.side, pid=self.pid, method=method,
+                        scriptGeneration=self.script_generation, submittedAt=time.time(), purpose='setup')
         if meta:
             exchange.update(meta)
+        step = active_step.get()
+        if step is not None:
+            exchange['stepId'] = step['id']
+            if step['purpose'] == 'cleanup':
+                exchange['purpose'] = 'cleanup'
+        location = dict(file=self.trace.name, id=self.sequence, side=self.side, pid=self.pid,
+                        scriptGeneration=exchange['scriptGeneration'], actionId=exchange.get('actionId'),
+                        purpose=exchange['purpose'], path='bridge')
+        if step is not None:
+            step['rpc'].append(location)
         raw = b''
         try:
             with urlopen(request, timeout=8) as response:
@@ -42,16 +62,24 @@ class AutoJS:
                 body = raw.decode('utf-8', errors='replace')
                 exchange.update(status=error.code, headers=list(error.headers.items()), body=body)
             raise ProbeError(f'{self.side} HTTP {error.code}: {body}') from error
-        except (URLError, TimeoutError, socket.timeout, ValueError) as error:
+        except (OSError, HTTPException, ValueError) as error:
             exchange['error'] = str(error)
             raise ProbeError(f'{self.side} HTTP/JSON: {error}') from error
         finally:
             exchange['elapsedMs'] = round((time.monotonic() - started) * 1000, 3)
             exchange.update(requestBytes=len(request.data), responseBytes=len(raw))
-            if self.metrics is not None:
-                self.metrics.record_rpc(self.side, len(request.data), len(raw), exchange['elapsedMs'])
-            with self.trace.open('a', encoding='utf-8') as stream:
-                stream.write(json.dumps(exchange, ensure_ascii=False) + '\n')
+            self.metrics.record_rpc(self.side, len(request.data), len(raw), exchange['elapsedMs'])
+            try:
+                line = (json.dumps(exchange, ensure_ascii=False) + '\n').encode('utf-8')
+                with self.trace.open('ab') as stream:
+                    offset = stream.tell()
+                    stream.write(line)
+                location.update(byteOffset=offset, byteLength=len(line))
+            except (OSError, ValueError) as error:
+                # 轨迹写入失败不能覆盖调用本身的错误，尤其不能触发副作用重试。
+                owner = step if step is not None else self.manifest
+                owner.setdefault('evidenceGaps', []).append(f'{self.trace.name} RPC {self.sequence}: {error}')
+            self.last_rpc = location
         if not isinstance(envelope, dict) or envelope.get('jsonrpc') != '2.0' or envelope.get('id') != self.sequence or 'error' in envelope or 'result' not in envelope:
             raise ProbeError(f'{self.side} JSON-RPC: {envelope}')
         return envelope['result']
@@ -68,7 +96,9 @@ class AutoJS:
             raise ProbeError(f'{self.side} MCP 结果格式: {result}') from error
         if not isinstance(value, dict):
             raise ProbeError(f'{self.side} MCP 内层需要对象: {value}')
-        self.diagnostics.extend(value.get('diagnostics', []))
+        if diagnostics := value.get('diagnostics'):
+            owner = active_case.get() or self.manifest
+            owner.setdefault('diagnostics', {}).setdefault(self.side, []).extend(diagnostics)
         if result.get('isError') or value.get('ok') is False or name == 'eval_js' and value.get('ok') is not True:
             raise ProbeError(f'{self.side} {name}: {value}')
         return value
@@ -99,8 +129,8 @@ class AutoJS:
         compact = ' '.join(expression.split())
         return compact if len(compact) <= limit else compact[:limit] + '…'
 
-    def evaluate(self, expression: str, *, action_id: str | None = None):
-        meta = dict(exprPreview=self._preview(expression))
+    def evaluate(self, expression: str, *, action_id: str | None = None, purpose='observation'):
+        meta = dict(exprPreview=self._preview(expression), purpose=purpose)
         if action_id is not None:
             meta['actionId'] = action_id
         result = self.tool('eval_js', dict(code=f'JSON.stringify({expression})', side=self.side, timeout_ms=3000), meta=meta)
@@ -111,22 +141,28 @@ class AutoJS:
 
     def install(self, source: str):
         # 安装脚本省略整段正文，仅在 RPC 轨迹中记录字节体量与标记，避免撑爆日志。
-        meta = dict(exprPreview='<install script>', scriptChars=len(source))
+        meta = dict(exprPreview='<install script>', scriptChars=len(source), purpose='setup',
+                    scriptGeneration=self.script_generation + 1)
         self.tool('eval_js', dict(code=source, side=self.side, timeout_ms=3000), meta=meta)
+        self.script_generation += 1
 
-    def action(self, action_id: str, expression: str):
+    def action(self, action_id: str, expression: str, *, purpose='operation'):
         key = json.dumps(action_id)
         try:
-            result = self.evaluate(f'Probe.action({key}, function() {{ return {expression}; }})', action_id=action_id)
+            result = self.evaluate(f'Probe.action({key}, function(actionId) {{ return {expression}; }})',
+                                   action_id=action_id, purpose=purpose)
         except ProbeError as original:
             # AutoJS 超时不取消任务；查询排在同一 side 队列后，永不重发副作用。
             try:
                 result = self.evaluate(f'Probe.actions[{key}] || null', action_id=action_id)
             except ProbeError:
                 raise original
-            if result is None or result.get('state') == 'running':
+            if not isinstance(result, dict) or result.get('state') not in ('done', 'error'):
                 raise ProbeError(f'{action_id} 结果不明，需终止本实例: {original}') from original
-            self.recoveries.append(dict(actionId=action_id, state=result['state'], cause=str(original)))
+            owner = active_case.get() or self.manifest
+            owner.setdefault('actionRecoveries', {}).setdefault(self.side, []).append(
+                dict(actionId=action_id, state=result['state'], cause=str(original), pid=self.pid,
+                     scriptGeneration=self.script_generation, file=self.trace.name, rpcId=self.sequence))
         if result['state'] != 'done':
             raise ProbeError(f'{action_id}: {result}')
         return result.get('value')

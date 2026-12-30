@@ -11,7 +11,8 @@ from loot_injection.observation_fixture import GUARDED, blackbox_files
 from loot_injection.packages import FIXTURE, GLM, SOURCE, describe_pack, install_pack, invocation_files, pack_files, write_files
 from probelib.autojs import ProbeError
 from probelib.definition import PROBE_ID, LaunchNeeds, ScriptModule, WITH_CLIENT
-from probelib.runtime import LOOT_CACHE_PATH, digest, write_json
+from probelib.execution import write_json
+from probelib.runtime import LOOT_CACHE_PATH, digest
 
 
 @dataclass(frozen=True, slots=True)

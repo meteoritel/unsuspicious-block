@@ -6,7 +6,8 @@ import shutil
 from .cases import catalog_generation
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
 from .fixtures import CORE_CATALOG, CORE_INVENTORY, MERCHANT, fixture_files, write_graph_fixtures
-from .runtime import digest, write_json
+from .execution import write_json
+from .runtime import digest
 from .scenes import ARENA_POSITION, move_player, stage_arena
 from .screenshots import capture_frame
 from .verdicts import Check, wait_for

@@ -6,7 +6,8 @@ from uuid import uuid4
 
 from .autojs import ProbeError
 from .definition import LaunchNeeds, WITH_CLIENT, probe
-from .runtime import digest, write_json
+from .execution import write_json
+from .runtime import digest
 from .screenshots import verify_png
 from .verdicts import Check, wait_for
 
@@ -103,7 +104,7 @@ def export_recipe_cards(case):
             if image.is_file():
                 case.record['screenshots'].append(dict(relative=image.relative_to(case.runtime.directory).as_posix(),
                                                        width=result.get('width'), height=result.get('height'),
-                                                       recipeCard=True))
+                                                       recipeCard=True, source='jei', purpose='asset'))
             verify_png(image, result)
             case.equal('配方卡片渲染语言', result['language'], language)
             card['sha256'] = digest(image)

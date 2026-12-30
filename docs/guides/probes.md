@@ -4,11 +4,10 @@
 
 ## 1. 探针硬规范
 
-- 已获授权时仅在允许范围内运行，并在完成后如实报告运行范围、产物路径、断言结论、日志异常与覆盖缺口。
-- 未经允许，禁止任何使用探针复现旧版现象的行为。探针仅用于修改完成后的测试，以验证修改后的现象是否符合预期
-- 测试途中发现会导致崩溃的致命 bug 时，立即停止全部后续工作并向用户报告。
-- 探针测试过程中禁止改动生产代码，同一份生产代码环境下，已经通过的探针部分不应该重跑。
-- 若运行发现探针的问题，应当立刻修复探针，不应该将探针问题导致的误报当做生产代码的错误。
+- **当轮授权。** Agent 调用探针前，先按仓库根目录 `AGENTS.md` 核对本轮允许的平台、用例和截图范围。`describe`、`plan`、`--validate` 等预检也在此范围内。未获授权时只做仓库静态检查和已有产物的离线复核。
+- **限定构建。** 仅验证修改后的指定构建；未经允许禁止用探针复现旧版现象。实机期间冻结生产代码，同一构建已通过的部分不重跑。
+- **处理失败。** 发现会导致崩溃的致命问题时，立即停止全部后续工作并向用户报告。探针故障与生产缺陷分开记录；保留原始证据，立即修复探针，仅补跑授权范围内受影响且未通过的部分。
+- **交付证据。** 列明运行范围、产物路径、断言结果、日志异常和未覆盖项。Agent 直接打开原图复核可见缺陷；操作手感和审美偏好由用户判断。
 
 全部探针均从唯一入口 `tools/probes/run.py` 启动，禁止绕过统一入口直接拼装零散运行目录或跳过结果发布器：
 
@@ -47,46 +46,77 @@ python tools/probes/run.py --validate --only runtime-artifact
 python tools/probes/run.py loot-injection --plan
 ```
 
-## 3. 统一运行产物落点与退出码契约
+## 3. 运行目录与机器结果
 
-全部探针入口（常规回归、战利品单场景、多场景批次、`fabric-nodes`、`relics-unified`、`observation`、`observation-mods`、`hosts`、`benchmark`、`inspect-tooltips`）统一经 [`workspace.py`](../../tools/probes/probelib/workspace.py) 在 `.local/probes/runs/<运行目录>/` 下创建尚不存在的新目录：
+每次实机运行使用 `.local/probes/runs/` 下的新目录。可通过 `--run-dir` 指定尚不存在的路径；[目录校验](../../tools/probes/probelib/workspace.py)拒绝越界和复用已有目录。
 
-- 通过 `--run-dir .local/probes/runs/<名称>`（战利品入口同时支持别名 `--output`）显式命名本轮目录；若目标目录已存在，运行器在任何写入或启动前直接拒绝并保持原目录不变。
-- `loot-injection --scenario` 在 `--plan` 与真实执行阶段共用重名预检，重复具名场景立即返回非零诊断，不建目录、不启动 Gradle/JVM。
-- 单次会话终态由 [`execution.py`](../../tools/probes/probelib/execution.py) 的共享发布逻辑（核心入口 `finalize_run`、专项 `ExecutionResult`）经同目录临时文件原子替换写入主记录（`probe-run.json`、`result.json`、`batch.json`、`benchmark.json` 或 `tooltip-report.json`），同时保存 `manifest.json`、分端 `.log` / `.err.log`、精简请求摘要的 RPC `.jsonl` 与 PNG，并派生固定四块式 `index.html` 与规范 `junit.xml`。
-- 多场景批次在初始化后立即写入 `batch.json`，每完成或阻断一项即原子更新索引与相对链接；遇工具错误中断时，未跑尾项记录为 `status="skipped"`、`executed=false` 及原因，并在 JUnit 中准确输出 `<skipped>`。
+| 入口 | 运行根的主记录 | 证据位置 |
+| --- | --- | --- |
+| 核心回归与素材 | `probe-run.json` | 按编号区分会话，同名截图按会话和语言定位 |
+| 战利品单场景及独立子命令 | `result.json` | 运行根；Fabric 节点用 `mods.json` 标识构建 |
+| 战利品多场景 | `batch.json` | 每个场景子目录内的 `result.json` 和原件，见[批次说明](../../tools/probes/loot_injection/README.md) |
+| 基准采样、Tooltip 巡检 | `benchmark.json`、`tooltip-report.json` | 各自运行根；Tooltip 截图按语言分目录 |
 
-退出码与可验收性契约：
+进程收尾后，[发布器](../../tools/probes/probelib/execution.py)把机器结果与日志索引一同写入主记录，并派生 `junit.xml` 和 `index.html`。JSON 通过同目录临时文件原子替换。清理前后的检查点和执行中的批次索引用于排障，完整发布后才能提交复核。
 
-- **`0`**：选定用例无 `fail` 且无 `error`（可能含 `skipped` / `not_covered`）。**退出码 `0` 不等于全部具备有效证据，存在必验覆盖缺口（`acceptable: false`）时不可直接结案。**
-- **`1`**：发生业务断言失败（`fail`）。
-- **`2`**：发生配置、准备、重名/目录冲突、MCP 协议、采集、报告生成或清理错误（`error`）。当业务失败与清理错误并存时，机器退出码保持 `2`，同时在 `primaryStatus` / `primaryFailure` 完整保留首发业务失败。
+- **退出码 `0`**：没有业务失败或工具错误。可能存在 `skipped`、`not_covered` 或待审项；基准的 `sampled` 表示已采样。
+- **退出码 `1`**：业务断言失败（`fail`）。
+- **退出码 `2`**：配置、准备、协议、采集、清理或发布出错（`error`）。清理和发布失败时分别查 `cleanupErrors` 和 `reportError`，首发判定与原因保存在 `primaryStatus` / `primaryFailure`。
 
-## 4. 一页判读顺序与专用解析工具
+用例的 `execution` 记录执行情况（`completed`、`error`、`skipped`），`mechanical` 记录检查结果（`matched`、`mismatched`、`missing`）。原始 `expected`、`actual` 和退出码随机器结果保留。重开摘要时对照 `review.integrity`（`complete` 或 `missing`）、`review.status` 和分项依据。
 
-审查任何一次探针运行产物时，按固定四块顺序核对，区分**结构化校验输出、分端运行日志、玩家界面截图**各自不可替代的分工：
+## 4. 离线复核与写回
 
-1. **改动结果**：先核对输入清单、独立预期、实际值、精确差异字段路径与正式动作链；确认结论来自真实运行输出而非自证常量。
-2. **日志异常**：核对分端日志与 stderr 的顺序扫描结果（未知 `WARN`/`ERROR` 置顶并附文件、行号与字节偏移；已知环境噪音折叠但保留原文；跨重载代次或重启的日志不串接到同一动作）。未知 `ERROR` 不自动改为业务失败，但必须逐条确认根因。
-3. **玩家界面**：按动作核对前后帧截图、元数据及可自动判定的文本/布局硬约束（未翻译键、未替换占位符、内部枚举与普通模式技术 ID 泄漏）；视觉美观、文案自然度与交互易发现性保持人工复核，不以 PNG 存在替代审阅。
-4. **缺口**：分列未执行（`skipped`）、不可适用/未覆盖（`not_covered` / `blocked`）、证据中断（缺目标/缺 Tooltip/缺日志/崩溃报告）与清理错误（`cleanupErrors`）。
+以下命令只处理已有运行产物。示例使用 PowerShell 7，把 `$run` 换成本次目录，切片参数取自摘要或步骤。复核表保存在 `.local/temp/`，为每次导出选择未占用的文件名。
 
-### Agent 专用机械解析工具（避免读取大日志撑爆上下文）
-
-Agent 核对运行产物时，优先调用 [`tools/diagnostics/probe_digest.py`](../../tools/diagnostics/probe_digest.py) 获取紧凑摘要，再按需凭字节偏移或聚类 ID 拉取最小切片，避免直接整份读取原始 `.log` 或 `.jsonl`：
+### 4.1 从摘要定位原件
 
 ```powershell
-# 输出单屏四块摘要（含状态、差异路径、未知异常聚类与字节区间、截图元数据与缺口）
-python tools/diagnostics/probe_digest.py summary .local/probes/runs/<run_dir>
-
-# 隐性异常与假绿灯快筛（检出退出码 0 旁潜伏的 ERROR、缺卡、文本告警、缺口或崩溃返回 1）
-python tools/diagnostics/probe_digest.py triage .local/probes/runs/<run_dir>
-
-# 按聚类 ID、精确字节偏移或 RPC 序号拉取最小原文切片（自动解包嵌套 JSONL）
-python tools/diagnostics/probe_digest.py slice .local/probes/runs/<run_dir> --cluster <cluster_id>
-python tools/diagnostics/probe_digest.py slice .local/probes/runs/<run_dir> --file <rel> --byte-offset <off> --bytes <len>
-python tools/diagnostics/probe_digest.py slice .local/probes/runs/<run_dir> --rpc-id <id_or_action>
+$run = '.local/probes/runs/<运行目录>'
+$digest = 'tools/diagnostics/probe_digest.py'
+python $digest summary $run
+python $digest summary $run --format json --include-noise
+python $digest triage $run
 ```
+
+1. **改动结果。** 从 `outcomes` 核对运行、构建、会话、首发错误、必验项和普通断言。按完整步骤 ID 查看动作、前后状态、通知、帧和分端日志区间。
+2. **日志异常。** `triage` 发现告警返回 `1`，无告警返回 `0`；业务断言另查摘要。核对崩溃报告，逐条查看未知 WARN/ERROR、非空 stderr 和 RPC 错误，记录影响与处置。聚类可跨进程，按 `locations` 中的端、PID、阶段与文件回查每次发生的位置。另查会话通知 `sessionNotifications` 和收尾日志 `tailLogs`，识别延迟输出。
+3. **玩家界面。** 按 `ui.screenshots[].relative` 从运行根逐张打开必看原图，对照步骤、语言、来源和用途检查内容、遮挡、裁切与状态变化。缺图登记缺口，禁止借用其他会话同名图、用诊断帧顶替验收帧，或用取色、像素统计等脚本代替视觉判断。
+4. **缺口。** 对照 `outcomes.gaps`、清理错误和发布错误，区分未执行、未覆盖、输入不明与证据缺失。记录最小补证动作。
+
+```powershell
+python $digest slice $run --step $stepId
+python $digest slice $run --file $rpcFile --rpc-id $rpcId
+python $digest slice $run --file $logFile --byte-offset $offset --bytes $length
+python $digest slice $run --cluster $clusterId --occurrence 1
+```
+
+`--file` 从运行根解析，核心用例带会话目录前缀。RPC 序号在各进程内独立递增，按步骤 `rpc` 中的文件和序号成对查询。`--rpc-id` 也可传 `actionId` 查同一动作的多次调用。对照响应原文 `body`、解包值 `decodedValue` 与 `protocolError`，HTTP 200 内仍可能有协议或动作错误。聚类出现序号从 1 开始，也可选 `first` 或 `last`。
+
+以 `scan-take-journal` 为例，先从“首次右键”查投递 `dispatch` 和游戏消费 `receipt`，核对同一动作、按键、命中目标和各手结果。再对照副手交付与空目标复扫的背包、实得累计和新增日志 ID，分别判定服务端结算、客户端笔记镜像及实际画面。若铁锭到账但首扫 HUD 遮挡准星，应保留结算通过的判断，单独拒绝该帧。`journal-restart` 按重启前后两组 PID 查日志和脚本安装，再按同一日志 ID 核对恢复详情。
+
+### 4.2 提交分项判断
+
+```powershell
+$form = '.local/temp/probe-review.json'
+python $digest review $run | Out-File -Encoding utf8 -NoClobber $form
+# 填写复核表后再提交
+python $digest review $run --input $form
+python $digest summary $run
+```
+
+[复核工具](../../tools/diagnostics/probe_digest.py)导出空白模板或已有分项。填写 `reviewer`，保留 `binding`、全部分项及顺序、`id` 和 `evidence`。逐项处理必验项（无检查项时审用例）、非诊断帧、告警发现、未知日志的每次出现和 RPC 错误。意外现象写入 `unexpected` 字符串列表。
+
+| 分项 `status` | 填写要求 |
+| --- | --- |
+| `pending` | 尚未查看，保留原项。 |
+| `accepted` | 在 `reason` 写明符合预期的依据，异常项说明影响和处置。 |
+| `rejected` | 在 `reason` 写明可复核的行为偏差或可见缺陷。 |
+| `inconclusive` | 在 `reason` 写明缺口或冲突，在 `next` 填写最小补证步骤。 |
+
+[复核判定](../../tools/probes/probelib/review.py)绑定运行、各会话构建、机器字段及原始证据文件。提交时重新校验绑定与分项引用；证据变化时恢复原件，保留原始读回。明确拒绝优先显示，其他缺口并列保留。只有证据完整、分项全通过、机器检查匹配且执行、清理和发布成功，`acceptable` 才为 `true`。
+
+`review --input` 原子更新主记录的 `review` 和 `acceptable` 并重绘 HTML。重开摘要与 `index.html`，核对分项结论、证据和缺口一致。单独执行 `python $digest refresh $run` 只重绘 HTML；两种操作均保留原始断言、机器退出码和 JUnit。
 
 ## 5. 常用运行命令
 

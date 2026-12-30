@@ -4,7 +4,7 @@ var Probe = {
         if (Object.prototype.hasOwnProperty.call(this.actions, id)) return this.actions[id];
         this.actions[id] = {state: 'running'};
         try {
-            var value = execute();
+            var value = execute(id);
             this.actions[id] = {state: 'done', value: value === undefined ? null : value};
         } catch (error) {
             this.actions[id] = {state: 'error', message: String(error)};
@@ -14,6 +14,10 @@ var Probe = {
     type: function(name) { return Java.loadClass(name); }
 };
 'installed';
+
+Probe.journalSample = function(table) {
+    return {tick: this.ready().tick, journal: this.journal(table)};
+};
 
 Probe.playerPose = function(player) {
     return {dimension: String(player.level().dimension().location()),

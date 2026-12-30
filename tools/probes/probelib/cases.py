@@ -5,9 +5,9 @@ import json
 import math
 import time
 
-from .autojs import ProbeError
+from .autojs import ProbeError, active_step
 from .evidence import Artifact, Finding
-from .runtime import write_json
+from .execution import FAILED, PASSED, write_json
 from .screenshots import capture_f2, capture_frame
 from .verdicts import Check, Verdict, wait_for
 
@@ -22,12 +22,12 @@ def catalog_generation(control):
 class Case:
     def __init__(self, runtime, record, required=()):
         self.runtime, self.record = runtime, record
+        self.case_id = f'{runtime.directory.parent.name}/{runtime.directory.name}/{record["name"]}'
         self.verdict = Verdict(required)
         self._active_checks = ()
         self._evidence = defaultdict(list)
         self.cleanups = []
         self.client_baseline = None
-        self.tables = set()
         self.scene_owned = False
         self.original_op = None
         self.player_baseline = None
@@ -39,16 +39,20 @@ class Case:
     @property
     def client(self):
         if 'client' not in self.runtime.controls:
-            entry = self._record_action('client', 'start client')
-            self.runtime.start('client')
-            with self.runtime.metrics.measure('client.playerReady'):
-                server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
-                client = wait_for(lambda: self.runtime.controls['client'].evaluate('Probe.ready()'),
-                                  lambda value: value['player'])
-            self.equal('两端玩家身份', client['uuid'], server['uuid'])
+            entry = self._record_action('client', 'start client', channel='process')
+            try:
+                control = self.runtime.start('client')
+                entry.update(pid=control.pid, scriptGeneration=control.script_generation)
+                with self.runtime.metrics.measure('client.playerReady'):
+                    server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
+                    client = wait_for(lambda: control.evaluate('Probe.ready()'), lambda value: value['player'])
+                self.equal('两端玩家身份', client['uuid'], server['uuid'])
+                self.runtime.manifest.setdefault('clientEnvironments', []).append(control.evaluate('Probe.environment()'))
+                write_json(self.runtime.directory / 'manifest.json', self.runtime.manifest)
+            except Exception as error:
+                entry.update(status='error', error=str(error), completedAt=time.time())
+                raise
             entry.update(result=client, status='completed', completedAt=time.time())
-            self.runtime.manifest.setdefault('clientEnvironments', []).append(self.runtime.controls['client'].evaluate('Probe.environment()'))
-            write_json(self.runtime.directory / 'manifest.json', self.runtime.manifest)
         control = self.runtime.controls['client']
         if self.client_baseline is None:
             self.client_baseline = control.evaluate('Probe.presentation()')
@@ -70,28 +74,44 @@ class Case:
             self.defer('server', 'Probe.command("' + ('op' if was_op else 'deop') + ' UsbProbe")')
             self.scene_owned = True
 
-    def own_table(self, table):
-        if table not in self.tables:
-            self.own_scene()
-            expression = f'Probe.command({json.dumps("execute as UsbProbe run usb journal reset " + table)})'
+    def reset_table(self, table, *, reset_after):
+        client = self.client
+        self.own_scene()
+        expression = f'Probe.command({json.dumps("execute as UsbProbe run usb journal reset " + table)})'
+        if reset_after:
             self.defer('server', expression)
-            self.action('server', expression)
-            self.expect('清空本场景表并自然同步', lambda: self.client.evaluate(f'Probe.journal({json.dumps(table)})'),
-                        lambda value: not value['unlocked'] and value['history'] is None,
-                        expected='未解锁且无历史')
-            self.tables.add(table)
-            self.record['ownedTables'] = sorted(self.tables)
+            self.record.setdefault('ownedTables', []).append(table)
+        self.action('server', expression)
+        self.expect('清空本场景表并自然同步', lambda: client.evaluate(f'Probe.journal({json.dumps(table)})'),
+                    lambda value: not value['unlocked'] and value['history'] is None,
+                    expected='未解锁且无历史')
 
     def cleanup(self):
         errors = self.record.setdefault('cleanupErrors', [])
+        try:
+            with self.step(label='恢复输入、窗口与场景', purpose='cleanup'):
+                self._restore(errors)
+        except Exception as error:
+            errors.append(f'清理用例失败: {error}')
+
+    def close_session(self):
+        """独占会话的专项在恢复现场后回收进程，两个阶段共用同一份错误记录。"""
+        try:
+            self.cleanup()
+        finally:
+            self.record['cleanupErrors'].extend(self.runtime.close())
+
+    def _restore(self, errors):
         # 清理只使用已启动且当前有效的连接；重启不会留下旧 control。
         if 'client' in self.runtime.controls:
-            try:
-                self.runtime.controls['client'].evaluate('(Probe.releaseInput(), Probe.closeScreen())')
-            except Exception as error:
-                errors.append(f'释放输入: {error}')
+            for expression in ('Probe.releaseInput()', 'Probe.closeScreen()'):
+                try:
+                    self.runtime.controls['client'].evaluate(expression)
+                except Exception as error:
+                    errors.append(f'client {expression}: {error}')
         for side, expression in reversed(self.cleanups):
             if side not in self.runtime.controls:
+                errors.append(f'{side} 已断开，无法执行 {expression}')
                 continue
             try:
                 self.runtime.controls[side].evaluate(expression)
@@ -127,25 +147,48 @@ class Case:
                     errors.append(f'恢复权限: expected={self.original_op}, actual={actual}')
             except Exception as error:
                 errors.append(f'恢复权限: {error}')
-        return errors
 
     def equal(self, label, actual, expected):
         self.record['phase'] = 'assert'
-        self.record['assertions'].append(dict(label=label, expected=expected, actual=actual, passed=actual == expected))
-        if actual != expected:
+        passed = actual == expected
+        self.record['assertions'].append(dict(id=label, expected=expected, actual=actual,
+                                              status=PASSED if passed else FAILED))
+        if not passed:
             raise AssertionError(f'{label}: expected={expected!r}, actual={actual!r}')
 
     @contextmanager
-    def step(self, *checks: Check):
-        """将作用域内的动作关联到必验项，允许多个独立阶段共同提供证据。"""
+    def step(self, *checks: Check, label=None, purpose='operation', frames=()):
+        """保留步骤内只读请求和输入的同一时间窗；重启时分别截取新旧进程的区间。"""
         for check in checks:
             self.verdict.require_pending(check)
         previous = self._active_checks
+        steps = self.record.setdefault('steps', [])
+        ids = [check.id for check in checks]
+        step = dict(id=f'{self.case_id}/step-{len(steps) + 1}', label=label or ', '.join(ids),
+                    purpose=purpose, checks=ids, actions=[], rpc=[], frames=[], notifications=[],
+                    requiredFrames=[f'{self.record["name"]}-{name}.png' for name in frames])
+        self.runtime.collect_notifications()
+        steps.append(step)
+        token = active_step.set(step)
         self._active_checks = tuple(dict.fromkeys((*previous, *checks)))
         try:
-            yield
+            with self.runtime.capture_logs(step, 'logs'):
+                step['startedAt'] = time.time()
+                try:
+                    yield step
+                except Exception as error:
+                    step['error'] = str(error)
+                    if purpose != 'cleanup' and 'failedStep' not in self.record:
+                        self.record['failedStep'] = step['id']
+                        self._active_checks = ()
+                        self._capture_failure(step)
+                    raise
+                finally:
+                    self.runtime.collect_notifications()
+                    step['completedAt'] = time.time()
         finally:
             self._active_checks = previous
+            active_step.reset(token)
 
     def _action_ids(self, check: Check, actions):
         ids = dict.fromkeys((*self._evidence[check], *actions))
@@ -161,7 +204,7 @@ class Case:
 
     def await_check(self, check: Check, observe, expected, *, timeout=45, actions=()):
         self.record['phase'] = 'assert'
-        self.verdict.wait(check, observe, expected, timeout, actions=self._action_ids(check, actions))
+        return self.verdict.wait(check, observe, expected, timeout, actions=self._action_ids(check, actions))
 
     def expect(self, label, query, accept, *, expected, timeout=45):
         self.record['phase'] = 'assert'
@@ -171,19 +214,20 @@ class Case:
             actual = query()
             passed = bool(accept(actual))
             if passed or time.monotonic() >= deadline:
-                self.record['assertions'].append(dict(label=label, expected=expected, actual=actual, passed=passed))
+                self.record['assertions'].append(dict(id=label, expected=expected, actual=actual,
+                                                      status=PASSED if passed else FAILED))
                 if not passed:
                     raise AssertionError(f'{label}: expected={expected!r}, actual={actual!r}')
                 return actual
             time.sleep(.15)
 
-    def action(self, side, expression):
+    def action(self, side, expression, *, path='bridge'):
         self.record['phase'] = side + '-action'
         control = self.client if side == 'client' else self.server
-        entry = self._record_action(side, expression, channel='autojs.action')
+        entry = self._record_action(side, expression, channel='autojs.action', path=path)
         key = entry['id']
         try:
-            value = control.action(key, expression)
+            value = control.action(key, expression, purpose=entry['purpose'])
         except Exception as error:
             entry.update(status='error', failureClass='tool', error=str(error), completedAt=time.time())
             raise
@@ -215,10 +259,21 @@ class Case:
     def last_action(self):
         return self.record['actions'][-1]['id']
 
-    def _record_action(self, side, expression, *, channel='autojs'):
+    def _record_action(self, side, expression, *, channel, path=None):
         actions = self.record.setdefault('actions', [])
-        entry = dict(id=f'{self.record["name"]}/{len(actions)}', side=side, expression=expression,
-                     channel=channel, status='pending', submittedAt=time.time())
+        step = active_step.get()
+        entry = dict(id=f'{self.case_id}/action-{len(actions) + 1}', side=side, expression=expression,
+                     channel=channel, path=path or channel, status='pending', submittedAt=time.time(),
+                     purpose=step['purpose'] if step else 'operation')
+        if step is not None:
+            entry['stepId'] = step['id']
+            step['actions'].append(entry['id'])
+            if 'error' in step:
+                entry['purpose'] = 'diagnostic'
+        if side in self.runtime.processes:
+            entry['pid'] = self.runtime.processes[side].pid
+        if side in self.runtime.controls:
+            entry['scriptGeneration'] = self.runtime.controls[side].script_generation
         actions.append(entry)
         for check in self._active_checks:
             self._evidence[check].append(entry['id'])
@@ -226,7 +281,7 @@ class Case:
 
     def restart_server(self, *, fresh_client=False):
         self.record['phase'] = 'server-restart'
-        entry = self._record_action('server', 'restart server')
+        entry = self._record_action('server', 'restart server', channel='process')
         try:
             if 'client' in self.runtime.processes:
                 self.runtime.stop('client')
@@ -260,6 +315,8 @@ class Case:
                 generation = wait_for(lambda: catalog_generation(self.server), lambda value: value > before,
                                       timeout=timeout)
         self.runtime.reinstall()
+        if (step := active_step.get()) is not None:
+            step.setdefault('reloads', []).append(dict(before=before, after=generation, actionId=self.last_action))
         return generation
 
     @staticmethod
@@ -283,7 +340,7 @@ class Case:
 
     def click(self, key):
         self.stable_layout()
-        return self.action('client', f'Probe.click({json.dumps(key)})')
+        return self.action('client', f'Probe.click({json.dumps(key)})', path='screen-event')
 
     def resize(self, width, height):
         self.action('client', f'Probe.resize({width},{height})')
@@ -299,21 +356,32 @@ class Case:
         self.record['phase'] = 'capture'
         path = self.runtime.directory / f'{self.record["name"]}-{name}.png'
         result = capture_f2(self.runtime.directory / 'client/screenshots', path, timeout=30,
-                            press=lambda: self.action('client', 'Probe.pressF2()'))
-        result['relative'] = path.name
+                            press=lambda: self.action('client', 'Probe.pressF2()', path='client-key'))
+        result.update(relative=path.name, actionId=self.last_action, purpose='acceptance')
+        if (step := active_step.get()) is not None:
+            result['stepId'] = step['id']
+            step['frames'].append(path.name)
         self.record['screenshots'].append(result)
         return result
 
     def diagnostic_screenshot(self):
+        if 'failedStep' in self.record or 'client' not in self.runtime.controls:
+            return
+        with self.step(label='保留失败现场', purpose='diagnostic') as step:
+            self._capture_failure(step)
+
+    def _capture_failure(self, step):
         if 'client' not in self.runtime.controls:
             return
         path = self.runtime.directory / f'{self.record["name"]}-failure.png'
         phase = self.record.get('phase', 'capture')
         try:
             result = capture_frame(self, path, timeout=10)
-            result.update(relative=path.name, diagnostic=True)
+            result.update(relative=path.name, diagnostic=True, purpose='diagnostic',
+                          stepId=step['id'], actionId=self.last_action)
+            step['frames'].append(path.name)
             self.record['screenshots'].append(result)
         except Exception as error:
-            self.record['diagnosticCaptureError'] = str(error)
+            step.setdefault('evidenceGaps', []).append(f'现场截图 {path.name} 失败: {error}')
         finally:
             self.record['phase'] = phase

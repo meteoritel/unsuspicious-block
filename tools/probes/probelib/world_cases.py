@@ -1,7 +1,7 @@
 """猫族关系与淘洗的真实交互场景。"""
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
 from .fixtures import ARENA, PANNING_GENERATION, PANNING_SETTLEMENT, fixture_files
-from .journal_scenes import new_logs
+from .journal_scenes import new_log
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks, stage_arena
 from .verdicts import Check, wait_for
 
@@ -162,9 +162,8 @@ def panning_settlement(case):
     settled = query()
     case.equal('one durability consumed', settled['damage'], before['damage'] + 1)
     case.equal('physical gold delivered', settled['produced'], before['produced'] + 2)
-    entries = new_logs(case, before, settled)
-    case.check(PANNING_LOOT, entries[0]['actual'], {'usb_sig|PLAIN|minecraft:gold_nugget|': 2},
-               observation=entries[0])
+    entry = new_log(case, before, settled)
+    case.check(PANNING_LOOT, entry['actual'], {'usb_sig|PLAIN|minecraft:gold_nugget|': 2}, observation=entry)
     expected_progress = {key: settled[key] for key in ('unlocked', 'claimed', 'items')}
     case.expect('panning progress mirror', lambda: case.client.evaluate('Probe.panningClientProgress()'),
                 lambda value: value == expected_progress, expected=expected_progress)

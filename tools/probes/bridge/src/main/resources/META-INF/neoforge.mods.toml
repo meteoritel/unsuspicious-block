@@ -7,6 +7,9 @@ modId = "usb_probe_bridge"
 version = "1"
 displayName = "Unsuspicious Block Probe Bridge"
 
+[[mixins]]
+config = "usb_probe_bridge.client.mixins.json"
+
 [[dependencies.usb_probe_bridge]]
 modId = "minecraft"
 type = "required"

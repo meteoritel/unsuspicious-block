@@ -1,13 +1,12 @@
 """原始记录是唯一判定源，展示报告按已持久化状态派生为固定四块首页与规范 JUnit XML。"""
 import html
 import json
-import math
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
-from .log_scanner import scan_run_logs
+from .evidence import RunEvidence
 
 
 _SESSION_PATTERNS = (
@@ -34,59 +33,23 @@ _ROOT_EXTRA_PATTERNS = (
     'benchmark.json',
     'tooltip-report.json',
     'tooltip-report.md',
-    'client-assertions.json',
+    'draws.json',
+    'mods.json',
     'observation-*-server.json',
     'conditions-*.json',
 )
 
 
-def _sanitize_for_json(value: Any) -> Any:
-    if isinstance(value, float):
-        if math.isnan(value):
-            return 'NaN'
-        if math.isinf(value):
-            return 'Infinity' if value > 0 else '-Infinity'
-        return value
-    if isinstance(value, dict):
-        return {str(key): _sanitize_for_json(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_sanitize_for_json(item) for item in value]
-    return value
-
-
 def _dump_json(value: Any) -> str:
-    return json.dumps(_sanitize_for_json(value), ensure_ascii=False, indent=2, allow_nan=False)
-
-
-def _normalize_actions(raw_actions: Any) -> list[dict]:
-    """报告边界适配器：保留原始形状，将字典动作与列表动作统一投影为带 id 的列表。"""
-    if isinstance(raw_actions, dict):
-        normalized = []
-        for key, value in raw_actions.items():
-            if isinstance(value, dict):
-                normalized.append({'id': str(key), **value})
-            else:
-                normalized.append({'id': str(key), 'value': value})
-        return normalized
-    if isinstance(raw_actions, list):
-        normalized = []
-        for index, item in enumerate(raw_actions):
-            if isinstance(item, dict):
-                entry = dict(item)
-                entry.setdefault('id', f'action-{index}')
-                normalized.append(entry)
-            else:
-                normalized.append({'id': f'action-{index}', 'value': item})
-        return normalized
-    return []
+    return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 def _collect_files(directory: Path, bases: list[Path]) -> list[str]:
     collected = []
     seen = set()
 
-    def add(path: Path):
-        if not path.is_file():
+    def add(path: Path, base: Path):
+        if not path.resolve().is_relative_to(base.resolve()) or not path.is_file():
             return
         rel = path.relative_to(directory).as_posix()
         if rel not in seen:
@@ -95,142 +58,50 @@ def _collect_files(directory: Path, bases: list[Path]) -> list[str]:
 
     for pattern in (*_SESSION_PATTERNS, *_ROOT_EXTRA_PATTERNS):
         for path in sorted(directory.glob(pattern)):
-            add(path)
+            add(path, directory)
     screenshots_dir = directory / 'screenshots'
-    if screenshots_dir.is_dir():
+    if screenshots_dir.resolve().is_relative_to(directory.resolve()) and screenshots_dir.is_dir():
         for path in sorted(screenshots_dir.rglob('*.png')):
-            add(path)
-    for side in ('server', 'client'):
-        crash_dir = directory / side / 'crash-reports'
-        if crash_dir.is_dir():
-            for path in sorted(crash_dir.glob('crash-*.txt')):
-                add(path)
-    for base in bases:
+            add(path, directory)
+    for base in (directory, *bases):
         if not base.is_dir():
             continue
-        for pattern in _SESSION_PATTERNS:
-            for path in sorted(base.glob(pattern)):
-                add(path)
+        if base != directory:
+            for pattern in _SESSION_PATTERNS:
+                for path in sorted(base.glob(pattern)):
+                    add(path, base)
         for side in ('server', 'client'):
             crash_dir = base / side / 'crash-reports'
-            if crash_dir.is_dir():
+            if crash_dir.resolve().is_relative_to(base.resolve()) and crash_dir.is_dir():
                 for path in sorted(crash_dir.glob('crash-*.txt')):
-                    add(path)
+                    add(path, base)
         spark_dir = base / 'server/config/spark'
-        if spark_dir.is_dir():
+        if spark_dir.resolve().is_relative_to(base.resolve()) and spark_dir.is_dir():
             for path in sorted(spark_dir.glob('*.sparkprofile')):
-                add(path)
+                add(path, base)
     return collected
 
 
-def _evidence_links(directory: Path, session_prefix: Path, evidence_items: Any, fallback_links: list[str]) -> list[str]:
-    links = []
-    if isinstance(evidence_items, (list, tuple)):
-        for rel in evidence_items:
-            if not isinstance(rel, str) or not rel:
-                continue
-            target = (session_prefix / rel).as_posix() if session_prefix != Path('.') else rel
-            if (directory / target).is_file():
-                links.append(f'<a href="{quote(target)}">{html.escape(Path(rel).name)}</a>')
-            elif (directory / rel).is_file():
-                links.append(f'<a href="{quote(rel)}">{html.escape(Path(rel).name)}</a>')
-    return links or fallback_links
+def _link(path: str) -> str:
+    return f'<a href="{quote(path)}">{html.escape(path)}</a>'
 
 
-def _render_check_item(
-    check: dict,
-    anchors: dict[str, str],
-    fallback_links: list[str],
-    directory: Path,
-    session_prefix: Path,
-) -> str:
-    status = check.get('status')
-    passed = check.get('passed')
-    if status in ('blocked', 'not_covered'):
-        badge = 'BLOCKED'
-    elif status == 'skipped':
-        badge = 'SKIPPED'
-    elif passed is True or status == 'pass':
-        badge = 'PASS'
-    elif passed is False or status == 'fail':
-        badge = 'FAIL'
-    else:
-        badge = 'INFO'
-    related = [
-        f'<a href="#{anchors[action]}">{html.escape(str(action))}</a>'
-        for action in check.get('actionIds', [])
-        if action in anchors
-    ]
-    if not related:
-        related = _evidence_links(directory, session_prefix, check.get('evidence'), fallback_links)
+def _render_observation(item: dict, anchors: dict[str, str]) -> str:
+    related = [f'<a href="#{anchors[action]}">{html.escape(action)}</a>'
+               for action in item.get('actionIds', ()) if action in anchors]
+    related.extend(_link(path) for path in item['evidence'])
     refs = f' · {", ".join(related)}' if related else ''
-    detail = []
-    if phase := check.get('phase'):
-        detail.append(f'阶段: {html.escape(str(phase))}')
-    if (generation := check.get('generation')) is not None:
-        detail.append(f'代次: {html.escape(str(generation))}')
-    if basis := check.get('basis'):
-        detail.append(f'依据: {html.escape(str(basis))}')
-    if source := check.get('source'):
-        detail.append(f'来源: {html.escape(str(source))}')
-    if reason := check.get('reason'):
-        detail.append(f'原因: {html.escape(str(reason))}')
-    meta = f' ({"; ".join(detail)})' if detail else ''
-    diff_html = ''
-    if badge in ('FAIL', 'BLOCKED') and ('expected' in check or 'actual' in check):
-        diff_html = (
-            f'<br><small>预期: <code>{html.escape(_dump_json(check.get("expected")))}</code> · '
-            f'实测: <code>{html.escape(_dump_json(check.get("actual")))}</code></small>'
-        )
-    return f'<li><strong>[{badge}]</strong> {html.escape(str(check.get("id", "check")))}{meta}{refs}{diff_html}</li>'
-
-
-def _render_assertion_item(
-    item: dict,
-    anchors: dict[str, str],
-    fallback_links: list[str],
-    directory: Path,
-    session_prefix: Path,
-) -> str:
-    raw_status = item.get('status')
-    if raw_status in ('blocked', 'not_covered'):
-        badge = 'BLOCKED'
-    elif raw_status == 'skipped':
-        badge = 'SKIPPED'
-    elif raw_status == 'fail' or (raw_status is None and item.get('passed') is False):
-        badge = 'ASSERT FAIL'
-    elif raw_status == 'pass' or item.get('passed') is True:
-        badge = 'PASS'
-    else:
-        badge = 'INFO'
-
-    name = item.get('id') or item.get('label') or 'assertion'
-    detail = []
-    if phase := item.get('phase'):
-        detail.append(f'阶段: {html.escape(str(phase))}')
-    if (generation := item.get('generation')) is not None:
-        detail.append(f'代次: {html.escape(str(generation))}')
-    if table := item.get('table'):
-        detail.append(f'表: {html.escape(str(table))}')
-    if reason := item.get('reason'):
-        detail.append(f'原因: {html.escape(str(reason))}')
-    meta = f' ({"; ".join(detail)})' if detail else ''
-
-    related = [
-        f'<a href="#{anchors[action]}">{html.escape(str(action))}</a>'
-        for action in item.get('actionIds', [])
-        if action in anchors
-    ]
-    if not related:
-        related = _evidence_links(directory, session_prefix, item.get('evidence'), fallback_links)
-    refs = f' · {", ".join(related)}' if related else ''
-    diff_html = ''
-    if badge in ('ASSERT FAIL', 'BLOCKED'):
-        diff_html = (
+    fields = {'phase': '阶段', 'generation': '代次', 'table': '表', 'basis': '依据', 'source': '来源', 'reason': '原因'}
+    details = [f'{label}: {html.escape(str(item[key]))}' for key, label in fields.items() if item.get(key) not in (None, '')]
+    meta = f' ({"; ".join(details)})' if details else ''
+    diff = ''
+    if item['status'] != 'pass':
+        diff = (
             f'<br><small>预期: <code>{html.escape(_dump_json(item.get("expected")))}</code> · '
             f'实测: <code>{html.escape(_dump_json(item.get("actual")))}</code></small>'
         )
-    return f'<li><strong>[{badge}]</strong> {html.escape(str(name))}{meta}{refs}{diff_html}</li>'
+    badge = html.escape(item['status'].upper())
+    return f'<li><strong>[{badge}]</strong> {html.escape(item["id"])}{meta}{refs}{diff}</li>'
 
 
 def _render_log_cluster(cluster: dict) -> str:
@@ -245,7 +116,8 @@ def _render_log_cluster(cluster: dict) -> str:
         f'<code>{html.escape(cluster["clusterId"])}</code> '
         f'({html.escape(cluster["side"])} / {html.escape(cluster["logger"])}, x{cluster["count"]}, 阶段: {html.escape(phases)}) · '
         f'<a href="{quote(first["file"])}">{html.escape(loc)}</a>'
-        f'<pre>{html.escape(cluster["sample"])}</pre></li>'
+        f'<pre>{html.escape(cluster["sample"])}</pre>'
+        f'<details><summary>全部位置</summary><pre>{html.escape(_dump_json(cluster["locations"]))}</pre></details></li>'
     )
 
 
@@ -285,18 +157,16 @@ def _render_logs_section(log_scan: dict) -> str:
     return ''.join(parts)
 
 
-def _render_ui_section(directory: Path, cases: list[dict]) -> str:
-    parts = [
-        '<section id="ui"><h2>3. 玩家界面</h2>',
-        '<p class="note"><strong>人工复核提示：</strong>截图存在或布局字段非空不代表视觉体验合格；'
-        '文案可读性、排版美观度与交互易发现性均保持「待人工复核」。</p>',
-    ]
+def _render_ui_section(cases: list[dict]) -> str:
+    parts = ['<section id="ui"><h2>3. 玩家界面</h2>']
     any_ui = False
     for case in cases:
-        case_name = case.get('name', 'case')
-        session_prefix = Path(case.get('session', ''))
-        shots = [s for s in case.get('screenshots', ()) if isinstance(s, dict) and s.get('relative')]
-        findings = [item for item in case.get('findings', ()) if isinstance(item, dict)]
+        case_name = case['name']
+        shots = case['screenshots']
+        findings = case['findings']
+        if case.get('framePolicy') == 'text-only':
+            parts.append('<p>仅采集 Tooltip 文本，未审画面。</p>')
+            any_ui = True
         if not shots and not findings:
             continue
         any_ui = True
@@ -316,21 +186,18 @@ def _render_ui_section(directory: Path, cases: list[dict]) -> str:
         if shots:
             cards = []
             for shot in shots:
-                rel = (session_prefix / shot['relative']).as_posix() if session_prefix != Path('.') else shot['relative']
-                if not (directory / rel).is_file() and (directory / shot['relative']).is_file():
-                    rel = shot['relative']
-                meta = ' · '.join(
-                    part for part in (
-                        shot.get('screen'),
-                        f'{shot["width"]}x{shot["height"]}' if shot.get('width') and shot.get('height') else None,
-                        f'frame={shot["frame"]}' if shot.get('frame') is not None else None,
-                        '诊断图' if shot.get('diagnostic') else '待人工复核',
-                    )
-                    if part
-                )
+                rel = shot['relative']
+                if not shot['available']:
+                    cards.append(f'<p class="warn">缺少原图：{html.escape(rel)}</p>')
+                    continue
+                meta = ' · '.join(str(part) for part in (
+                    shot['language'], shot['source'], shot['purpose'], shot.get('stepId'), shot.get('screen'),
+                    f'{shot["width"]}x{shot["height"]}' if shot.get('width') and shot.get('height') else None,
+                    f'frame={shot["frame"]}' if shot.get('frame') is not None else None,
+                ) if part)
                 cards.append(
                     f'<figure class="shot"><a href="{quote(rel)}"><img src="{quote(rel)}" alt="{html.escape(rel)}" loading="lazy"></a>'
-                    f'<figcaption><a href="{quote(rel)}">{html.escape(Path(rel).name)}</a>'
+                    f'<figcaption><a href="{quote(rel)}">{html.escape(rel)}</a>'
                     f'<br><small>{html.escape(meta)}</small></figcaption></figure>'
                 )
             parts.append(f'<div class="gallery">{"".join(cards)}</div>')
@@ -340,136 +207,77 @@ def _render_ui_section(directory: Path, cases: list[dict]) -> str:
     return ''.join(parts)
 
 
-def _render_gaps_section(cases: list[dict], log_scan: dict) -> tuple[str, bool]:
-    not_executed = []
-    not_covered = []
-    interrupted = []
-    cleanups = []
-
-    for case in cases:
-        name = case.get('name', 'case')
-        status = case.get('status')
-        if case.get('executed') is False or status == 'skipped':
-            not_executed.append(f'{name}: {case.get("reason") or case.get("message") or "未执行"}')
-        if status == 'not_covered':
-            not_covered.append(f'{name}: {case.get("message") or "未覆盖"}')
-        for gap in case.get('coverageGaps') or case.get('incompleteCoverage') or ():
-            if isinstance(gap, dict):
-                not_covered.append(f'{name} [{gap.get("phase", "")}/{gap.get("id", "")}]: {gap.get("reason", "")}')
-        for err_key, err_val in (case.get('sectionErrors') or {}).items():
-            interrupted.append(f'{name}/{err_key}: {err_val}')
-        if case.get('reportError'):
-            interrupted.append(f'{name} reportError: {case["reportError"]}')
-        for err in case.get('cleanupErrors') or ():
-            cleanups.append(f'{name}: {err}')
-
-    for missing in log_scan.get('missingLogs', ()):
-        interrupted.append(f'日志缺失: {missing}')
-    for crash in log_scan.get('crashes', ()):
-        interrupted.append(f'进程崩溃报告: {crash}')
-
-    has_gaps = bool(not_executed or not_covered or interrupted or cleanups)
+def _render_gaps_section(review: dict, record: dict) -> str:
     parts = ['<section id="gaps"><h2>4. 缺口</h2>']
-    if not has_gaps:
-        parts.append('<p>无未执行项、覆盖缺口、证据中断或清理错误。</p>')
-    else:
-        for heading, items in (
-            ('未执行 (skipped)', not_executed),
-            ('不可适用 / 未覆盖 (not_covered / blocked)', not_covered),
-            ('证据中断 / 目标缺失', interrupted),
-            ('清理错误 (cleanupErrors)', cleanups),
-        ):
-            if items:
-                li = ''.join(f'<li>{html.escape(item)}</li>' for item in items)
-                parts.append(f'<h3>{heading}</h3><ul>{li}</ul>')
-    parts.append('</section>')
-    return ''.join(parts), has_gaps
+    for heading, items in (('未执行、未覆盖或证据中断', review['gaps']), ('清理错误', record.get('cleanupErrors', ()))):
+        if items:
+            rows = ''.join(f'<li>{html.escape(item)}</li>' for item in items)
+            parts.append(f'<h3>{heading}</h3><ul>{rows}</ul>')
+    if len(parts) == 1:
+        parts.append('<p>无证据缺口或清理错误。</p>')
+    return ''.join(parts) + '</section>'
 
 
-def _write_report(
-    directory: Path,
-    *,
-    title: str,
-    exit_code: int,
-    primary_file: str,
-    cases: list[dict],
-    files: list[str],
-    bases: list[Path],
-    summary: dict | None = None,
-):
-    skipped_count = sum(case.get('status') in ('skipped', 'not_covered') for case in cases)
-    suite = ET.Element(
-        'testsuite',
-        name=title,
-        tests=str(len(cases)),
-        failures=str(sum(case.get('status') == 'fail' for case in cases)),
-        errors=str(sum(case.get('status') == 'error' for case in cases)),
-        skipped=str(skipped_count),
-    )
-    sections = []
+def write_junit(run: RunEvidence):
+    cases = run.cases
+    title = run.record['publication']['title']
+    suite = ET.Element('testsuite', name=title, tests=str(len(cases)))
     for case in cases:
         name = f'{case["name"]} [{case["language"]}]' if 'language' in case else case['name']
         duration = case.get('duration', 0)
         surface = case.get('surface', 'probe')
-        status = case.get('status', 'error')
-        message = case.get('message', '') or case.get('reason', '') or ''
+        status = case['status']
+        message = case['message']
         node = ET.SubElement(suite, 'testcase', name=name, classname=surface, time=str(duration))
         if status == 'fail':
             ET.SubElement(node, 'failure', message=message).text = message
-        elif status == 'error':
-            ET.SubElement(node, 'error', message=message).text = message
         elif status in ('skipped', 'not_covered'):
             ET.SubElement(node, 'skipped', type=status, message=message).text = message
+        elif status not in ('pass', 'sampled'):
+            reason = message or f'用例未生成完整终态: {status}'
+            ET.SubElement(node, 'error', message=reason).text = reason
+    for field, tag in (('failures', 'failure'), ('errors', 'error'), ('skipped', 'skipped')):
+        suite.set(field, str(len(suite.findall(f'testcase/{tag}'))))
+    ET.indent(suite)
+    ET.ElementTree(suite).write(run.directory / 'junit.xml', encoding='utf-8', xml_declaration=True)
 
-        session_prefix = Path(case.get('session', ''))
-        paths = [shot['relative'] for shot in case.get('screenshots', []) if isinstance(shot, dict) and 'relative' in shot]
-        paths.extend(
-            artifact['path'] for artifact in case.get('artifacts', ())
-            if isinstance(artifact, dict) and artifact.get('path')
-        )
-        links = ''.join(
-            f'<li><a href="{quote((session_prefix / path).as_posix())}">{html.escape(path)}</a></li>'
-            for path in dict.fromkeys(paths)
-        )
 
-        fallback_links = []
-        if case.get('session'):
-            manifest_rel = (session_prefix / 'manifest.json').as_posix()
-            if (directory / manifest_rel).is_file():
-                fallback_links.append(f'<a href="{quote(manifest_rel)}">manifest.json</a>')
-        elif (directory / 'manifest.json').is_file():
-            fallback_links.append('<a href="manifest.json">manifest.json</a>')
-        for path in dict.fromkeys(paths):
-            rel = (session_prefix / path).as_posix()
-            fallback_links.append(f'<a href="{quote(rel)}">{html.escape(Path(path).name)}</a>')
-
-        actions = _normalize_actions(case.get('actions', []))
+def render_html(run: RunEvidence, review: dict):
+    """从当前证据视图重绘首页，不修改主记录和 JUnit。"""
+    directory, primary_file, record = run.directory, run.filename, run.record
+    publication = record.get('publication', {})
+    title = publication.get('title', directory.name)
+    summary = publication.get('summary')
+    exit_code = record.get('exitCode')
+    files = _collect_files(directory, run.bases)
+    sections = []
+    for case in run.cases:
+        name = '/'.join(filter(None, (case['session'], case['name'], case.get('language'))))
+        status, message = case['status'], case['message']
+        paths = [shot['relative'] for shot in case['screenshots'] if shot['available']]
+        paths.extend(item['path'] for item in case['artifacts'])
+        paths.extend(case.get('links', ()))
+        links = ''.join(f'<li>{_link(path)}</li>' for path in dict.fromkeys(paths))
+        actions = case['actions'].values()
         anchors = {action['id']: f'action-{len(sections)}-{index}' for index, action in enumerate(actions)}
         action_rows = ''.join(
             f'<details id="{anchors[action["id"]]}"><summary>{html.escape(action["id"])}</summary>'
             f'<pre>{html.escape(_dump_json(action))}</pre></details>'
             for action in actions
         )
-        checks = case.get('checks', [])
-        check_rows = [_render_check_item(check, anchors, fallback_links, directory, session_prefix) for check in checks]
-
-        raw_assertions = case.get('assertions', [])
-        highlighted_assertions = [
-            _render_assertion_item(item, anchors, fallback_links, directory, session_prefix)
-            for item in raw_assertions
-            if isinstance(item, dict) and (
-                item.get('status') in ('fail', 'blocked', 'not_covered', 'skipped')
-                or (item.get('status') is None and item.get('passed') is False)
-            )
-        ]
-        if not checks and raw_assertions and not highlighted_assertions:
-            highlighted_assertions = [
-                _render_assertion_item(item, anchors, fallback_links, directory, session_prefix)
-                for item in raw_assertions
-                if isinstance(item, dict)
-            ]
+        checks = case['checks']
+        assertions = case['assertions']
+        rows = [_render_observation(item, anchors) for item in checks]
+        rows.extend(_render_observation(item, anchors) for item in assertions if not checks or item['status'] != 'pass')
 
         extra_meta = []
+        for step in case['steps']:
+            refs = ''.join(f'<a href="#{anchors[action]}">{html.escape(action)}</a> '
+                           for action in step['actions'] if action in anchors)
+            extra_meta.append(
+                f'<details><summary>{html.escape(step["id"])} · {html.escape(step["label"])}</summary>'
+                f'{refs}<pre>{html.escape(_dump_json(step))}</pre></details>'
+            )
         if case.get('executed') is False:
             extra_meta.append('<p><strong>未执行 (executed=false)</strong></p>')
         if case.get('primaryStatus'):
@@ -482,37 +290,31 @@ def _write_report(
             cleanup_list = ''.join(f'<li>{html.escape(str(err))}</li>' for err in case['cleanupErrors'])
             extra_meta.append(f'<p>清理错误:</p><ul>{cleanup_list}</ul>')
 
-        assertions_payload = list(checks) + list(raw_assertions)
+        assertions_payload = checks + assertions
         phase_line = f'<p>阶段: {html.escape(str(case["phase"]))}</p>' if case.get('phase') else ''
         sections.append(
             f'<article><h3>{html.escape(name)}: {html.escape(status)}</h3>'
+            f'<p>执行：{html.escape(case.get("execution", "未发布"))} · 机械检查：{html.escape(case.get("mechanical", "未发布"))}</p>'
             f'{phase_line}<p>{html.escape(message)}</p>{"".join(extra_meta)}<ul>{links}</ul>'
-            f'<ul>{"".join(check_rows)}{"".join(highlighted_assertions)}</ul>{action_rows}'
-            f'<details><summary>完整断言与检查原始记录</summary>'
+            f'<ul>{"".join(rows)}</ul>{action_rows}'
+            f'<details><summary>完整断言与检查</summary>'
             f'<pre>{html.escape(_dump_json(assertions_payload))}</pre></details></article>'
         )
 
-    ET.indent(suite)
-    ET.ElementTree(suite).write(directory / 'junit.xml', encoding='utf-8', xml_declaration=True)
-
-    log_scan = scan_run_logs(directory, bases)
-    logs_html = _render_logs_section(log_scan)
-    ui_html = _render_ui_section(directory, cases)
-    gaps_html, has_gaps = _render_gaps_section(cases, log_scan)
-
-    banner = ''
-    if exit_code != 0 or has_gaps or log_scan['unknownIssues'] or log_scan['crashes']:
-        notes = []
-        if exit_code != 0:
-            notes.append(f'退出码={exit_code}')
-        if has_gaps:
-            notes.append('存在未满足项或覆盖缺口（不可结案）')
-        if log_scan['crashes']:
-            notes.append('存在崩溃报告')
-        if any(item['severity'] == 'ERROR' for item in log_scan['unknownIssues']):
-            notes.append('日志含未知 ERROR')
-        if notes:
-            banner = f'<p class="banner"><strong>复核提示：</strong>{html.escape(" · ".join(notes))}</p>'
+    logs_html = _render_logs_section(run.logs)
+    ui_html = _render_ui_section(run.cases)
+    gaps_html = _render_gaps_section(review, record)
+    evidence = html.escape(_dump_json(run.sessions))
+    acceptable = review['status'] == 'accepted'
+    banner = (
+        f'<p class="note">执行：{html.escape(record.get("execution", "未发布"))} · 机械检查：{html.escape(record.get("mechanical", "未发布"))} · '
+        f'完整性：{html.escape(review["integrity"])} · 复核：<strong>{html.escape(review["status"])}</strong> · 可验收：{acceptable}</p>'
+        f'<details open><summary>复核结论与证据</summary><pre>{html.escape(_dump_json(review))}</pre></details>'
+    )
+    banner += f'<details><summary>会话、通知与进程尾段</summary><pre>{evidence}</pre></details>'
+    if record.get('primaryStatus'):
+        banner += (f'<p>首发判定：{html.escape(record["primaryStatus"])} · '
+                   f'{html.escape(record.get("primaryFailure", ""))}</p>')
 
     summary_block = ''
     if summary is not None:
@@ -521,7 +323,8 @@ def _write_report(
             f'<pre>{html.escape(_dump_json(summary))}</pre></details>'
         )
     file_links = ''.join(f'<li><a href="{quote(path)}">{html.escape(path)}</a></li>' for path in files)
-    (directory / 'index.html').write_text(
+    temporary = directory / '.index.html.tmp'
+    temporary.write_text(
         '<!doctype html><meta charset="utf-8">'
         f'<title>{html.escape(title)}</title>'
         '<style>'
@@ -547,28 +350,4 @@ def _write_report(
         encoding='utf-8',
         newline='\n',
     )
-
-
-def render_subcommand(
-    directory: Path,
-    *,
-    title: str,
-    exit_code: int,
-    primary_file: str,
-    cases: list[dict],
-    extra_dirs: list[Path] | None = None,
-    summary: dict | None = None,
-):
-    """为专项探针命令生成统一的四块式 index.html 与规范 junit.xml。"""
-    bases = [directory] + [path for path in (extra_dirs or []) if path.is_dir()]
-    files = _collect_files(directory, bases)
-    _write_report(
-        directory,
-        title=title,
-        exit_code=exit_code,
-        primary_file=primary_file,
-        cases=cases,
-        files=files,
-        bases=bases,
-        summary=summary,
-    )
+    temporary.replace(directory / 'index.html')

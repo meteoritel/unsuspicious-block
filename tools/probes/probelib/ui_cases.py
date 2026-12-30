@@ -67,7 +67,7 @@ MEMBER_LOG_DETAIL = Check('member-log-detail', '本次真实点击的日志身�
 )
 def ui_member_tree(case):
     table = SCAN_TABLE
-    taken, _ = ensure_scanned_table(case, table)
+    taken = ensure_scanned_table(case)
     select_probe_table(case, table)
     open_log_list(case)
     entry_key = 'log/' + taken['logs'][-1]['id']
@@ -125,7 +125,7 @@ RETENTION_LIMIT = Check('retention-limit', '提交到界面的固定保留上限
 )
 def ui_form_bodies(case):
     table = SCAN_TABLE
-    ensure_scanned_table(case, table)
+    ensure_scanned_table(case)
     select_probe_table(case, table)
     retention = 'screen.unsuspiciousblock.archaeology_journal.log_retention.'
     case.action('client', 'Probe.guiScale(2)')

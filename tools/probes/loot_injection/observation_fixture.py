@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from loot_injection.packages import json_bytes
-from probelib.runtime import write_json
+from probelib.execution import write_json
 
 
 NAMESPACE = 'usb_loot_probe'

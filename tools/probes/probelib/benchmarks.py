@@ -205,8 +205,7 @@ BENCHMARKS = {
 
 
 def collect(runtime, spec, options, record):
-    case_record = dict(name=options.only, actions=[], assertions=[], screenshots=[])
-    case = Case(runtime, case_record)
+    case = Case(runtime, record)
     try:
         metadata = record['comparable']
         metadata['jvm'] = case.server.evaluate('Probe.benchmarkEnvironment()')
@@ -229,7 +228,4 @@ def collect(runtime, spec, options, record):
                                             for side, process in runtime.processes.items()
                                             if hasattr(process, 'peak_job_memory')}
     finally:
-        errors = case.cleanup()
-        record['actions'] = case_record.get('actions', [])
-        if errors:
-            record['cleanupErrors'].extend(errors)
+        case.cleanup()

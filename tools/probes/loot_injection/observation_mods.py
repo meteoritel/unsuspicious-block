@@ -16,8 +16,7 @@ from loot_injection.observation_restore import TABLES as RESTORE_TABLES, observe
 from loot_injection.run import add_session_arguments, session
 from probelib.cases import Case
 from probelib.definition import LaunchNeeds, ScriptModule, WITH_CLIENT
-from probelib.execution import scenario_result
-from probelib.runtime import write_json
+from probelib.execution import PASSED, ExecutionResult, write_json
 
 
 PROTOTYPE = 'betterarcheology:archeology/chest_loot_prototype'
@@ -180,14 +179,13 @@ def main(argv=None):
         declare_chests(runtime.directory / 'server/world')
         runtime.start('server', wait_for_tick=True)
         observe(case, record, expected, relics=bool(args.relics), restore=args.restore_scenes)
-        record['passed'] = True
+        record['status'] = PASSED
     except Exception as error:
         failure = error
         record['failure'] = str(error)
         case.diagnostic_screenshot()
     finally:
-        case.cleanup()
-        record['runtimeCleanupErrors'] = runtime.close()
+        case.close_session()
     record['artifactDir'] = str(runtime.directory)
-    execution = scenario_result('loot-observation-mods', 'gui', record, runtime)
-    return execution.finish(failure, record['runtimeCleanupErrors'] + record.get('cleanupErrors', []))
+    execution = ExecutionResult(record, 'gui')
+    return execution.finish(failure)

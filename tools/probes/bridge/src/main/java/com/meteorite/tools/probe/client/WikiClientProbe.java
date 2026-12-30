@@ -15,6 +15,10 @@ public final class WikiClientProbe {
 
     /** 返回当前阅读器 HUD 的目标、焦点和透明度。 */
     public static String readerHud() {
+        return JournalSnapshot.json(readerSnapshot());
+    }
+
+    static Map<String, Object> readerSnapshot() {
         var snapshot = ReaderScanHudState.snapshot();
         var focused = ReaderScanHudState.focusedTarget();
         var targets = snapshot.blocks().stream().map(target -> {
@@ -27,10 +31,11 @@ public final class WikiClientProbe {
         }).toList();
         var state = new LinkedHashMap<String, Object>();
         state.put("range", snapshot.range());
+        state.put("born", snapshot.born());
         state.put("alpha", snapshot.alpha(ReaderScanHudState.now()));
         state.put("targets", targets);
         state.put("focused", focused == null ? null : position(focused.pos()));
-        return JournalSnapshot.json(state);
+        return state;
     }
 
     private static List<Integer> position(BlockPos pos) {

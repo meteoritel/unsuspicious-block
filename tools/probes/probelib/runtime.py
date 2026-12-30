@@ -1,4 +1,5 @@
 """独立启动材料与隔离存档的所有权。"""
+from contextlib import contextmanager
 from functools import cache
 import hashlib
 import json
@@ -10,7 +11,7 @@ import sys
 import time
 import zipfile
 
-from .autojs import AutoJS, ProbeError
+from .autojs import AutoJS, ProbeError, active_step
 from .console import ServerConsole
 from .definition import LaunchNeeds
 from . import launch
@@ -22,7 +23,7 @@ from .environment import (
     runtime_gradle_args,
     validate_mod_jar,
 )
-from .execution import write_json_safe
+from .execution import write_json
 from .metrics import Metrics
 from .preparation import PreparationBatch, digest, materialize_launch, read_launch
 from .processes import close_process, start_process
@@ -36,10 +37,6 @@ LOOT_CACHE_PATH = Path('data/unsuspiciousblock/loot_cache')
 def _version_tuple(version: str) -> tuple[int, ...] | None:
     parts = version.split('-', 1)[0].split('.')
     return tuple(int(part) for part in parts) if all(part.isdigit() for part in parts) else None
-
-
-def write_json(path: Path, value):
-    write_json_safe(path, value)
 
 
 @cache
@@ -60,16 +57,13 @@ class Runtime:
         self.directory = resolve_session_directory(root, directory)
         self.needs = needs
         self.processes = {}
-        self.outputs = {}
-        self.error_outputs = {}
+        self._live_entries = {}
         self.controls = {}
         self.launch = {}
         self.metrics = Metrics()
         self.batch = batch or PreparationBatch()
         self.manifest = {}
         self.history = []
-        self.archived_diagnostics = {}
-        self.archived_recoveries = {}
         self.desktop = None
         self.console = None
         self.recipe_cards = recipe_cards
@@ -281,11 +275,6 @@ class Runtime:
             if self.processes[side].poll() is None:
                 raise ProbeError(f'{side} 已在运行')
             self.stop(side)
-        stamp = time.time_ns()
-        output = (self.directory / f'{side}-process-{stamp}.log').open('w', encoding='utf-8')
-        error_output = (self.directory / f'{side}-process-{stamp}.err.log').open('w', encoding='utf-8')
-        self.outputs[side] = output
-        self.error_outputs[side] = error_output
         argv = [self.config.get('java') or self.launch['java'], '-Xmx' + str(self.config.get('heapGib', 2)) + 'G']
         if side in self.needs.script_sides:
             argv.append(f'-Dautojs.port={self.config[f"{side}McpPort"]}')
@@ -300,35 +289,30 @@ class Runtime:
                      '--accessToken', '0', *quick_play,
                      '--width', '1100', '--height', '720']
         environment = {key: value for key, value in os.environ.items() if not key.startswith('AUTOJS_')}
-        try:
-            desktop = None
-            if side == 'client' and self.config.get('background', False):
-                from .desktop import BackgroundDesktop
-                if self.desktop is None:
-                    self.desktop = BackgroundDesktop()
-                self.manifest['desktop'] = self.desktop.state()
-                desktop = self.desktop.name
+        desktop = None
+        if side == 'client' and self.config.get('background', False):
+            from .desktop import BackgroundDesktop
+            if self.desktop is None:
+                self.desktop = BackgroundDesktop()
+            self.manifest['desktop'] = self.desktop.state()
+            desktop = self.desktop.name
+
+        stamp = time.time_ns()
+        stdout = self.directory / f'{side}-process-{stamp}.log'
+        stderr = self.directory / f'{side}-process-{stamp}.err.log'
+        # 子进程继承独立句柄，父进程只在启动期间持有日志文件。
+        with stdout.open('xb') as output, stderr.open('xb') as error_output:
             process = start_process(argv, self.directory / side, output, error_output=error_output,
                                     environment=environment, with_input=side == 'server', desktop=desktop)
-        except BaseException:
-            output.close()
-            error_output.close()
-            self.outputs.pop(side, None)
-            self.error_outputs.pop(side, None)
-            if side == 'client' and self.desktop is not None and side not in self.processes:
-                try:
-                    self.desktop.close()
-                except OSError:
-                    pass
-                self.desktop = None
-            raise
-        self.metrics.game_jvms += 1
-        self.processes[side] = process
-        self.history.append(dict(side=side, pid=process.pid, argv=argv, gameDir=str(self.directory / side),
-                                 log=Path(output.name).name, errLog=Path(error_output.name).name, exitCode=None))
+            self.metrics.game_jvms += 1
+            self.processes[side] = process
+            entry = dict(side=side, pid=process.pid, argv=argv, gameDir=str(self.directory / side),
+                         log=stdout.name, errLog=stderr.name, exitCode=None)
+            self.history.append(entry)
+            self._live_entries[side] = entry
         write_json(self.directory / 'manifest.json', self.manifest)
         if side == 'server':
-            self.console = ServerConsole(process, Path(output.name), self.metrics)
+            self.console = ServerConsole(process, stdout, self.metrics)
             with self.metrics.measure('server.ready'):
                 self.console.wait_ready()
             if wait_for_tick:
@@ -339,8 +323,10 @@ class Runtime:
                                       timeout=150, description='等待首个可用的服务端 tick')
         if side not in self.needs.script_sides:
             return
-        control = AutoJS(self.config[f'{side}McpPort'], side, self.directory / f'{side}-rpc-{process.pid}.jsonl',
-                         self.metrics)
+        trace = self.directory / f'{side}-rpc-{process.pid}.jsonl'
+        # 同端 PID 被操作系统复用时，不向旧轨迹追加另一套从 1 开始的 RPC 序号。
+        trace.touch(exist_ok=False)
+        control = AutoJS(self.config[f'{side}McpPort'], side, trace, process.pid, self.metrics, self.manifest)
         self.controls[side] = control
         with self.metrics.measure(side + '.autojs'):
             control.connect(process)
@@ -364,12 +350,84 @@ class Runtime:
                 raise ProbeError(f'{side} 未连接，无法重新安装脚本')
         for side in selected:
             self.install(side)
+            if side == 'client':
+                # Java 通知序列跨脚本重载保留；安装前积压的事件无法精确归属到某一代脚本。
+                self.controls[side].notification_gap = True
+                self.collect_notifications()
+
+    def collect_notifications(self):
+        client = self.controls.get('client')
+        if (client is None or not client.script_generation or 'probeBridge' not in self.manifest
+                or 'scripts/client.js' not in self.scripts.get('client', ())):
+            return
+        step = active_step.get()
+        in_step = step is not None and not client.notification_gap
+        owner = step if in_step else self.manifest
+        cursor = client.notification_cursor
+        try:
+            events = client.evaluate(f'Probe.notifications({cursor})')
+            if not isinstance(events, list):
+                raise ProbeError('通知响应必须是序列')
+            previous = cursor
+            for event in events:
+                if not isinstance(event, dict) or type(event.get('seq')) is not int or event['seq'] <= previous:
+                    raise ProbeError(f'通知序号无效: {event}')
+                if (type(event.get('tick')) is not int or type(event.get('timeMs')) is not int
+                        or not isinstance(event.get('type'), str) or not isinstance(event.get('text'), str)
+                        or type(event.get('hidden')) is not bool):
+                    raise ProbeError(f'通知缺少时点、类型、原文或可见性: {event}')
+                if event['seq'] > previous + 1:
+                    owner.setdefault('evidenceGaps', []).append(
+                        f'客户端 PID {client.pid} 遗漏通知 {previous + 1}..{event["seq"] - 1}')
+                previous = event['seq']
+            if events:
+                destination = step['notifications'] if in_step else self.manifest.setdefault('sessionNotifications', [])
+                rpc = client.last_rpc
+                source = dict(pid=client.pid, scriptGeneration=client.script_generation, file=rpc['file'], rpcId=rpc['id'])
+                if 'byteOffset' in rpc:
+                    source.update(byteOffset=rpc['byteOffset'], byteLength=rpc['byteLength'])
+                destination.extend(dict(event, **source) for event in events)
+                client.notification_cursor = previous
+            client.notification_gap = False
+        except Exception as error:
+            client.notification_gap = True
+            owner.setdefault('evidenceGaps', []).append(f'客户端 PID {client.pid} 读取通知失败: {error}')
+
+    @contextmanager
+    def capture_logs(self, owner, field):
+        """窗口覆盖开始时存活和窗口中新启动的进程；已退出的历史日志不再参与后续读回。"""
+        def size(name):
+            try:
+                return (self.directory / name).stat().st_size
+            except OSError as error:
+                owner.setdefault('evidenceGaps', []).append(f'{name} 无法读取日志位置: {error}')
+                return None
+
+        channels = {'log': 'stdout', 'errLog': 'stderr'}
+        initial_count = len(self.history)
+        live = tuple(self._live_entries.values())
+        offsets = {process[key]: size(process[key]) for process in live for key in channels}
+        ranges = owner[field] = []
+        try:
+            yield
+        finally:
+            for process in (*live, *self.history[initial_count:]):
+                for key, kind in channels.items():
+                    name = process[key]
+                    start = offsets.get(name, 0)
+                    if start is None or (end := size(name)) is None:
+                        continue
+                    if end < start:
+                        owner.setdefault('evidenceGaps', []).append(f'{name} 日志被截断: {start} → {end}')
+                        continue
+                    ranges.append(dict(side=process['side'], pid=process['pid'], file=name, kind=kind,
+                                       byteOffset=start, byteLength=end - start))
 
     def require_live_processes(self):
         for side, process in self.processes.items():
             reports = list((self.directory / side / 'crash-reports').glob('crash-*.txt'))
             if reports or process.poll() is not None:
-                log = self.outputs[side].name
+                log = self.directory / self._live_entries[side]['log']
                 raise ProbeError(f'{side} 游戏异常中止：退出码 {process.returncode}，日志 {log}，崩溃报告 {reports}')
 
     def capture_shutdown_stack(self, entry):
@@ -393,7 +451,8 @@ class Runtime:
         if process is None:
             return
         forced = False
-        entry = next(entry for entry in reversed(self.history) if entry['pid'] == process.pid)
+        errors = []
+        entry = self._live_entries[side]
         try:
             if process.poll() is None:
                 if side == 'server':
@@ -403,8 +462,10 @@ class Runtime:
                     except BrokenPipeError:
                         pass  # 退出码仍由自有进程报告。
                 elif side in self.controls:
+                    self.collect_notifications()
                     try:
-                        self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)')
+                        self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)',
+                                                     purpose='cleanup')
                     except ProbeError:
                         pass  # stop 可先关闭 MCP；退出状态由自有进程确认。
                 deadline = time.monotonic() + 40
@@ -418,32 +479,26 @@ class Runtime:
                         process.wait(timeout=max(0, deadline - time.monotonic()))
                     except subprocess.TimeoutExpired:
                         forced = True
+        except Exception as error:
+            errors.append(f'{side} 退出请求失败: {error}')
         finally:
             try:
                 entry['terminatedProcessTree'] = close_process(process)
-            finally:
-                for stream_map in (self.outputs, self.error_outputs):
-                    stream = stream_map.pop(side, None)
-                    if stream is not None:
-                        try:
-                            stream.close()
-                        except OSError:
-                            pass
-                control = self.controls.pop(side, None)
-                if control is not None:
-                    self.archived_diagnostics.setdefault(side, []).extend(control.diagnostics)
-                    self.archived_recoveries.setdefault(side, []).extend(control.recoveries)
-                self.processes.pop(side, None)
-                if side == 'server':
-                    self.console = None
-                entry['exitCode'] = process.returncode
-                if self.manifest:
-                    write_json(self.directory / 'manifest.json', self.manifest)
+            except Exception as error:
+                errors.append(f'{side} 回收进程失败: {error}')
+            del self._live_entries[side]
+            self.controls.pop(side, None)
+            del self.processes[side]
+            if side == 'server':
+                self.console = None
+            entry['exitCode'] = process.returncode
         if forced:
             stack = f'，线程栈 {entry["shutdownJstack"]}' if 'shutdownJstack' in entry else ''
-            raise ProbeError(f'{side} 未正常退出，已终止自有 PID {process.pid}{stack}')
-        if process.returncode:
-            raise ProbeError(f'{side} 退出码 {process.returncode}')
+            errors.append(f'{side} PID {process.pid} 未正常退出{stack}')
+        elif process.returncode:
+            errors.append(f'{side} 退出码 {process.returncode}')
+        if errors:
+            raise ProbeError('; '.join(errors))
 
     def fresh_client(self):
         if 'client' in self.processes:
@@ -465,8 +520,8 @@ class Runtime:
             self.manifest['metrics'] = self.metrics.summary()
             try:
                 write_json(self.directory / 'manifest.json', self.manifest)
-            except OSError as error:
-                errors.append(str(error))
+            except (OSError, ValueError, TypeError) as error:
+                errors.append(f'保存会话清单失败: {error}')
         return errors
 
     def _close(self):
@@ -474,19 +529,18 @@ class Runtime:
         for side in ('client', 'server'):
             try:
                 self.stop(side)
-            except (ProbeError, OSError, subprocess.TimeoutExpired) as error:
+            except Exception as error:
                 errors.append(str(error))
         if self.desktop:
             try:
                 self.manifest['desktop'] = self.desktop.state()
                 if not self.manifest['desktop']['isolated']:
                     errors.append('后台 desktop 成为了输入桌面')
-                write_json(self.directory / 'manifest.json', self.manifest)
-            except OSError as error:
-                errors.append(str(error))
+            except Exception as error:
+                errors.append(f'读取隔离桌面状态失败: {error}')
             finally:
                 try:
                     self.desktop.close()
-                except OSError as error:
-                    errors.append(str(error))
+                except Exception as error:
+                    errors.append(f'回收隔离桌面失败: {error}')
         return errors
