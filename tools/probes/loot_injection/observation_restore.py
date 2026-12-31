@@ -1,8 +1,7 @@
 """Recover committed scenarios for vanilla chest entries after one world restart."""
 from math import isclose
 
-from loot_injection.observation import cache_logs, commit_scenario, open_table, read_selected, selected_entry
-from loot_injection.observation_relics import sync_actor
+from loot_injection.observation import cache_logs, commit_scenario, open_table, read_selected, selected_entry, sync_actor
 from loot_injection.run import expression
 
 
@@ -38,7 +37,7 @@ def same_children(left, right):
     return True
 
 
-def observe_restoration(case, record, *, relics):
+def observe_restoration(case, record):
     before = record['before'] = {}
     restored = record['restored'] = {}
     for table, environment, luck in SCENARIOS:

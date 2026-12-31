@@ -71,16 +71,8 @@ Probe.lootUiStackSignature = function(stack) {
 
 /* ===== 服务端能力 ===== */
 
-Probe.lootUiCatalogSnapshot = function(tableIds) {
-    var ids = new (this.type('java.util.ArrayList'))(), self = this;
-    tableIds.forEach(function(id) { ids.add(self.id(id)); });
-    return JSON.parse(String(this.lootCatalogBridge().uiCatalog(this.server(), ids)));
-};
-
-Probe.lootUiNaturalPresets = function(tableIds, preview) {
-    var ids = new (this.type('java.util.ArrayList'))(), self = this;
-    tableIds.forEach(function(id) { ids.add(self.id(id)); });
-    return JSON.parse(String(this.lootCatalogBridge().naturalPresets(this.player(), ids, preview)));
+Probe.lootUiNaturalPreset = function(table, preview) {
+    return JSON.parse(String(this.lootCatalogBridge().naturalPreset(this.player(), this.id(table), preview)));
 };
 
 Probe.lootUiGiveJournal = function() {
@@ -195,14 +187,12 @@ Probe.lootUiSwitchLanguage = function(langCode) {
 
 Probe.lootUiChestStacks = function() {
     var menu = this.client().player.containerMenu;
+    var items = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
     var stacks = [];
     for (var i = 0; i < 27 && i < menu.slots.size(); i++) {
         var stack = menu.getSlot(i).getItem();
         if (!stack.isEmpty()) {
-            var info = this.lootUiStackSignature(stack);
-            info.slot = i;
-            info.count = Number(stack.getCount());
-            stacks.push(info);
+            stacks.push({slot: i, id: String(items.getKey(stack.getItem())), count: Number(stack.getCount())});
         }
     }
     return stacks;
@@ -238,8 +228,8 @@ Probe.lootUiFindGridCells = function() {
     return JSON.parse(String(this.journalUiBridge().gridCells(this.client())));
 };
 
-Probe.lootUiReadGridPageBatch = function() {
-    return JSON.parse(String(this.journalUiBridge().gridPageBatch(this.client())));
+Probe.lootUiReadGridPageBatch = function(withTooltips) {
+    return JSON.parse(String(this.journalUiBridge().gridPageBatch(this.client(), withTooltips)));
 };
 
 Probe.lootUiReadGridPanelState = function(x, y) {
@@ -260,25 +250,4 @@ Probe.lootUiTurnGridPage = function(direction) {
 
 Probe.lootUiScenarioSnapshot = function(tableId) {
     return JSON.parse(String(this.scenarioBridge().snapshot(this.id(tableId))));
-};
-
-Probe.lootUiReadControlTooltip = function(selector) {
-    var nodes = this.layout().nodes.filter(function(n) {
-        if (!n.visible || !n.enabled) return false;
-        if (selector.key !== undefined && n.key !== selector.key) return false;
-        if (selector.text !== undefined && n.text !== selector.text) return false;
-        if (selector.name !== undefined && n.name !== selector.name) return false;
-        return true;
-    });
-    if (nodes.length !== 1) return {found: nodes.length, hasTooltip: false, reason: 'control_not_unique'};
-    var clip = nodes[0].clip;
-    var cx = clip.x + clip.width / 2, cy = clip.y + clip.height / 2;
-    var measured = this.lootUiMeasureTooltipAt(cx, cy);
-    measured.found = 1;
-    measured.control = nodes[0];
-    return measured;
-};
-
-Probe.lootUiEditNumber = function(label, value, actionLabel) {
-    return this.editNumber(label, value, actionLabel);
 };

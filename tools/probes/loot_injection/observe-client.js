@@ -52,11 +52,10 @@ Probe.lootVisibleGrid = function () {
 };
 
 Probe.lootCellTooltip = function (key) {
-    var grid = this.lootVisibleGrid();
-    var slot = grid === null ? null : grid.slots.find(function (cell) { return cell.key === key; });
-    if (!slot) return null;
-    var point = this.lootUiFindGridCells().cells[slot.index];
-    return this.lootUiMeasureTooltipAt(point.x, point.y);
+    var page = this.lootUiReadGridPageBatch(false);
+    if (page === null) return null;
+    var slot = page.slots.find(function (cell) { return cell.key === key; });
+    return slot ? this.lootUiMeasureTooltipAt(slot.x, slot.y) : null;
 };
 
 Probe.lootHasItemSearchResult = function (item) {

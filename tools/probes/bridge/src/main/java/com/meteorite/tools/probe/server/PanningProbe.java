@@ -145,6 +145,12 @@ public final class PanningProbe {
         return ledger.isExpired(UUID.fromString(id)) && ledger.countNatural(ShimmerVariants.WATER_ID) == baseline;
     }
 
+    /** 读回旧存档迁移后的淘洗点到期时间。 */
+    public static String legacyState(ServerLevel level, String shimmerId) {
+        return JournalSnapshot.json(Map.of("shimmerDeadline", ShimmerLedger.of(level).expirationOf(UUID.fromString(shimmerId), -1),
+                "time", level.getGameTime()));
+    }
+
     /** 读取生成夹具留下的到期记录。 */
     public static String expiry(ServerLevel level, String id) {
         var ledger = ShimmerLedger.of(level);

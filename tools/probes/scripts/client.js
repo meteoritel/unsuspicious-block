@@ -51,9 +51,6 @@ Probe.entityInput = function() {
         target: hit instanceof this.type('net.minecraft.world.phys.EntityHitResult') ? String(hit.getEntity().getUUID()) : null,
         item: String(this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(client.player.getMainHandItem().getItem()))};
 };
-Probe.catMirror = function() {
-    return JSON.parse(String(this.type('com.meteorite.tools.probe.client.CatClientProbe').mirror()));
-};
 Probe.holdUse = function() {
     var client = this.client();
     if (client.screen !== null) throw new Error('持续右键需要关闭 Screen');

@@ -4,6 +4,7 @@ from importlib import import_module
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 
 from loot_injection.catalog_readback import BaselineLog, collect_pages, expression
@@ -13,10 +14,11 @@ from probelib.cases import Case, catalog_generation
 from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
 from probelib.evidence import batch_item
 from probelib.execution import ERROR, PASSED, SKIPPED, ExecutionResult, finalize_run, write_json
+from probelib.processes import Cleanup
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
 from probelib.workspace import resolve_run_directory
-from loot_injection.scenarios import SCENARIOS, assemble, render_plan
+from loot_injection.scenarios import SCENARIOS, FixtureError, plan_worlds, render_plan
 
 
 SOURCE = Path(__file__).resolve().parent
@@ -91,8 +93,6 @@ def bind_order_expectations(control, expected):
             if 'rules' not in wanted:
                 continue
             rules = {rule['id']: rule for rule in wanted['rules']}
-            if len(rules) != len(wanted['rules']):
-                raise ProbeError('同一张表的预期修改器 ID 重复')
             wanted['rules'] = [rules[rule] for rule in by_active_order(rules.keys())]
     for table, contributions in ordered_draws.items():
         draws = expected['draws'][table]
@@ -100,14 +100,14 @@ def bind_order_expectations(control, expected):
                                             for item in contributions[rule])]
     for table, orders in variants.items():
         ids = {rule['id'] for rule in orders[0]['rules']}
-        ordered = [rule for rule in active if rule in ids]
+        ordered = by_active_order(ids)
         for outcome in orders:
             if ordered == [rule['id'] for rule in outcome['rules']]:
                 expected['tables'][table].update(rules=outcome['rules'], items=outcome['items'])
                 expected.setdefault('worldDraws', {})[table] = outcome['worldDraw']
                 break
         else:
-            raise AssertionError(f'{table} 的 Loader 顺序缺少对照: {ordered}')
+            raise FixtureError(f'{table} 的 Loader 顺序缺少夹具对照: {ordered}')
     return active
 
 
@@ -204,33 +204,42 @@ def discover_client_tables(case, expected):
             case.action('client', 'Probe.lootClientQuickTakeChest()')
             case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
         build_scene(case, 'setblock 0 100 1 minecraft:air')
-        wait_for(lambda target=table: client.evaluate(f'Probe.journal({json.dumps(target)})'),
-                 lambda value: value['unlocked'])
+        wait_for(lambda target=table: client.evaluate(expression('journal', target) + '.unlocked'), bool)
     case.server.evaluate(f'Probe.restorePlayerState({json.dumps(case.player_baseline)})')
     build_scene(case, 'fill -2 99 -2 2 102 2 minecraft:air')
 
 
-def observe_client(runtime, expected, result, frequency_specs):
-    client = runtime.start('client')
-    with runtime.metrics.measure('client.playerReady'):
-        wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
-    runtime.console.command(
-        'gamerule doDaylightCycle false',
-        'gamerule doWeatherCycle false',
-        'gamerule doMobSpawning false',
-        'weather clear',
-        'time set 6000',
-    )
-    case = Case(runtime, result)
-    try:
+def observe_client(case, scenario):
+    expected = scenario.expected['client']
+    result = case.record
+    with case.step(label='布置真实宝箱并解锁观察表', purpose='setup'):
+        client = case.client
+        case.commands(
+            'gamerule doDaylightCycle false',
+            'gamerule doWeatherCycle false',
+            'gamerule doMobSpawning false',
+            'weather clear',
+            'time set 6000',
+        )
+        if len(result['worldMembers']) > 1:
+            case.defer('server', 'Probe.command("clear UsbProbe")')
+            before = result['clientBefore'] = {}
+            for table in expected:
+                before[table] = client.evaluate(expression('journal', table) + '.unlocked')
+                if before[table]:
+                    raise ProbeError(f'同档场景已提前解锁玩家表 {table}')
         discover_client_tables(case, expected)
-        observe_client_tables(case, expected, result, frequency_specs)
-    finally:
-        case.cleanup()
+    with case.step(label='核对笔记与实测掉落') as step:
+        observe_client_tables(case, expected, result, scenario.frequency)
+        wanted = {table: {key: value for key, value in fields.items() if key not in ('search', 'revealRemoval')}
+                  for table, fields in expected.items()}
+        _check_section(result, step, scenario.options.expect, 'client', wanted)
 
 
 def reveal_removal(case, table, item):
-    from loot_injection.blackbox_fixture import assert_grid_reveal, find_grid_cell, journal_command, wait_reveal
+    from loot_injection.blackbox_fixture import (
+        assert_grid_reveal, capture_toast_baseline, find_grid_cell, journal_command, wait_reveal,
+    )
 
     def badges():
         return [row['key'] for row in case.stable_layout()['nodes']
@@ -239,19 +248,17 @@ def reveal_removal(case, table, item):
     key = find_grid_cell(case, lambda slot: f'|{item}|' in slot['key'])['key']
     assert_grid_reveal(case, key, False)
     case.equal('隐藏条目不暴露移除来源', badges(), [])
-    case.action('client', 'Probe.dismissNotifications()')
-    case.screenshot('removal-hidden')
+    capture_toast_baseline(case, 'removal-hidden')
     case.commands('op UsbProbe')
     journal_command(case, 'unlock items ' + table)
     wait_reveal(case, table, unlocked=True, all_items=True)
-    case.action('client', 'Probe.dismissNotifications()')
     case.stable_layout()
     slot = assert_grid_reveal(case, key, True)
     case.equal('确认移除显示精确零', slot['renderedProbability'], '0%')
     badge = 'removal:' + key.removeprefix('item:')
     case.equal('已解锁时显示唯一可操作移除标记', badges(), [badge])
     case.hover(badge)
-    case.screenshot('removal-source')
+    capture_toast_baseline(case, 'removal-source')
     case.click(badge)
     case.equal('来源定位后退出物品网格', badges(), [])
     case.screenshot('removal-panel')
@@ -455,7 +462,7 @@ def parse(argv):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--expect', type=Path)
     selection.add_argument('--scenario', action='append', choices=sorted(SCENARIOS),
-                          help='按仓内场景名装配常用夹具与专项参数；可重复以在同批次共享只读准备材料')
+                          help='按场景名装配夹具；可重复指定，相邻且兼容的场景同档串行')
     parser.add_argument('--plan', action='store_true', help='输出纯静态输入清单与预期摘要，不启动游戏')
     parser.add_argument('--fixture', action='store_true', help='构建并加载本模块的 GLM 夹具')
     parser.add_argument('--mod', action='append', type=Path, default=[])
@@ -494,32 +501,7 @@ def parse(argv):
     return args
 
 
-def verify_blackbox_client(runtime, server, expected, result, *, fixture):
-    from loot_injection.observation import enable_observation_diagnostics
-
-    enable_observation_diagnostics(runtime)
-    if fixture:
-        from loot_injection.blackbox_fixture import run
-        pack = server / 'world/datapacks/loot-blackbox'
-        execute = lambda case, record: run(case, pack, record)
-    else:
-        from loot_injection.linked_mod_ui import run
-
-        table, = expected['tables']
-        execute = lambda case, record: run(case, table, expected['linkedModUi'], record)
-    case = Case(runtime, result)
-    try:
-        runtime.start('server', wait_for_tick=True)
-        execute(case, result)
-    except Exception:
-        case.diagnostic_screenshot()
-        raise
-    finally:
-        case.cleanup()
-
-
 SESSION_COMMANDS = {
-    'relics-unified': 'relics_unified',
     'observation': 'observation',
     'observation-mods': 'observation_mods',
     'hosts': 'hosts',
@@ -531,9 +513,6 @@ def session_command(name):
 
 
 def main(argv):
-    if argv[:1] == ['fabric-nodes']:
-        from loot_injection import fabric_nodes
-        return fabric_nodes.main(argv[1:])
     if argv and argv[0] in SESSION_COMMANDS:
         return session_command(argv[0]).main(argv[1:])
     args = parse(argv)
@@ -541,18 +520,26 @@ def main(argv):
         validate_scenario_names(args.scenario)
         if args.plan:
             return render_plan(args)
+        groups = plan_worlds(args)
+    except FixtureError as error:
+        print(f'探针夹具契约错误，未启动游戏: {error}', file=sys.stderr)
+        return 2
     except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
         print(f'场景预检失败: {error}', file=sys.stderr)
         return 2
-    names = args.scenario or [None]
-    if len(names) > 1:
-        return run_batch(args, names)
-    args.scenario = names[0]
-    return _execute(args, None)['exitCode']
+    entries = {}
+    for group in groups:
+        for scenario in group:
+            plan = scenario.plan
+            entries[plan['id']] = dict(name=plan['id'], status='pending', executed=False, exitCode=None,
+                                       worldGroup=plan['worldGroup'], worldReason=plan['worldReason'])
+    if len(entries) > 1:
+        return run_batch(args, groups, entries)
+    _execute_world(groups[0], entries)
+    return entries[groups[0][0].plan['id']]['exitCode']
 
 
-def run_batch(args, names):
-    from copy import deepcopy
+def run_batch(args, groups, entries):
     from probelib.preparation import PreparationBatch
 
     try:
@@ -564,101 +551,188 @@ def run_batch(args, names):
     base.mkdir(parents=True)
     print(f'批次证据目录 {base}', flush=True)
     batch = PreparationBatch(base / 'prepared')
-    entries = [
-        dict(
-            name=name,
-            status='pending',
-            executed=False,
-            exitCode=None,
-            failureClass=None,
-            failure='',
-            reason='',
-            relativeResult=None,
-            relativeReport=None,
-        )
-        for name in names
-    ]
-    batch_record = dict(scenarios=list(names), status='running', exitCode=None, items=entries)
-    write_json(base / 'batch.json', batch_record)
-
-    remaining = iter(entries)
+    record = dict(scenarios=list(entries), status='running', exitCode=None, items=list(entries.values()))
+    interruption = None
+    stop_reason = ''
     try:
-        for entry in remaining:
-            name = entry['name']
-            subdir = base / name
-            options = deepcopy(args)
-            options.scenario = name
-            options.run_dir = subdir
-            summary = _execute(options, batch)
-            entry.update(
-                **summary,
-                relativeResult=f'{name}/result.json' if (subdir / 'result.json').is_file() else None,
-                relativeReport=f'{name}/index.html' if (subdir / 'index.html').is_file() else None,
-            )
-            if summary['exitCode'] == 2:
+        for group in groups:
+            owner = group[0].plan['worldGroup']
+            write_json(base / 'batch.json', record)
+            group[0].options.run_dir = base / owner
+            _execute_world(group, entries, batch)
+            for scenario in group:
+                entry = entries[scenario.plan['id']]
+                if entry['exitCode'] == 2:
+                    stop_reason = f'同档组 {owner} 中止'
+                    break
+            if stop_reason:
                 break
-            write_json(base / 'batch.json', batch_record)
-    except (Exception, KeyboardInterrupt) as error:
-        failure = f'{name}: {type(error).__name__}: {error}'
-        batch_record['failure'] = failure
+    except BaseException as error:
+        stop_reason = record['error'] = f'{owner}: {type(error).__name__}: {error}'.rstrip(': ')
+        if not isinstance(error, Exception):
+            record['interrupted'] = True
+            interruption = error
+    for entry in entries.values():
         if entry['status'] == 'pending':
-            entry.update(status=ERROR, failureClass='tool', failure=failure, executed=True, exitCode=2)
-        if isinstance(error, KeyboardInterrupt):
-            raise
-    finally:
-        for tail in remaining:
-            tail.update(status=SKIPPED, reason=f'批次在 {name} 停止，未执行')
-        finalize_run(base, batch_record, primary_file='batch.json', title='neoforge-loot-batch',
-                     summary=dict(scenarios=list(names)))
-    return batch_record['exitCode']
-
-
-def _execute(args, batch):
+            entry.update(status=SKIPPED, reason=f'未执行：{stop_reason}')
     try:
-        scenario = assemble(args)
-    except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
-        print(f'场景装配失败: {error}', file=sys.stderr)
-        return dict(exitCode=2, status=ERROR, failureClass='scene', failure=str(error), executed=False)
+        return finalize_run(base, record, primary_file='batch.json', title='neoforge-loot-batch',
+                            summary=dict(scenarios=list(entries)))
+    finally:
+        if interruption is not None:
+            raise interruption
+
+
+def _observe_scenario(runtime, scenario, result, recovery):
+    server = runtime.directory / 'server'
     expected = scenario.expected
-    blackbox_fixture = expected.get('blackboxFixture', False)
-    linked_ui = 'linkedModUi' in expected
-    surface = 'gui' if 'client' in scenario.needs.sides else 'server'
-    try:
-        runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true', batch=batch)
-    except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
-        print(f'会话准备失败: {error}', file=sys.stderr)
-        return dict(exitCode=2, status=ERROR, failureClass='config', failure=str(error), executed=False, surface=surface)
     if 'phases' in expected:
-        runtime.config = {**runtime.config, 'sparkJar': ''}
-    result = dict(name=args.scenario or 'loot-injection', expected=expected,
-                  artifactDir=str(runtime.directory), actions=[], assertions=[], screenshots=[], cleanupErrors=[])
-    if excluded := scenario.plan['excludedPhases']:
-        result['excludedPhases'] = excluded
-    failure = None
+        from loot_injection.compatibility import verify_compatibility
+        verify_compatibility(runtime, server, expected, result, scenario.plan['phasePackages'][0]['enable'])
+        return
+
+    case = Case(runtime, result)
     try:
-        write_json(runtime.directory / 'plan.json', scenario.plan)
-        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=scenario.mods,
-                        offline=args.offline, world=args.world)
-        with runtime.metrics.measure('scenario.install'):
-            scenario.install(args, runtime)
-        server = runtime.directory / 'server'
-        if 'phases' in expected:
-            from loot_injection.compatibility import verify_compatibility
-            verify_compatibility(runtime, server, expected, result, scenario.plan['phasePackages'][0]['enable'])
-        elif blackbox_fixture or linked_ui:
-            verify_blackbox_client(runtime, server, expected, result, fixture=blackbox_fixture)
+        if expected.get('blackboxFixture'):
+            from loot_injection.blackbox_fixture import run
+            from loot_injection.observation import enable_observation_diagnostics
+
+            enable_observation_diagnostics(runtime)
+            runtime.start('server', wait_for_tick=True)
+            run(case, server / 'world/datapacks/loot-blackbox', result)
         else:
-            verify_existing_expectations(args, expected, scenario.frequency, runtime, server, expected['tables'], result)
-        result.setdefault('status', PASSED)
-    except Exception as error:
-        failure = error
-        result['failure'] = str(error)
+            verify_existing_expectations(case, scenario)
+    except Exception:
+        with recovery.step('失败现场采集'):
+            case.diagnostic_screenshot()
+        raise
     finally:
-        result['cleanupErrors'].extend(runtime.close())
-        result['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
-    execution = ExecutionResult(result, surface)
-    execution.finish(failure)
-    return dict(batch_item(result), executed=True)
+        with recovery.step('场景复位'):
+            case.cleanup()
+
+
+def _copy_session_evidence(runtime, scenario, directory):
+    # 子记录可独立离线复核；相对日志路径和 RPC 字节区间必须保持原样。
+    inputs = runtime.manifest['scenarioInputs']
+    child_inputs = scenario.manifest_inputs(inputs['packagedFiles'], inputs['configFiles'])
+    write_json(directory / 'manifest.json', dict(runtime.manifest, scenarioInputs=child_inputs))
+    for pattern in ('*-process-*.log', '*-rpc-*.jsonl', 'server-shutdown-jstack*.txt',
+                    'server/crash-reports/crash-*.txt', 'client/crash-reports/crash-*.txt'):
+        for source in runtime.directory.glob(pattern):
+            target = directory / source.relative_to(runtime.directory)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+
+
+def _execute_world(group, entries, batch=None):
+    first = group[0]
+    args = first.options
+    owner = first.plan['worldGroup']
+    surface = 'gui' if 'client' in first.needs.sides else 'server'
+    try:
+        runtime = session(args, first.needs, 'loot-injection', loot_profile='true', batch=batch)
+    except BaseException as error:
+        interrupted = not isinstance(error, Exception)
+        message = str(error) or type(error).__name__
+        print(f'会话准备失败: {message}', file=sys.stderr)
+        entries[owner].update(exitCode=2, status=ERROR, failure=message, surface=surface,
+                              failureClass='interrupted' if interrupted else 'config')
+        if interrupted:
+            entries[owner]['interrupted'] = True
+            raise
+        return
+
+    results = []
+    failure = None
+    recovery = Cleanup()
+    name = owner
+    try:
+        for scenario in group:
+            name = scenario.plan['id']
+            directory = runtime.directory if scenario is first else runtime.directory.parent / name
+            result = dict(name=name, artifactDir=str(directory), worldGroup=owner,
+                          worldReason=scenario.plan['worldReason'], worldMembers=scenario.plan['worldMembers'],
+                          actions=[], assertions=[], screenshots=[], cleanupErrors=[])
+            results.append(result)
+            if excluded := scenario.plan['excludedPhases']:
+                result['excludedPhases'] = excluded
+            write_json(directory / 'plan.json', scenario.plan)
+            if scenario is first:
+                if 'phases' in scenario.expected:
+                    runtime.config = {**runtime.config, 'sparkJar': ''}
+                runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=first.mods,
+                                offline=args.offline, world=args.world)
+                with runtime.metrics.measure('scenario.install'):
+                    first.install(runtime)
+            runtime.require_live_processes()
+            with runtime.capture_logs(result, 'scenarioLogs'):
+                _observe_scenario(runtime, scenario, result, recovery)
+            if result['cleanupErrors'] or recovery.errors or runtime.cleanup_errors:
+                break
+            runtime.require_live_processes()
+    except BaseException as error:
+        failure = error
+        print(f'{name} 中止: {type(error).__name__}: {error}', file=sys.stderr, flush=True)
+
+    interruption = failure if failure is not None and not isinstance(failure, Exception) else recovery.interruption
+    close_interrupted = False
+    try:
+        runtime.close()
+    except BaseException as error:
+        close_interrupted = not isinstance(error, Exception)
+        if close_interrupted and interruption is None:
+            interruption = error
+        if not close_interrupted or not runtime.cleanup_errors:
+            runtime.cleanup_errors.append(f'会话关闭: {type(error).__name__}: {error}'.rstrip(': '))
+
+    for scenario, result in zip(group, results):
+        last = result is results[-1]
+        if last:
+            result['cleanupErrors'].extend(recovery.errors)
+        result['cleanupErrors'].extend(runtime.cleanup_errors)
+        if close_interrupted or (last and recovery.interruption is not None):
+            result['interrupted'] = True
+        try:
+            _publish_scenario(runtime, scenario, result, surface, failure if last else None)
+        except BaseException as error:
+            if not isinstance(error, Exception) and interruption is None:
+                interruption = error
+            result.update(status=ERROR, exitCode=2, failureClass='publication')
+            result.setdefault('reportError', str(error) or type(error).__name__)
+        directory = Path(result['artifactDir'])
+        name = result['name']
+        entries[name].update(
+            **batch_item(result), executed=True,
+            relativeResult=f'{name}/result.json' if (directory / 'result.json').is_file() else None,
+            relativeReport=f'{name}/index.html' if (directory / 'index.html').is_file() else None,
+        )
+    for scenario in group[len(results):]:
+        entries[scenario.plan['id']].update(status=SKIPPED, reason=f'未执行：同档场景 {name} 中止')
+    if interruption is not None:
+        raise interruption
+
+
+def _publish_scenario(runtime, scenario, result, surface, failure):
+    result['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
+    result.setdefault('status', PASSED)
+    if isinstance(failure, FixtureError):
+        result.update(status=ERROR, failureClass='fixture', failure=str(failure))
+        failure = None
+    interruption = None
+    directory = Path(result['artifactDir'])
+    if directory != runtime.directory:
+        try:
+            _copy_session_evidence(runtime, scenario, directory)
+        except BaseException as error:
+            result['reportError'] = f'复制同档证据失败: {type(error).__name__}: {error}'.rstrip(': ')
+            if not isinstance(error, Exception):
+                interruption = error
+                result['interrupted'] = True
+    try:
+        ExecutionResult(result, surface).finish(failure)
+    finally:
+        if interruption is not None:
+            raise interruption
 
 
 def inspect_explanations(runtime, server, result, expectations):
@@ -699,128 +773,131 @@ def inspect_explanations(runtime, server, result, expectations):
             raise AssertionError(f'{table} 草稿泄露 Codec 实值')
 
 
-def verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result):
-    control = runtime.start('server', wait_for_tick=True)
-    result['activeOrder'] = bind_order_expectations(control, expected)
-    log = BaselineLog(server)
-    if args.spark_cold:
-        result['sparkCold'] = save_cold_profile(runtime)
-    with runtime.metrics.measure('catalog.beforeUnlock'):
-        result['beforeUnlock'] = collect_pages(control, tables, {}, mode='beforeUnlock')
-    if any(row['busy'] for row in result['beforeUnlock'].values()):
-        raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
-    if 'scenarios' in expected:
-        for table, wanted in expected['scenarios'].items():
-            outcome = control.evaluate(expression('lootInjectionScenario', table, wanted['luck'], True))
-            if outcome != 'UNKNOWN_TABLE':
-                raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
-    control.evaluate(expression('lootInjectionUnlock', list(tables)))
-    with runtime.metrics.measure('catalog.collect'):
-        result['tables'] = observe(control, tables, result)
-    log.collect(tables, result['tables'], samples='sampleCounts' in expected)
-    if 'sampleCounts' in expected:
-        result['sampleCounts'] = log.samples.copy()
-    if 'scenarios' in expected:
-        result['scenarios'] = {}
-        for table, wanted in expected['scenarios'].items():
-            luck = wanted['luck']
-            outcome = control.evaluate(expression('lootInjectionScenario', table, luck, True))
-            accepted = ('QUEUED', 'CACHE_HIT') if args.probability_cache else ('QUEUED',)
-            if outcome not in accepted:
-                raise AssertionError(f'已解锁表的场景请求异常 {table}: {outcome}')
-            result['scenarios'][table] = wait_for(
-                lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
-                lambda row: row is not None)
-    draw_tables = expected.get('draws', tables if args.record_draws else {})
-    if draw_tables:
-        result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}
-    if 'drawSamples' in expected:
-        result['drawSamples'] = {}
-        with runtime.metrics.measure('catalog.drawSamples'):
-            draw_samples(control, expected['drawSamples'], result['drawSamples'])
-    if 'worldDraws' in expected:
-        runtime.console.command('forceload add -16 -16 15 15')
-        wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
-        runtime.console.command('function usb_loot_probe:loot_injection/setup')
-        result['worldDraws'] = {}
-        for index, table in enumerate(expected['worldDraws']):
-            runtime.console.command(
-                'function usb_loot_probe:loot_injection/clear',
-                f'data modify storage usb_loot_probe:probe table set value "{table}"',
-                'function usb_loot_probe:loot_injection/draw with storage usb_loot_probe:probe',
-                f'say USB_LOOT_PROBE_DRAW_DONE_{index}')
-            marker = f'USB_LOOT_PROBE_DRAW_DONE_{index}'
-            runtime.console.wait(lambda line, _: marker in line or None, timeout=15,
-                                 description=f'真实抽取 {table}')
-            result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
-    if 'explain' in expected:
-        inspect_explanations(runtime, server, result, expected['explain'])
+def _check_section(result, step, basis, section, expected, *, phase='initial', **details):
+    mismatch = diff_contains(result[section], expected, path=f'$.{section}')
+    identifier = f'expect/{section}'
+    step['checks'].append(identifier)
+    result.setdefault('checks', []).append(dict(
+        id=identifier, phase=phase, basis=str(basis), source=f'result.json#{section}',
+        expected=expected, actualSection=section, passed=mismatch is None, reason=mismatch or '',
+        evidence=['result.json'], **details,
+    ))
+    if mismatch is not None:
+        raise AssertionError(f'有效规则或概率不匹配 ({mismatch})，见 result.json')
+
+
+def _observe_server(case, scenario, log):
+    runtime, result = case.runtime, case.record
+    server = runtime.directory / 'server'
+    args, expected = scenario.options, scenario.expected
+    tables = expected['tables']
+    with case.step(label='核对生效表与原生抽取') as step:
+        control = runtime.controls.get('server') or runtime.start('server', wait_for_tick=True)
+        if len(result['worldMembers']) > 1:
+            query = expression('compatibilityState', list(tables))
+            before = wait_for(lambda: control.evaluate(query),
+                              lambda row: row['ready'] and not row['busy'], timeout=150)
+            result['worldBefore'] = before['unlocked']
+            if any(before['unlocked'].values()):
+                raise ProbeError(f'同档场景开始前已有解锁记录: {before["unlocked"]}')
+        result['activeOrder'] = bind_order_expectations(control, expected)
+        if args.spark_cold:
+            result['sparkCold'] = save_cold_profile(runtime)
+        with runtime.metrics.measure('catalog.beforeUnlock'):
+            result['beforeUnlock'] = collect_pages(control, tables, {}, mode='beforeUnlock')
+        if any(row['busy'] for row in result['beforeUnlock'].values()):
+            raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
+        if 'scenarios' in expected:
+            for table, wanted in expected['scenarios'].items():
+                outcome = control.evaluate(expression('lootInjectionScenario', table, wanted['luck'], True))
+                if outcome != 'UNKNOWN_TABLE':
+                    raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
+        if 'worldDraws' in expected:
+            load_area(case, -16, -16, 15, 15)
+        case.action('server', expression('lootInjectionUnlock', list(tables)))
+        with runtime.metrics.measure('catalog.collect'):
+            result['tables'] = observe(control, tables, result)
+        log.collect(tables, result['tables'], samples='sampleCounts' in expected)
+        if 'sampleCounts' in expected:
+            result['sampleCounts'] = log.samples.copy()
+        if 'scenarios' in expected:
+            result['scenarios'] = {}
+            for table, wanted in expected['scenarios'].items():
+                luck = wanted['luck']
+                outcome = control.evaluate(expression('lootInjectionScenario', table, luck, True))
+                accepted = ('QUEUED', 'CACHE_HIT') if args.probability_cache else ('QUEUED',)
+                if outcome not in accepted:
+                    raise AssertionError(f'已解锁表的场景请求异常 {table}: {outcome}')
+                result['scenarios'][table] = wait_for(
+                    lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
+                    lambda row: row is not None)
+        draw_tables = expected.get('draws', tables if args.record_draws else {})
+        if 'draws' in expected or args.record_draws:
+            result['draws'] = {table: case.action('server', expression('lootInjectionDraw', table)) for table in draw_tables}
+        if 'drawSamples' in expected:
+            result['drawSamples'] = {}
+            with runtime.metrics.measure('catalog.drawSamples'):
+                draw_samples(control, expected['drawSamples'], result['drawSamples'])
+        if 'worldDraws' in expected:
+            result['worldDraws'] = {}
+            build_scene(case, 'function usb_loot_probe:loot_injection/setup')
+            for table in expected['worldDraws']:
+                build_scene(case,
+                    'function usb_loot_probe:loot_injection/clear',
+                    f'data modify storage usb_loot_probe:probe table set value "{table}"',
+                    'function usb_loot_probe:loot_injection/draw with storage usb_loot_probe:probe')
+                result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
+        if 'explain' in expected:
+            inspect_explanations(runtime, server, result, expected['explain'])
+        for section, wanted in expected.items():
+            if section not in ('client', 'configuration', 'drawSamples', 'explain'):
+                _check_section(result, step, args.expect, section, wanted)
+
+
+def verify_existing_expectations(case, scenario):
+    runtime, result = case.runtime, case.record
+    args, expected = scenario.options, scenario.expected
+    log = BaselineLog(runtime.directory / 'server')
+    try:
+        _observe_server(case, scenario, log)
+    finally:
+        if 'worldDraws' in result and len(result['worldMembers']) > 1:
+            with case.restore('清空同档抽取区域'):
+                build_scene(case, 'function usb_loot_probe:loot_injection/clear',
+                            'fill -1 99 -1 1 99 1 minecraft:air')
+                case.expect('抽取区无遗留掉落物', lambda: case.server.evaluate('Probe.lootInjectionDrops()'),
+                            lambda drops: drops == [], expected=[])
+    if result['cleanupErrors']:
+        return
     if 'client' in expected:
         with runtime.metrics.measure('client.observe'):
-            observe_client(runtime, expected['client'], result, frequency_specs)
-    verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples', 'explain')}
-    if 'client' in verdict:
-        verdict['client'] = {table: {key: value for key, value in wanted.items()
-                                     if key not in ('search', 'revealRemoval')}
-                             for table, wanted in verdict['client'].items()}
-    checks = result.setdefault('checks', [])
-    for section_key, section_expected in verdict.items():
-        mismatch = diff_contains(result.get(section_key), section_expected, path=f'$.{section_key}')
-        checks.append(dict(
-            id=f'expect/{section_key}',
-            phase='initial',
-            basis=str(args.expect),
-            source=f'result.json#{section_key}',
-            passed=mismatch is None,
-            reason='' if mismatch is None else mismatch,
-            evidence=['result.json'],
-        ))
-        if mismatch is not None:
-            raise AssertionError(f'有效规则或概率不匹配 ({mismatch})，见 result.json')
+            observe_client(case, scenario)
+
+    control = case.server
+    tables = expected['tables']
     current = result['tables']
     if args.rebuild_tables:
         previous = max(row['generation'] for row in current.values())
         for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
-            current = rebuild_tables(runtime, control, command, tables, previous)
-            result[key] = current
-            log.collect(tables, current)
-            previous = max(row['generation'] for row in current.values())
-            mismatch = diff_contains(current, tables, path=f'$.{key}')
-            checks.append(dict(
-                id=f'expect/{key}',
-                phase=key,
-                generation=previous,
-                basis=str(args.expect),
-                source=f'result.json#{key}',
-                passed=mismatch is None,
-                reason='' if mismatch is None else mismatch,
-                evidence=['result.json'],
-            ))
-            if mismatch is not None:
-                raise AssertionError(f'{command} 后目录断言失败 ({mismatch})，见 result.json')
+            with case.step(label=f'核对 {command} 后的目录') as step:
+                current = rebuild_tables(runtime, control, command, tables, previous)
+                result[key] = current
+                log.collect(tables, current)
+                previous = max(row['generation'] for row in current.values())
+                _check_section(result, step, args.expect, key, tables, phase=key, generation=previous)
     if 'configuration' in expected:
-        result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
-        if result['configuration']:
-            current = result['configuration'][-1]['tables']
-        mismatch = diff_contains(
-            result['configuration'],
-            [change['expect'] for change in expected['configuration']],
-            path='$.configuration',
-        )
-        checks.append(dict(
-            id='expect/configuration',
-            phase='configuration',
-            basis=str(args.expect),
-            source='result.json#configuration',
-            passed=mismatch is None,
-            reason='' if mismatch is None else mismatch,
-            evidence=['result.json'],
-        ))
-        if mismatch is not None:
-            raise AssertionError(f'配置生效后的概率不匹配 ({mismatch})，见 result.json')
+        with case.step(label='核对配置生效后的概率') as step:
+            result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
+            if result['configuration']:
+                current = result['configuration'][-1]['tables']
+            wanted = [change['expect'] for change in expected['configuration']]
+            _check_section(result, step, args.expect, 'configuration', wanted, phase='configuration')
     if args.spark_seconds:
-        result['spark'] = profile(runtime, control, current, args.spark_seconds)
+        with case.step(label='采样服务端性能'):
+            result['spark'] = profile(runtime, control, current, args.spark_seconds)
     if args.native_map:
-        result['nativeMap'] = native_map(runtime, control, args.native_map_data)
+        with case.step(label='核对探索地图'):
+            result['nativeMap'] = native_map(runtime, control, args.native_map_data)
     if args.structure_facts:
-        result['locationFacts'] = location_facts(runtime, control, args.structure_facts)
+        with case.step(label='核对结构位置'):
+            result['locationFacts'] = location_facts(runtime, control, args.structure_facts)

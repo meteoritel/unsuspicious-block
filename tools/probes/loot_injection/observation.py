@@ -144,8 +144,8 @@ def open_chest(case, table=PARENT, *, seed=SEED, capture='actual-chest', take=Tr
     if capture:
         path = case.runtime.directory / f'loot-observation-{capture}.png'
         frame = capture_frame(case, path)
+        case.record['screenshots'].append(frame | dict(relative=path.name, purpose='acceptance', actionId=case.last_action))
         case.equal('截图显示原版容器', frame['screen'].endswith('ContainerScreen'), True)
-        case.record['screenshots'].append(frame | {'relative': path.name})
     if take:
         case.action('client', 'Probe.observationQuickTakeChest()')
         case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
@@ -320,6 +320,21 @@ def reload_fixture(case, pack, before):
     case.runtime.reinstall()
 
 
+def sync_actor(case, table, *, environment=None):
+    label = 'screen.unsuspiciousblock.archaeology_journal.simulation.'
+    query = lambda: case.client.evaluate(expression('observationScenario', table))
+    case.click('journal/tab/scenario')
+    button = case.client.evaluate(expression('label', label + 'probe.button'))
+    case.click({'name': button})
+    current = wait_for(query, lambda value: value and not value['pending']
+                       and (value['hasNotes'] if environment is None else value['environment'] == environment)
+                       and value['status'] in ('UNCOMPUTED', 'PENDING', 'CACHED'), timeout=45)
+    if current['status'] == 'UNCOMPUTED':
+        button = case.client.evaluate(expression('label', label + 'calculate'))
+        case.click({'text': button})
+    return read_selected(case, table, 'FULL')
+
+
 def commit_scenario(case, luck, *, table=CHILD, capture='committed-scenario'):
     def label(key):
         return case.client.evaluate(expression('label', f'screen.unsuspiciousblock.archaeology_journal.simulation.{key}'))
@@ -411,9 +426,8 @@ def run(case, pack, record):
     open_table(case, CHILD)
     selected_entry(case, 1)
     record['reloaded'] = read_selected(case, CHILD, 'FULL')
-    record['afterTagChangeDraws'] = draws['reloadedChild']
     case.screenshot('reloaded')
-    record['reloadVariants'] = compare_variants(case, record['reloaded'], record['afterTagChangeDraws'])
+    record['reloadVariants'] = compare_variants(case, record['reloaded'], draws['reloadedChild'])
     record['committedScenario'] = commit_scenario(case, 0.75)
     record['scenarioComparison'] = compare_draws(case, '已提交幸运值下的铁剑与原生抽取相容',
                                                  record['committedScenario']['items'][VARIANT_ITEM],
@@ -479,12 +493,6 @@ def main(argv=None):
         runtime.start('server', wait_for_tick=True)
         run(case, pack, record)
         record['status'] = PASSED
-    except Exception as error:
+    except BaseException as error:
         failure = error
-        record['failure'] = str(error)
-        case.diagnostic_screenshot()
-    finally:
-        case.close_session()
-    record['artifactDir'] = str(runtime.directory)
-    execution = ExecutionResult(record, 'gui')
-    return execution.finish(failure)
+    return ExecutionResult(record, 'gui').finish_session(failure, case=case)

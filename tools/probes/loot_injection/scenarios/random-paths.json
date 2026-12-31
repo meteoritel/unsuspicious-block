@@ -142,6 +142,10 @@
   "orderedTables": {
     "usb_loot_probe:archaeology/seeded_hit": [
       {
+        "rules": [
+          {"id": "usb_loot_probe:seeded_hit"},
+          {"id": "usb_loot_probe:after_random"}
+        ],
         "items": {
           "minecraft:stone": [
             0,
@@ -162,6 +166,10 @@
         ]
       },
       {
+        "rules": [
+          {"id": "usb_loot_probe:after_random"},
+          {"id": "usb_loot_probe:seeded_hit"}
+        ],
         "items": {
           "minecraft:stone": [
             0,

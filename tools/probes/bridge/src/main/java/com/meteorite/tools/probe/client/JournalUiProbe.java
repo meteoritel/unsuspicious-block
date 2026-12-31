@@ -34,8 +34,8 @@ public final class JournalUiProbe {
         return JournalSnapshot.json(Map.of("cells", cells));
     }
 
-    /** 单次 RPC 批量读回当前页的网格状态、真实格位坐标与全部富提示度量。 */
-    public static String gridPageBatch(Minecraft client) {
+    /** 按可见槽位关联实际命中坐标，仅在审视整页时度量富提示。 */
+    public static String gridPageBatch(Minecraft client, boolean withTooltips) {
         if (!(client.screen instanceof ArchaeologyJournalScreen screen) || !screen.hasCommittedLayout()) return "null";
         var activeCells = collectActiveGridCells(screen);
         if (activeCells.isEmpty()) {
@@ -55,32 +55,23 @@ public final class JournalUiProbe {
         var entries = new ArrayList<Map<String, Object>>(snapshots.size());
         for (var slot : snapshots) {
             var geom = byIndex.getOrDefault(slot.index(), byKey.get(slot.key()));
+            if (geom == null && !withTooltips) continue;
             var entry = new LinkedHashMap<String, Object>();
-            entry.put("index", slot.index());
             entry.put("key", slot.key());
-            entry.put("unlocked", slot.unlocked());
-            entry.put("renderedName", slot.renderedName());
-            entry.put("renderedProbability", slot.renderedProbability());
             if (geom != null) {
-                GridCell cell = geom.cell();
-                entry.put("hasLayoutNode", true);
-                entry.put("x", cell.x());
-                entry.put("y", cell.y());
-                entry.put("bounds", cell.bounds());
-                entry.put("tooltip", measureTooltipMap(client, geom.hit()));
-            } else {
-                entry.put("hasLayoutNode", false);
-                entry.put("tooltip", Map.of("hasTooltip", false, "reason", "no_layout_node"));
+                entry.put("x", geom.cell().x());
+                entry.put("y", geom.cell().y());
+            }
+            if (withTooltips) {
+                entry.put("unlocked", slot.unlocked());
+                entry.put("hasLayoutNode", geom != null);
+                entry.put("tooltip", geom == null ? Map.of("hasTooltip", false, "reason", "no_layout_node")
+                        : measureTooltipMap(client, geom.hit()));
             }
             entries.add(entry);
         }
-        var active = grid.getActiveGroup();
-        var result = new LinkedHashMap<String, Object>();
-        result.put("activeGroup", active == null ? null : active.toString());
-        result.put("page", grid.getPage());
-        result.put("pageCount", grid.pageCount());
-        result.put("slots", entries);
-        return JournalSnapshot.json(result);
+        if (entries.isEmpty()) return "null";
+        return JournalSnapshot.json(Map.of("page", grid.getPage(), "pageCount", grid.pageCount(), "slots", entries));
     }
 
     /** 返回实际命中网格的可见槽位和页状态，未命中时返回 JSON null。 */

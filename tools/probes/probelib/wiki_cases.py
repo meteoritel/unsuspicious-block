@@ -127,7 +127,7 @@ def scan_screenshot(case):
     case.record['phase'] = 'capture'
     frame = capture_f2(case.runtime.directory / 'client/screenshots', path, timeout=25,
                        press=lambda: case.action('client', 'Probe.pressF2()'))
-    case.record['screenshots'].append(dict(frame, relative=path.name))
+    case.record['screenshots'].append(dict(frame, relative=path.name, purpose='asset', actionId=case.last_action))
     case.equal('F2 截取世界画面', frame['screen'], None)
     case.equal('F2 后扫描 HUD 仍可见', scan()['alpha'] > 0, True)
     case.equal('截图画幅', [frame['width'], frame['height']], size)

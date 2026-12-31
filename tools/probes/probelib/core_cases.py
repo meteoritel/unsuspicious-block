@@ -5,7 +5,7 @@ import shutil
 
 from .cases import catalog_generation
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
-from .fixtures import CORE_CATALOG, CORE_INVENTORY, MERCHANT, fixture_files, write_graph_fixtures
+from .fixtures import CORE_CATALOG, CORE_INVENTORY, fixture_files, write_graph_fixtures
 from .execution import write_json
 from .runtime import digest
 from .scenes import ARENA_POSITION, move_player, stage_arena
@@ -58,10 +58,9 @@ def creative_tab(case):
         ),
         observation=found,
     )
-    case.action('client', 'Probe.dismissNotifications()')
     path = case.runtime.directory / 'creative-tab.png'
     capture = capture_frame(case, path)
-    capture['relative'] = path.name
+    capture.update(relative=path.name, purpose='acceptance', actionId=case.last_action, scene='natural')
     case.record['screenshots'].append(capture)
     case.equal('创造栏截图 Screen', capture['screen'], 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
     case.equal('截图世界', capture['dimension'], 'minecraft:overworld')
@@ -85,79 +84,135 @@ def runtime_artifact(case):
     case.equal('Minecraft 版本', artifact['minecraft'], runtime.launch['minecraft'])
 
 
+INVENTORY_NEEDS = LaunchNeeds(
+    WITH_CLIENT, fixture_files(CORE_INVENTORY),
+    modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
+)
+
+
+def _prepare_inventory(case):
+    with case.step(label='布置生存模式交互场地', purpose='setup'):
+        case.client
+        stage_arena(case)
+        move_player(case, ARENA_POSITION)
+        case.action('server', 'Probe.command("gamemode survival UsbProbe")')
+        case.defer('server', '(Probe.player().closeContainer(), true)')
+
+
 SPECIMEN_BOX_MAINHAND = Check('specimen-box-mainhand', '主手右键使用标本箱后触发图腾与快捷取物', '服务端容器及玩家背包')
 SPECIMEN_BOX_OFFHAND = Check('specimen-box-offhand', '副手右键使用标本箱后触发图腾与快捷取物', '服务端容器及玩家背包')
-SMITHING_DELIVERY_MODES = Check('smithing-delivery-modes', '锻造配方多模式取出结果与材料消耗', '锻造菜单与玩家背包')
-FULL_INVENTORY_SMITHING = Check('full-inventory-smithing', '满背包时保留锻造输入', '锻造菜单结算后的库存')
-NATURAL_BONE_MINING = Check('natural-bone-mining', '普通与附魔镐采掘自然骨块的掉落及标记清除', '维度骨块追踪与掉落实体')
-POTTERY_WHEEL_SETTLEMENT = Check('pottery-wheel-settlement', '陶轮预览产出与消耗返还状态', '陶轮方块实体')
-MERCHANT_UNLOAD_EXPIRY = Check('merchant-unload-expiry', '卸载商猫占位并在到期后释放', '维度商猫出生数据')
 
 
-@probe(
-    'core-architecture-inventory', purpose='交付、采掘及到期规则', order=2,
-    required=(
-        SPECIMEN_BOX_MAINHAND,
-        SPECIMEN_BOX_OFFHAND,
-        SMITHING_DELIVERY_MODES,
-        FULL_INVENTORY_SMITHING,
-        NATURAL_BONE_MINING,
-        POTTERY_WHEEL_SETTLEMENT,
-        MERCHANT_UNLOAD_EXPIRY,
-    ),
-    needs=LaunchNeeds(
-        WITH_CLIENT, fixture_files(CORE_INVENTORY),
-        own_world=True,
-        own_world_reason='修改维度商猫状态并验证主副手交付',
-        modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
-    ),
-)
-def core_architecture_inventory(case):
-    _ = case.client
-    stage_arena(case)
-    move_player(case, ARENA_POSITION)
-    case.action('server', 'Probe.command("gamemode survival UsbProbe")')
-    case.defer('server', '(Probe.player().closeContainer(), true)')
-    wait_for(lambda: case.server.evaluate('Number(Probe.player().tickCount)'), lambda ticks: ticks > 60)
-
-    for hand_check, offhand in ((SPECIMEN_BOX_MAINHAND, 'false'), (SPECIMEN_BOX_OFFHAND, 'true')):
+def _use_specimen_box(case, check, *, offhand):
+    _prepare_inventory(case)
+    with case.step(label='装备含图腾的标本箱', purpose='setup'):
+        wait_for(lambda: case.server.evaluate('Number(Probe.player().tickCount)'), lambda ticks: ticks > 60)
+        case.defer('server', 'Probe.player().removeAllEffects()')
         case.action('client', 'Probe.closeScreen()')
-        case.action('server', f'Probe.archPrepareBox({offhand})')
-        hand_expr = ('!Probe.client().player.getOffhandItem().isEmpty()'
-                     if offhand == 'true' else '!Probe.client().player.getMainHandItem().isEmpty()')
-        wait_for(lambda: case.client.evaluate(hand_expr), bool)
-        with case.step(hand_check):
-            dispatched = case.action('client', 'Probe.use()')
-            case.expect('通过真实右键打开指定手标本箱',
-                        lambda: case.server.evaluate('Probe.player().containerMenu.getSlot(0).hasItem()'),
-                        bool, expected=True)
-            result = case.action('server', 'Probe.archConsumeBoxTotem()')
-        case.check(hand_check, result, dict(alive=True, consumed=True, moved=True, invalid=True))
-        wait_for(lambda: case.client.evaluate('Probe.ready().tick'),
-                 lambda tick: tick >= dispatched['tick'] + 4)
+        case.action('server', f'Probe.archPrepareBox({json.dumps(offhand)})')
+        box = 'unsuspiciousblock:specimen_box'
+        empty = 'minecraft:air'
+        hands = [empty, box] if offhand else [box, empty]
+        query = ("[Probe.client().player.getMainHandItem(), Probe.client().player.getOffhandItem()]"
+                 ".map(function(stack) { return String(Probe.type('net.minecraft.core.registries.BuiltInRegistries')"
+                 ".ITEM.getKey(stack.getItem())); })")
+        case.expect('客户端主手与副手物品', lambda: case.client.evaluate(query),
+                    lambda actual: actual == hands, expected=hands)
+    with case.step(check):
+        dispatched = case.action('client', 'Probe.use()', path='client-key')
+        slots = ['minecraft:totem_of_undying', 'minecraft:stone']
+        contents = ('Probe.player().containerMenu === Probe.player().inventoryMenu ? null : '
+                    '[Probe.archItemId(Probe.player().containerMenu.getSlot(0).getItem()), '
+                    'Probe.archItemId(Probe.player().containerMenu.getSlot(1).getItem())]')
+        case.expect('右键打开标本箱后的图腾与取物槽', lambda: case.server.evaluate(contents),
+                    lambda actual: actual == slots, expected=slots)
+        result = case.action('server', 'Probe.archConsumeBoxTotem()')
+        case.check(check, result, dict(alive=True, consumed=True, moved=True, invalid=True))
+    wait_for(lambda: case.client.evaluate('Probe.ready().tick'),
+             lambda tick: tick >= dispatched['tick'] + 4)
 
-    smithing_results = {}
-    for mode in ('QUICK_MOVE', 'PICKUP', 'SWAP'):
+
+@probe('specimen-box-mainhand', purpose='主手标本箱图腾与快捷取物', order=2,
+       required=(SPECIMEN_BOX_MAINHAND,), needs=INVENTORY_NEEDS)
+def specimen_box_mainhand(case):
+    _use_specimen_box(case, SPECIMEN_BOX_MAINHAND, offhand=False)
+
+
+@probe('specimen-box-offhand', purpose='副手标本箱图腾与快捷取物', order=2,
+       required=(SPECIMEN_BOX_OFFHAND,), needs=INVENTORY_NEEDS)
+def specimen_box_offhand(case):
+    _use_specimen_box(case, SPECIMEN_BOX_OFFHAND, offhand=True)
+
+
+SMITHING_QUICK_MOVE = Check('smithing-quick-move', '快捷移动锻造结果并消耗材料', '锻造菜单与玩家背包')
+SMITHING_PICKUP = Check('smithing-pickup', '拾取锻造结果并消耗材料', '锻造菜单与光标物品')
+SMITHING_SWAP = Check('smithing-swap', '交换锻造结果并消耗材料', '锻造菜单与玩家背包')
+FULL_INVENTORY_SMITHING = Check('full-inventory-smithing', '满背包时保留锻造输入', '锻造菜单结算后的库存')
+
+
+def _take_smithing(case, check, mode):
+    _prepare_inventory(case)
+    with case.step(check):
         case.equal('锻造配方生成预览', case.action('server', 'Probe.archOpenSmithing(false)'), True)
-        with case.step(SMITHING_DELIVERY_MODES):
-            smithing_results[mode] = case.action('server', f'Probe.archTakeSmithing("{mode}")')
-    case.check(SMITHING_DELIVERY_MODES, smithing_results,
-               {mode: dict(enchanted=True, emptyInputs=True, pending=False) for mode in ('QUICK_MOVE', 'PICKUP', 'SWAP')})
-    case.equal('满背包仍可预览配方', case.action('server', 'Probe.archOpenSmithing(true)'), True)
+        result = case.action('server', f'Probe.archTakeSmithing("{mode}")')
+    case.check(check, result, dict(enchanted=True, emptyInputs=True, pending=False))
+
+
+@probe('smithing-quick-move', purpose='快捷移动锻造结果', order=2,
+       required=(SMITHING_QUICK_MOVE,), needs=INVENTORY_NEEDS)
+def smithing_quick_move(case):
+    _take_smithing(case, SMITHING_QUICK_MOVE, 'QUICK_MOVE')
+
+
+@probe('smithing-pickup', purpose='拾取锻造结果', order=2, required=(SMITHING_PICKUP,), needs=INVENTORY_NEEDS)
+def smithing_pickup(case):
+    _take_smithing(case, SMITHING_PICKUP, 'PICKUP')
+
+
+@probe('smithing-swap', purpose='交换锻造结果', order=2, required=(SMITHING_SWAP,), needs=INVENTORY_NEEDS)
+def smithing_swap(case):
+    _take_smithing(case, SMITHING_SWAP, 'SWAP')
+
+
+@probe('smithing-full-inventory', purpose='满背包锻造保留输入', order=2,
+       required=(FULL_INVENTORY_SMITHING,), needs=INVENTORY_NEEDS)
+def smithing_full_inventory(case):
+    _prepare_inventory(case)
     with case.step(FULL_INVENTORY_SMITHING):
+        case.equal('满背包仍可预览配方', case.action('server', 'Probe.archOpenSmithing(true)'), True)
         result = case.action('server', 'Probe.archTakeSmithing("QUICK_MOVE")')
     case.check(FULL_INVENTORY_SMITHING, result, dict(enchanted=False, emptyInputs=False, pending=True))
-    case.action('server', '(Probe.player().closeContainer(), true)')
 
-    bone_results = {}
-    with case.step(NATURAL_BONE_MINING):
-        for enchanted in ('false', 'true'):
-            bone_results[enchanted] = case.action('server', f'Probe.archBreakBone({enchanted})')
-    case.check(NATURAL_BONE_MINING, bone_results, {
-        'false': dict(broken=True, cleared=True, emptyTool=False, bonus=False),
-        'true': dict(broken=True, cleared=True, emptyTool=True, bonus=True),
-    })
 
+NATURAL_BONE_PLAIN = Check('natural-bone-plain', '普通镐采掘自然骨块无额外骨头掉落', '维度骨块追踪与掉落实体')
+NATURAL_BONE_ENCHANTED = Check('natural-bone-enchanted', '附魔镐耗尽时仍额外掉落骨头', '维度骨块追踪与掉落实体')
+
+
+@probe('natural-bone-plain', purpose='普通镐采掘自然骨块', order=2,
+       required=(NATURAL_BONE_PLAIN,), needs=INVENTORY_NEEDS)
+def natural_bone_plain(case):
+    _prepare_inventory(case)
+    with case.step(NATURAL_BONE_PLAIN):
+        result = case.action('server', 'Probe.archBreakBone(false)')
+    case.check(NATURAL_BONE_PLAIN, result, dict(broken=True, cleared=True, emptyTool=False, bonus=False))
+
+
+@probe('natural-bone-enchanted', purpose='附魔镐采掘自然骨块', order=2,
+       required=(NATURAL_BONE_ENCHANTED,), needs=INVENTORY_NEEDS)
+def natural_bone_enchanted(case):
+    _prepare_inventory(case)
+    with case.step(NATURAL_BONE_ENCHANTED):
+        result = case.action('server', 'Probe.archBreakBone(true)')
+    case.check(NATURAL_BONE_ENCHANTED, result, dict(broken=True, cleared=True, emptyTool=True, bonus=True))
+
+
+POTTERY_WHEEL_SETTLEMENT = Check('pottery-wheel-settlement', '陶轮预览产出与消耗返还状态', '陶轮方块实体')
+
+
+@probe('pottery-wheel-settlement', purpose='陶轮产出、消耗与返还', order=2,
+       required=(POTTERY_WHEEL_SETTLEMENT,), needs=INVENTORY_NEEDS)
+def pottery_wheel_settlement(case):
+    _prepare_inventory(case)
     sherd = 'unsuspiciousblock:unfired_decorated_sherd'
     with case.step(POTTERY_WHEEL_SETTLEMENT):
         preview = case.action('server', 'Probe.archPottery()')
@@ -165,14 +220,6 @@ def core_architecture_inventory(case):
         POTTERY_WHEEL_SETTLEMENT,
         lambda: {'preview': preview, **case.server.evaluate('Probe.archPotteryResult()')},
         dict(preview=sherd, output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
-    )
-
-    with case.step(MERCHANT_UNLOAD_EXPIRY):
-        prepared = case.action('server', 'Probe.archPrepareMerchant()')
-    case.await_check(
-        MERCHANT_UNLOAD_EXPIRY,
-        lambda: dict(prepared=prepared, occupiedAfterExpiry=case.server.evaluate('Probe.archMerchantOccupied()')),
-        dict(prepared=dict(spawned=True, unloaded=True, occupied=True), occupiedAfterExpiry=False),
     )
 
 
@@ -274,25 +321,6 @@ def core_architecture_catalog(case):
                 expected={'generationGreaterThan': before})
 
 
-MERCHANT_VALID_OFFERS = Check('merchant-valid-offers', '固定种子和交易夹具', '真实商人报价')
-
-
-@probe(
-    'merchant-trade-pool', purpose='商人交易权重与无效条目', order=4,
-    required=(MERCHANT_VALID_OFFERS,),
-    needs=LaunchNeeds(
-        fixtures=fixture_files(MERCHANT),
-        modules=(ScriptModule('server', 'scripts/core_architecture.js'),),
-    ),
-)
-def merchant_trade_pool(case):
-    with case.step(MERCHANT_VALID_OFFERS):
-        offers = set(case.action('server', 'Probe.archTradeOffers()'))
-    fixture_items = {'minecraft:end_stone', 'minecraft:amethyst_shard', 'minecraft:air', 'minecraft:barrier'}
-    case.check(MERCHANT_VALID_OFFERS, sorted(offers.intersection(fixture_items)),
-               ['minecraft:amethyst_shard', 'minecraft:end_stone'], observation=sorted(offers))
-
-
 def _verify_catalog_rebuild_failure(case, healthy):
     query = 'Probe.archCatalogState()'
     failure = case.runtime.directory / 'server/world/datapacks/usb_probe/data/usb_probe/journal_categories/too_long.json'
@@ -335,10 +363,8 @@ def core_architecture_storage(case):
         shutil.copyfile(fixture, world_data / fixture.name)
     case.runtime.start('server')
     migrated = case.action('server', 'Probe.archReadLegacyState()')
-    case.equal('旧档商人和淘洗点恢复有效截止时间',
-               migrated['occupied'] and min(migrated['merchantDeadline'], migrated['shimmerDeadline']) > migrated['time'], True)
+    case.equal('旧档淘洗点恢复有效截止时间', migrated['shimmerDeadline'] > migrated['time'], True)
     with case.step(RESTORED_DEADLINES):
         case.restart_server()
         restored = case.action('server', 'Probe.archReadLegacyState()')
-    deadlines = ('merchantDeadline', 'shimmerDeadline')
-    case.check(RESTORED_DEADLINES, {key: restored[key] for key in deadlines}, {key: migrated[key] for key in deadlines})
+    case.check(RESTORED_DEADLINES, restored['shimmerDeadline'], migrated['shimmerDeadline'])

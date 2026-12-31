@@ -5,22 +5,75 @@ import json
 import math
 
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
-from .fixtures import JOURNAL_CATALOG, JOURNAL_RESTART, SIMULATION_RELOAD, fixture_files
+from .fixtures import ARENA, JOURNAL_CATALOG, JOURNAL_RESTART, SIMULATION_RELOAD, fixture_files
 from .journal_scenes import (
     CATALOG_CHILD, CATALOG_FIXTURE, JOURNAL_UI, SCAN_POS, SCAN_TABLE, active_log_detail, check_delivery,
     check_scan, ensure_discovered_table, ensure_scanned_table, journal_snapshot,
-    open_journal_history, open_log_list, prepare_scan, record_journal_sample, scan_and_take, scan_input,
-    scan_snapshot, select_probe_table, settlement, use_sand,
+    open_journal_history, open_log_list, prepare_restart_log, prepare_scan, record_journal_sample,
+    scan_input, scan_snapshot, select_probe_table, settlement, use_sand,
 )
 from .log_scanner import parse_wire_transfers
 from .execution import write_json
 from .runtime import digest
+from .scenes import require_blocks, stage_arena
 from .verdicts import Check, wait_for
 
 
 LUCK_SIM_TABLE = 'usb_probe:archaeology/luck_sim'
 COMPLETE_TABLE = 'usb_probe:archaeology/complete'
 COMPLETION_REWARD = 'unsuspiciousblock:ancient_coin'
+
+
+SCENE_COMMAND = Check('scene-command', '填充两个空位并替换一名玩家的主手', '原版命令回调和服务端现场')
+SCENE_NOTICE = Check('scene-notice', '一次定向消息只入账一次', '客户端通知游标与步骤原文')
+SCENE_RESET = Check('scene-reset', '清场移除临时玻璃和背包物品', '服务端方块、背包和客户端主手')
+
+
+@probe(
+    'journal-scene-reset', purpose='独立诊断平坦世界、布景命令、通知与清场',
+    required=(SCENE_COMMAND, SCENE_NOTICE, SCENE_RESET),
+    needs=LaunchNeeds(WITH_CLIENT, fixtures=fixture_files(ARENA)),
+)
+def journal_scene_reset(case):
+    def scene():
+        return case.server.evaluate('({blocks: Probe.sceneBlocks([[0,100,1],[1,100,1]]), '
+                                    'count: Probe.inventoryCount("minecraft:glass")})')
+
+    with case.step(SCENE_COMMAND, label='检查默认地层并放置玻璃', purpose='setup') as setup:
+        client = case.client
+        stage_arena(case)
+        require_blocks(case, ([0, -64, 0], 'minecraft:bedrock'), ([0, -63, 0], 'minecraft:dirt'),
+                       ([0, -62, 0], 'minecraft:dirt'), ([0, -61, 0], 'minecraft:grass_block'),
+                       ([0, -60, 0], 'minecraft:air'))
+        setup['before'] = scene()
+        empty = dict(blocks=['minecraft:air'] * 2, count=0)
+        case.equal('临时区域和玻璃库存为空', setup['before'], empty)
+        filled = case.action('server', 'Probe.command("fill 0 100 1 1 100 1 minecraft:glass")')
+        equipped = case.action('server', 'Probe.command("item replace entity UsbProbe weapon.mainhand with minecraft:glass 3")')
+        setup['after'] = scene()
+        case.check(SCENE_COMMAND, (filled, equipped, setup['after']),
+                   (2, 1, dict(blocks=['minecraft:glass'] * 2, count=3)))
+        case.expect('主手收到玻璃', lambda: client.evaluate('Probe.entityInput().item'),
+                    lambda item: item == 'minecraft:glass', expected='minecraft:glass')
+
+    with case.step(SCENE_NOTICE, label='核对定向消息和增量读取') as notice:
+        marker = 'USB_M1_SCENE_RESET'
+        command = 'tellraw UsbProbe ' + json.dumps(marker)
+        case.action('server', f'Probe.command({json.dumps(command)})')
+
+        def messages():
+            case.runtime.collect_notifications()
+            return [event['text'] for event in notice['notifications'] if event['type'] == 'system']
+
+        wait_for(messages, lambda texts: marker in texts, timeout=10)
+        case.check(SCENE_NOTICE, messages().count(marker), 1, observation=notice['notifications'])
+
+    with case.step(SCENE_RESET, label='清场并等待背包同步') as reset:
+        reset['before'] = setup['after']
+        case.action('server', 'Probe.cleanArena()')
+        reset['after'] = scene()
+        case.await_check(SCENE_RESET, lambda: (reset['after'], client.evaluate('Probe.entityInput().item')),
+                         (empty, 'minecraft:air'))
 
 
 SCAN_FIRST = Check('scan-first', '固定种子首扫一枚铁锭，未交付', '服务端剩余物品和待定日志')
@@ -119,34 +172,38 @@ def journal_viewport(case):
     open_log_list(case)
     entry_key = 'log/' + taken['logs'][-1]['id']
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
-    case.click(entry_key)
-    case.screenshot('natural')
+    with case.step(VIEWPORT_ACTIVE_DETAIL, label='打开原始视口的日志详情', frames=('natural',)):
+        case.click(entry_key)
+        case.screenshot('natural')
     case.action('client', 'Probe.guiScale(2)')
     for name, size in [('default', [854, 480]), ('odd', [853, 481]),
                        ('small', [640, 480]), ('restored', [1100, 720]), ('gui-scale', None)]:
-        if size is None:
-            case.action('client', 'Probe.guiScale(3)')
-        else:
-            case.resize(*size)
-        layout = case.stable_layout()
-        gui_scale = layout['guiScale']
-        case.equal('原版 GUI 倍率', gui_scale, 3 if name == 'gui-scale' else 2)
-        case.equal('视口缩放比例有效', layout['scale'] > 0 and layout['logical'][0] > 0 and layout['logical'][1] > 0, True)
-        case.equal('resize 保留所选日志详情', any(node['key'] == detail_key for node in layout['nodes']), True)
-        search = next((node for node in layout['nodes'] if node['key'] == 'journal/search'), None)
-        case.equal('resize 保留搜索草稿', search is not None and search['text'] == '@usb_probe', True)
-        case.click('journal/log-back')
-        case.click('journal/tab/archaeology')
-        case.click('journal/tab/log')
-        case.click(entry_key)
-        case.screenshot(name)
-        if name in ('default', 'odd', 'gui-scale'):
-            case.hover(detail_key)
-            case.screenshot(name + '-text-tooltip')
-            loot = next((node['key'] for node in case.stable_layout()['nodes'] if node['key'].startswith('log/loot/')), None)
-            case.equal('详情页存在可悬停物品节点', loot is not None, True)
-            case.hover(loot)
-            case.screenshot(name + '-item-tooltip')
+        show_tooltips = name in ('default', 'odd', 'gui-scale')
+        frames = (name, name + '-text-tooltip', name + '-item-tooltip') if show_tooltips else (name,)
+        with case.step(VIEWPORT_ACTIVE_DETAIL, label=f'日志详情视口：{name}', frames=frames):
+            if size is None:
+                case.action('client', 'Probe.guiScale(3)')
+            else:
+                case.resize(*size)
+            layout = case.stable_layout()
+            gui_scale = layout['guiScale']
+            case.equal('原版 GUI 倍率', gui_scale, 3 if name == 'gui-scale' else 2)
+            case.equal('视口缩放比例有效', layout['scale'] > 0 and layout['logical'][0] > 0 and layout['logical'][1] > 0, True)
+            case.equal('resize 保留所选日志详情', any(node['key'] == detail_key for node in layout['nodes']), True)
+            search = next((node for node in layout['nodes'] if node['key'] == 'journal/search'), None)
+            case.equal('resize 保留搜索草稿', search is not None and search['text'] == '@usb_probe', True)
+            case.click('journal/log-back')
+            case.click('journal/tab/archaeology')
+            case.click('journal/tab/log')
+            case.click(entry_key)
+            case.screenshot(name)
+            if show_tooltips:
+                case.hover(detail_key)
+                case.screenshot(name + '-text-tooltip')
+                loot = next((node['key'] for node in case.stable_layout()['nodes'] if node['key'].startswith('log/loot/')), None)
+                case.equal('详情页存在可悬停物品节点', loot is not None, True)
+                case.hover(loot)
+                case.screenshot(name + '-item-tooltip')
     case.action('client', 'Probe.guiScale(2)')
     case.click('journal/log-back')
     with case.step(VIEWPORT_MODAL_RESIZE):
@@ -161,10 +218,10 @@ def journal_viewport(case):
                dict(modal=True, root=False))
     case.action('client', 'Probe.key(256,0)')
     case.equal('取消确认后恢复根输入树', any(node['key'] == 'journal/tab/log' for node in case.stable_layout()['nodes']), True)
-    with case.step(VIEWPORT_ACTIVE_DETAIL):
+    with case.step(VIEWPORT_ACTIVE_DETAIL, label='关闭确认框后重开日志详情', frames=('modal-dismissed',)):
         case.click(entry_key)
+        case.screenshot('modal-dismissed')
     case.check(VIEWPORT_ACTIVE_DETAIL, active_log_detail(case), detail_key)
-    case.screenshot('modal-dismissed')
 
 
 RESTORED_SERVER = Check('restored-server', '重启前核对过的权威快照', '重启后的服务端存档')
@@ -184,7 +241,7 @@ RESTORED_DETAIL = Check('restored-detail', '重启前取物日志身份', '重�
     suites=('core',),
 )
 def journal_restart(case):
-    taken = scan_and_take(case, COMPLETE_TABLE, 'minecraft:emerald', rewards=(COMPLETION_REWARD,))
+    taken = prepare_restart_log(case, COMPLETE_TABLE, 'minecraft:emerald', rewards=(COMPLETION_REWARD,))
     table = json.dumps(COMPLETE_TABLE)
     entry_id = taken['logs'][-1]['id']
     with case.step(label='重启前保存与镜像核对', purpose='setup') as saved:

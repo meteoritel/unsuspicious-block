@@ -47,7 +47,7 @@
         return value === 'null' ? null : JSON.parse(value);
     };
     Probe.uiGridPageBatch = function() {
-        var value = String(this.evolutionBridge().gridPageBatch(this.client()));
+        var value = String(this.evolutionBridge().gridPageBatch(this.client(), false));
         return value === 'null' ? null : JSON.parse(value);
     };
     Probe.uiTooltipAt = function(x, y) {
@@ -66,12 +66,6 @@
             return {available: false, error: String(error)};
         }
     };
-    Probe.uiClickAt = function(x, y) {
-        var point = {x: x, y: y}, press, release;
-        try { press = this.pointer('press', point); }
-        finally { release = this.pointer('release', point); }
-        return {press: press, release: release};
-    };
     Probe.uiAnyTargetAt = function(keys, x, y) {
         var screen = this.client().screen, found = [];
         if (screen === null || !screen.hasCommittedLayout()) return found;
@@ -83,9 +77,6 @@
     };
     Probe.uiScenarioSnapshot = function(table) {
         return JSON.parse(String(this.scenarioBridge().snapshot(this.id(table))));
-    };
-    Probe.uiRevealRow = function(label, mod) {
-        return JSON.parse(String(this.scenarioBridge().revealRow(this.client(), label, mod)));
     };
     Probe.uiFindBlank = function(frameIndex) {
         var layout = this.layout(), nodes = layout.nodes, frame = nodes[frameIndex], clip = frame.clip;
@@ -164,7 +155,7 @@
         if (screen === null) return null;
         screen.resize(client, screen.width, screen.height);
         var cells = String(this.evolutionBridge().gridCells(client));
-        var batch = String(this.evolutionBridge().gridPageBatch(client));
+        var batch = String(this.evolutionBridge().gridPageBatch(client, false));
         var hovered = screen.getHoveredItemStack(1, 1);
         return {committed: Boolean(screen.hasCommittedLayout()), nodes: screen.layoutNodes().size(),
             hit: screen.inspectPointerHit(1, 1) === null ? null : 'non-null',

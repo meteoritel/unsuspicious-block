@@ -15,12 +15,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
-import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
-import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.client.ClientHooks;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -266,16 +263,6 @@ public final class ScenarioClientProbe {
         values.put("stage", cause.stage().toString());
         values.put("operation", String.valueOf(cause.operation()));
         return values;
-    }
-
-    /** 向当前独立探针服务器提交已签发选项的受控非法组合，保留原始条件数组。 */
-    public static void submitConditions(ResourceLocation id, String ticket, List<String> conditions) {
-        var session = JournalClientConnection.scenario();
-        var input = CatalogClientProbe.resolvedInput(session, id);
-        var params = input.params();
-        var selection = new ScenarioSelection(session.visibleInvocation(), conditions, input.disabledMods(),
-                params.luck(), params.toolId(), params.toolEnchantments(), input.environment());
-        PacketDistributor.sendToServer(new RequestScenarioSimulationPayload(Long.parseLong(ticket), selection));
     }
 
     /** 返回作用域控件、场景结果和说明，场景尚未到达时返回 JSON null。 */

@@ -155,8 +155,7 @@ def _discover_log_sources(directory: Path, bases: list[Path]) -> tuple[list[_Log
                         rel = candidate.relative_to(directory).as_posix() if candidate.is_relative_to(directory) else str(candidate)
                         missing_logs.append(f'{rel} (manifest 登记但文件不存在或越界)')
 
-        # 补充发现未被 manifest 覆盖的进程日志与 Fabric server.log。
-        for pattern, kind in (('*-process-*.log', 'stdout'), ('*-process-*.err.log', 'stderr'), ('server.log', 'stdout')):
+        for pattern, kind in (('*-process-*.log', 'stdout'), ('*-process-*.err.log', 'stderr')):
             for candidate in sorted(base.glob(pattern)):
                 if not candidate.resolve().is_relative_to(base.resolve()) or not candidate.is_file():
                     continue

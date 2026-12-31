@@ -110,10 +110,6 @@ Probe.lootInjectionPage = function (tables, bindings, mode) {
     return page;
 };
 
-Probe.lootInjectionDrawReady = function () {
-    return Probe.server().overworld().getChunkSource().getChunkNow(0, 0) !== null;
-};
-
 Probe.lootInjectionDrops = function () {
     var level = Probe.server().overworld();
     var box = new (Probe.type('net.minecraft.world.phys.AABB'))(-1, 98, -1, 2, 103, 2);

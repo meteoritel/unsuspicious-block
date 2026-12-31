@@ -78,14 +78,6 @@ Probe.archPotteryResult = function() {
     return JSON.parse(String(this.archaeologyBridge().potteryResult(this.player().serverLevel(), pos)));
 };
 
-Probe.archPrepareMerchant = function() {
-    return JSON.parse(String(this.catBridge().prepareMerchant(this.player().serverLevel())));
-};
-
-Probe.archMerchantOccupied = function() {
-    return this.catBridge().merchantOccupied(this.player().serverLevel());
-};
-
 Probe.archCatalogTable = function(path) {
     var id = this.id(path);
     var captured = JSON.parse(String(this.lootCatalogBridge().architectureTable(id)));
@@ -122,10 +114,6 @@ Probe.archProjectGraph = function(path) {
     return JSON.parse(String(this.lootCatalogBridge().publishedGraph(this.id(path))));
 };
 
-Probe.archTradeOffers = function() {
-    return JSON.parse(String(this.catBridge().tradeOffers(this.server().overworld())));
-};
-
 Probe.archLedgerDeadline = function() {
     this.archLedger = JSON.parse(String(this.panningBridge().ledgerDeadline(this.player().serverLevel())));
     return this.archLedger.registered;
@@ -145,20 +133,7 @@ Probe.archWriteLegacyState = function(folder) {
     var NbtIo = this.type('net.minecraft.nbt.NbtIo');
     var Paths = this.type('java.nio.file.Paths');
     var version = this.type('net.minecraft.SharedConstants').getCurrentVersion().getDataVersion().getVersion();
-    var merchantId = UUID.fromString('8211ac00-6b06-4d93-9ea0-8201b3f6c581');
     var shimmerId = UUID.fromString('bd148693-e0b8-4c3f-a1c7-b97cb7ad67aa');
-
-    function write(name, data) {
-        var outer = new Compound();
-        outer.put('data', data);
-        outer.putInt('DataVersion', version);
-        NbtIo.writeCompressed(outer, Paths.get(folder, name));
-    }
-
-    var merchant = new Compound();
-    merchant.putUUID('active_merchant', merchantId);
-    merchant.putLong('next_attempt', this.server().overworld().getGameTime() + 200);
-    write('unsuspiciousblock_merchant_cat.dat', merchant);
     var shimmer = new Compound();
     var entry = new Compound();
     var entries = new (this.type('net.minecraft.nbt.ListTag'))();
@@ -166,12 +141,15 @@ Probe.archWriteLegacyState = function(folder) {
     entry.putLong('pos', new (this.type('net.minecraft.core.BlockPos'))(500, 100, 500).asLong());
     entries.add(entry);
     shimmer.put('entries', entries);
-    write('unsuspiciousblock_shimmer.dat', shimmer);
+    var outer = new Compound();
+    outer.put('data', shimmer);
+    outer.putInt('DataVersion', version);
+    NbtIo.writeCompressed(outer, Paths.get(folder, 'unsuspiciousblock_shimmer.dat'));
     return true;
 };
 
 Probe.archReadLegacyState = function() {
-    return JSON.parse(String(this.catBridge().legacyState(this.server().overworld(), 'bd148693-e0b8-4c3f-a1c7-b97cb7ad67aa')));
+    return JSON.parse(String(this.panningBridge().legacyState(this.server().overworld(), 'bd148693-e0b8-4c3f-a1c7-b97cb7ad67aa')));
 };
 
 'core architecture installed';

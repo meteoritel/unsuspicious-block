@@ -110,7 +110,7 @@ lang 值一律为纯文本，样式由代码 `withStyle` 控制。
 2. 物品只是一句说明（素材类）→ 直接继承 `DescribedItem`，注册时传入 `item.unsuspiciousblock.<name>.tooltip.desc`；
 3. 需要展开详情 → 用 `tooltip.expandable(t -> { t.section(...); ... })`，不要自行读 Shift 状态；
 4. 上色 → 只从 `TooltipBuilder` 常量取，需要新语义时先在本文档「语义色表」一节补行；
-5. 同步添加 en_us / zh_cn 两个键（中文全角冒号 `：`、英文 `: `），用 `check-i18n.py` 校验语言键，并通过 `tools/probes/run.py inspect-tooltips` 检查双语表现和行宽。
+5. 同步添加 en_us / zh_cn 两个键（中文全角冒号 `：`、英文 `: `），用 `check-i18n.py` 校验语言键。当轮明确获准实机巡检后，按[探针使用指南](../../guides/probes.md)用 `inspect-tooltips` 采集双语表现，结合行宽记录和原图判断换行、裁切与遮挡。
 
 GUI 内文本提示的新增 / 修改流程见「GUI 内文本规范」的「新增 GUI 文本的标准流程」。
 

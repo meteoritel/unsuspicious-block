@@ -2,8 +2,6 @@ package com.meteorite.tools.probe.server;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonParser;
-import com.meteorite.tools.probe.journal.JournalSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.OnDemandOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BoundInvocation;
@@ -14,14 +12,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool.Builder;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
@@ -138,73 +134,18 @@ public final class LootCatalogProbe {
         return new EffectiveLoot(calls, rules);
     }
 
-    /** 返回已发布的表结构、第一条获取路径以及基准状态，供 UI 用例与实际开奖对照。 */
-    public static String uiCatalog(MinecraftServer server, List<ResourceLocation> ids) {
-        ArchaeologyJournalServerCatalog.ensureLoaded(server);
-        var tables = new LinkedHashMap<String, Object>();
-        for (var id : ids) {
-            var table = displayOrStatic(id);
-            if (table == null) {
-                tables.put(id.toString(), null);
-                continue;
-            }
-            var data = new LinkedHashMap<String, Object>();
-            var category = ArchaeologyJournalServerCatalog.catalogCategory(id);
-            data.put("category", category == null ? null : category.toString());
-            data.put("evaluationStatus", table.evaluationStatus().toString());
-            data.put("possibleUnlisted", table.possibleUnlisted());
-            data.put("tracked", ArchaeologyJournalServerCatalog.tracked(id));
-            data.put("children", table.childTables().stream().map(ResourceLocation::toString).toList());
-            data.put("items", table.items().stream().map(LootCatalogProbe::uiItem).toList());
-            tables.put(id.toString(), data);
-        }
-        var failures = new LinkedHashMap<String, String>();
-        ArchaeologyJournalServerCatalog.compileFailures().forEach((id, error) -> failures.put(id.toString(), error.toString()));
-        return JSON.toJson(Map.of("generation", ArchaeologyJournalServerCatalog.currentGenerationId(),
-                "busy", simulationBusy(), "baselineCounts",
-                ArchaeologyJournalServerCatalog.baselineCounts(), "compileFailures", failures, "tables", tables));
-    }
-
     /** 读取服务端本代签发的根调用和自然地点约束，无签发入口时保留空值。 */
-    public static String naturalPresets(ServerPlayer player, List<ResourceLocation> ids, boolean preview) {
-        var tables = new LinkedHashMap<String, Object>();
-        for (var id : ids) {
-            var entries = ArchaeologyJournalServerCatalog.invocations(player, id);
-            var ref = entries == null ? null : preview ? entries.previewRef() : entries.defaultRef();
-            var bound = ref == null ? null : ArchaeologyJournalServerCatalog.simulationContext(player, ref);
-            if (bound == null) {
-                tables.put(id.toString(), null);
-                continue;
-            }
-            var constraints = bound.constraints();
-            var world = constraints.worldConstraints();
-            var address = bound.ref().address();
-            tables.put(id.toString(), Map.of("entry", address.entryId().toString(),
-                    "kind", address.kind().name(), "root", address.rootTable().toString(),
-                    "naturalEnvironment", world.naturalEnvironment(),
-                    "naturalDimensions", world.naturalDimensions().stream().map(ResourceLocation::toString).toList(),
-                    "naturalBiomes", world.naturalBiomes().stream().map(ResourceLocation::toString).toList(),
-                    "environment", constraints.baselineInput().environment().name()));
-        }
-        return JSON.toJson(tables);
-    }
-
-    private static Map<String, Object> uiItem(ItemDefinition item) {
-        var paths = item.acquisitionPaths();
-        var first = paths.isEmpty() ? null : paths.getFirst();
-        var gate = first == null ? null : first.luckGate();
-        var result = new LinkedHashMap<String, Object>();
-        result.put("id", item.id().toString());
-        result.put("signature", item.signature().toStoredKey());
-        result.put("sigKind", item.signature().type().toString());
-        result.put("probability", JournalSnapshot.probability(item.probability()));
-        result.put("luckTrend", gate == null ? "NONE" : gate.trend().toString());
-        result.put("luckMin", gate == null || gate.minLuck().isEmpty() ? null : gate.minLuck().getAsDouble());
-        result.put("bonusRollsGate", gate == null || gate.bonusRollsGate().isEmpty() ? null : gate.bonusRollsGate().getAsDouble());
-        result.put("pathCount", paths.size());
-        result.put("conditions", first == null ? List.of() : first.allConditions().stream().map(condition ->
-                Map.of("type", String.valueOf(condition.conditionType()), "kind", condition.kind().toString())).toList());
-        return result;
+    public static String naturalPreset(ServerPlayer player, ResourceLocation id, boolean preview) {
+        var entries = ArchaeologyJournalServerCatalog.invocations(player, id);
+        var ref = entries == null ? null : preview ? entries.previewRef() : entries.defaultRef();
+        var bound = ref == null ? null : ArchaeologyJournalServerCatalog.simulationContext(player, ref);
+        if (bound == null) return "null";
+        var constraints = bound.constraints();
+        var address = bound.ref().address();
+        return JSON.toJson(Map.of("entry", address.entryId().toString(), "table", address.tableId().toString(),
+                "kind", address.kind().name(), "root", address.rootTable().toString(),
+                "environment", constraints.baselineInput().environment().name(),
+                "naturalEnvironment", constraints.worldConstraints().naturalEnvironment()));
     }
 
     private static @Nullable TableDefinition displayOrStatic(ResourceLocation id) {
@@ -344,8 +285,7 @@ public final class LootCatalogProbe {
     }
 
     /** 读取玩家实际场景的测量，或按夹具要求在缓存缺失时发起计算。 */
-    public static String frequencyInput(ServerPlayer player, ResourceLocation id, String assumptionsJson,
-                                        String exclusionsJson, boolean prepare) {
+    public static String frequencyInput(ServerPlayer player, ResourceLocation id, boolean prepare) {
         var context = requireInvocation(player, id);
         var ref = context.ref();
         var constraints = context.constraints();
@@ -353,21 +293,8 @@ public final class LootCatalogProbe {
         if (captured.environment() != Environment.CONCRETE) {
             throw new IllegalStateException("当前位置未签发具体场景: " + id);
         }
-        var conditions = new ArrayList<>(captured.enabledConditions());
-        var assumptions = JsonParser.parseString(assumptionsJson).getAsJsonObject();
-        var disabledMods = JsonParser.parseString(exclusionsJson).getAsJsonArray().asList().stream()
-                .map(value -> value.getAsString()).toList();
-        for (var option : constraints.conditions()) {
-            if (option.inverted()) continue;
-            var key = option.id();
-            for (var assumption : assumptions.entrySet()) {
-                if (!key.contains("|assumption|" + assumption.getKey() + "|")) continue;
-                var negative = ConditionOption.negativeId(key);
-                conditions.remove(key);
-                conditions.remove(negative);
-                conditions.add(assumption.getValue().getAsBoolean() ? key : negative);
-            }
-        }
+        var conditions = captured.enabledConditions();
+        var disabledMods = captured.disabledMods();
         var selected = ArchaeologyJournalServerCatalog.cachedStatus(player, ref, conditions, disabledMods,
                 captured.params(), captured.environment(), true);
         if (selected.selected() == null) {

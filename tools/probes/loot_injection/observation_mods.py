@@ -11,7 +11,6 @@ from loot_injection.observation import (
     catalog_input, compare_draws, compare_variants, draw_counts, enable_observation_diagnostics,
     open_chest, open_table, read_selected, selected_entry,
 )
-from loot_injection.observation_relics import observe_greed, sync_actor
 from loot_injection.observation_restore import TABLES as RESTORE_TABLES, observe_restoration
 from loot_injection.run import add_session_arguments, session
 from probelib.cases import Case
@@ -31,8 +30,6 @@ NEEDS = LaunchNeeds(
     modules=(
         ScriptModule('server', 'loot_injection/observation-game.js'),
         ScriptModule('client', 'loot_injection/observation-client.js'),
-        ScriptModule('client', 'loot_injection/observation-relics-client.js'),
-        ScriptModule('server', 'loot_injection/observation-relics.js'),
     ),
 )
 
@@ -76,12 +73,10 @@ def declare_chests(world):
         write_json(entries / f'{name}.json', {'schema_version': 1, 'table': table, 'host': 'minecraft:chest'})
 
 
-def observe_entry(case, table, name, *, sync=False):
+def observe_entry(case, table, name):
     open_table(case, table, search=table.split(':', 1)[1])
     selected_entry(case, 1)
-    observed = sync_actor(case, table)[1] if sync else read_selected(case, table, 'FULL')
-    if sync:
-        case.click('journal/tab/archaeology')
+    observed = read_selected(case, table, 'FULL')
     case.screenshot(name)
     return observed
 
@@ -91,11 +86,11 @@ def compare_exact(case, label, bounds, probability):
                all(isclose(value, probability, abs_tol=1e-6) for value in bounds['range']), True)
 
 
-def observe(case, record, expected, *, relics=False, restore=False):
+def observe(case, record, expected, *, restore=False):
     record['chest'] = open_chest(case, PROTOTYPE)
     catalog_input(case, TABLES + RESTORE_TABLES if restore else TABLES)
     pages = record['pages'] = {}
-    pages['prototype'] = observe_entry(case, PROTOTYPE, 'prototype', sync=relics)
+    pages['prototype'] = observe_entry(case, PROTOTYPE, 'prototype')
     case.click(f'table:{SWORDS}')
     pages['swords'] = read_selected(case, SWORDS, 'NATIVE_RAW')
     case.equal('剑表保留当前宝箱调用来源', pages['swords']['path'][-1]['source'], PROTOTYPE)
@@ -105,7 +100,7 @@ def observe(case, record, expected, *, relics=False, restore=False):
         raise AssertionError("剑表缺少预期命名变体 Miner's Revenge")
     case.hover(f"item:{miner['signature']}")
     case.screenshot('miners-revenge-tooltip')
-    pages['pillager'] = observe_entry(case, PILLAGER, 'pillager', sync=relics)
+    pages['pillager'] = observe_entry(case, PILLAGER, 'pillager')
     horn = next((row for row in pages['pillager']['variants'] if row['item'] == 'minecraft:goat_horn'), None)
     if horn is None:
         raise AssertionError('掠夺者宝箱缺少预期山羊角变体')
@@ -116,7 +111,7 @@ def observe(case, record, expected, *, relics=False, restore=False):
     pages['rareNested'] = read_selected(case, RARE, 'NATIVE_RAW')
     case.equal('废墟子表保留 Better Archeology 刷扫来源', pages['rareNested']['path'][-1]['source'], TAIGA)
     case.screenshot('rare-nested')
-    pages['rareDirect'] = observe_entry(case, RARE, 'rare-direct', sync=relics)
+    pages['rareDirect'] = observe_entry(case, RARE, 'rare-direct')
 
     draws = record['draws'] = draw_counts(case, prototype=(PROTOTYPE, True), swords=(SWORDS, True),
                                           pillager=(PILLAGER, False), rareNested=(RARE, True), rareDirect=(RARE, False))
@@ -145,14 +140,9 @@ def observe(case, record, expected, *, relics=False, restore=False):
         case.equal(f'独立废墟刷扫的 {item} 有确定掉落机会', shown['kind'] == 'Exact' and shown['range'][0] > 0, True)
         comparisons['artifacts'][item] = compare_draws(case, f'独立废墟刷扫的 {item} 与实际抽取相容',
                                                       shown, direct[item])
-    if relics:
-        record['relics'] = {}
-        observe_greed(case, record['relics'], PROTOTYPE, expected['swords'])
     if restore:
-        if relics:
-            case.action('server', 'Probe.observationClearRing()')
         record['vanillaRestore'] = {}
-        observe_restoration(case, record['vanillaRestore'], relics=relics)
+        observe_restoration(case, record['vanillaRestore'])
 
 
 def main(argv=None):
@@ -160,7 +150,6 @@ def main(argv=None):
     add_session_arguments(parser)
     parser.add_argument('--installed-server', type=Path)
     parser.add_argument('--better-archeology', type=Path, required=True)
-    parser.add_argument('--relics', type=Path, help='追加 Relics 实装及 Greed 清空对照')
     parser.add_argument('--restore-scenes', action='store_true', help='同世界重启恢复两个原版场景')
     parser.add_argument('--mod', type=Path, action='append', default=[])
     parser.add_argument('--language', default='zh_cn')
@@ -172,20 +161,12 @@ def main(argv=None):
     try:
         expected = record['derivedFromModResources'] = resource_math(args.better_archeology)
         mods = (args.better_archeology, *args.mod)
-        if args.relics:
-            mods += (args.relics,)
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=mods, offline=args.offline)
         enable_observation_diagnostics(runtime)
         declare_chests(runtime.directory / 'server/world')
         runtime.start('server', wait_for_tick=True)
-        observe(case, record, expected, relics=bool(args.relics), restore=args.restore_scenes)
+        observe(case, record, expected, restore=args.restore_scenes)
         record['status'] = PASSED
-    except Exception as error:
+    except BaseException as error:
         failure = error
-        record['failure'] = str(error)
-        case.diagnostic_screenshot()
-    finally:
-        case.close_session()
-    record['artifactDir'] = str(runtime.directory)
-    execution = ExecutionResult(record, 'gui')
-    return execution.finish(failure)
+    return ExecutionResult(record, 'gui').finish_session(failure, case=case)

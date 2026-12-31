@@ -1,4 +1,4 @@
-"""面向 Agent 与开发者的探针运行目录机械解析工具，输出低 Token 摘要、按偏移切片与隐性异常快筛。"""
+"""按实机输入、观察面和原图索引证据，支持日志快筛、原文切片与人工复核写回。"""
 import argparse
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ if str(TOOLS_DIR / 'probes') not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR / 'probes'))
 
 from toolslib.cli import configure_console
-from probelib.evidence import RunEvidence, evidence_path
+from probelib.evidence import RunEvidence, evidence_path, observations
 from probelib.execution import review_run
 from probelib.log_scanner import decode_rpc_line, read_byte_slice
 from probelib.report import render_html
@@ -29,24 +29,29 @@ def _extract_outcomes(run: RunEvidence) -> dict:
             execution=case.get('execution'), mechanical=case.get('mechanical'),
             status=case['status'], executed=case.get('executed', True), message=case['message'],
         )
-        for key in ('primaryStatus', 'primaryFailure', 'cleanupErrors', 'reportError', 'framePolicy', 'links'):
+        for key in ('primaryStatus', 'primaryFailure', 'cleanupErrors', 'reportError', 'framePolicy', 'links',
+                    'worldGroup', 'worldReason', 'coverageGaps', 'requiredChecks'):
             if key in case:
                 entry[key] = case[key]
-        if case['steps']:
-            entry['steps'] = [dict(id=step['id'], label=step['label'], purpose=step['purpose'],
-                                   frames=step['frames'], inputAction=step.get('inputAction')) for step in case['steps']]
-        for field, label in (('checks', 'failedChecks'), ('assertions', 'failedAssertions')):
-            failures = [row for row in case[field] if row['status'] != 'pass']
-            if failures:
-                entry[label] = failures
+        entry['checks'] = case['checks']
+        entry['assertions'] = case['assertions']
+        entry['actions'] = list(case['actions'].values())
+        if case['scenarioLogs']:
+            entry['scenarioLogs'] = case['scenarioLogs']
+        entry['steps'] = []
+        for step in case['steps']:
+            fields = ('id', 'label', 'purpose', 'actions', 'inputAction', 'dispatch', 'receipt', 'checks',
+                      'observations', 'afterCapture', 'requiredFrames', 'frames', 'rpc', 'logs')
+            entry['steps'].append({key: step[key] for key in fields if key in step})
         items.append(entry)
     return dict(
         runId=primary.get('runId', run.directory.name), primaryFile=run.filename,
+        selected=primary.get('selected'), unselected=primary.get('unselected'),
         execution=primary.get('execution'), mechanical=primary.get('mechanical'),
         primaryStatus=primary.get('primaryStatus'), primaryFailure=primary.get('primaryFailure'),
         review=review, status=primary.get('status'), exitCode=primary.get('exitCode'),
         acceptable=review['status'] == 'accepted', reportError=primary.get('reportError'),
-        items=items, sessions=run.sessions, gaps=review['gaps'], cleanupErrors=primary.get('cleanupErrors', []),
+        items=items, sessions=run.sessions, cleanupErrors=primary.get('cleanupErrors', []),
     )
 
 
@@ -55,7 +60,7 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
     run = RunEvidence.open(run_dir)
     logs = run.logs
     outcomes = _extract_outcomes(run)
-    ui = dict(screenshots=[shot for case in run.cases for shot in case['screenshots']],
+    ui = dict(screenshots=run.screenshots,
               findings=[item for case in run.cases for item in case['findings']])
 
     triage_alerts: list[dict[str, Any]] = []
@@ -77,8 +82,8 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
     notable_findings = [item for item in ui['findings'] if item.get('severity') in ('warn', 'error')]
     if notable_findings:
         triage_alerts.append(dict(kind='findings', items=notable_findings))
-    if outcomes['gaps']:
-        triage_alerts.append(dict(kind='coverage_gaps', items=outcomes['gaps']))
+    if outcomes['review']['gaps']:
+        triage_alerts.append(dict(kind='coverage_gaps', items=outcomes['review']['gaps']))
     if outcomes['cleanupErrors']:
         triage_alerts.append(dict(kind='cleanup_errors', items=outcomes['cleanupErrors']))
     if logs['rpc']['errors']:
@@ -103,6 +108,8 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
     )
     if include_noise:
         log_summary['knownEnvNoise'] = logs['knownEnvNoise']
+    if 'copies' in logs:
+        log_summary['copies'] = logs['copies']
 
     return dict(
         runDir=str(run_dir.resolve()),
@@ -111,6 +118,10 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
         ui=ui,
         triageAlerts=triage_alerts,
     )
+
+
+def _windows(rows: list[dict]) -> str:
+    return ', '.join(f'{row["file"]}:{row["byteOffset"]}+{row["byteLength"]}' for row in rows)
 
 
 def format_markdown(digest: dict) -> str:
@@ -123,7 +134,7 @@ def format_markdown(digest: dict) -> str:
         '',
         f'- 主记录：`{outcomes["primaryFile"] or "缺失"}` · 状态：`{outcomes["status"]}` · 退出码：`{outcomes["exitCode"]}` · 可验收：`{outcomes["acceptable"]}`',
         '',
-        '## 1. 改动结果',
+        '## 1. 实机输入与机械检查',
         f'- 执行：`{outcomes["execution"]}` · 机械检查：`{outcomes["mechanical"]}` · 当前完整性：`{review["integrity"]}` · 复核：`{review["status"]}`',
         f'- 构建（会话 / SHA-256）：`{review["binding"]["build"]}`',
     ]
@@ -136,12 +147,17 @@ def format_markdown(digest: dict) -> str:
             lines.append(f'- 子场景 `{decision["scenario"]}` · 复核者：{decision["reviewer"]}')
         refs = ', '.join(decision['evidence'])
         lines.append(f'  - `{decision["id"]}` **{decision["status"]}** {decision["reason"]} · 证据：`{refs}`')
+        if decision['attribution']:
+            lines.append(f'    - 归因：{decision["attribution"]}')
+        if 'observed' in decision:
+            lines.append(f'    - 输入：{decision["input"]} · 所见：{decision["observed"]}')
+            lines.append(f'    - 预期：{decision["expected"]} · 差异：{decision["difference"]}')
         for note in decision['unexpected']:
             lines.append(f'    - 意外现象：{note}')
         if decision['next']:
             lines.append(f'    - 补证：{decision["next"]}')
     for item in outcomes['items']:
-        scope = '/'.join(filter(None, (item['session'], item['name'], item['language'])))
+        scope = '/'.join(filter(None, dict.fromkeys((item['session'], item['name'], item['language']))))
         line = f'- `{scope}`: **{item["status"]}** · {item["execution"]} / {item["mechanical"]}'
         if item.get('executed') is False:
             line += ' (未执行)'
@@ -152,16 +168,49 @@ def format_markdown(digest: dict) -> str:
             lines.append(f'  - 报告发布失败：{item["reportError"]}')
         if item.get('framePolicy') == 'text-only':
             lines.append('  - 仅采集 Tooltip 文本，未审画面。')
-        for step in item.get('steps', ()):
-            lines.append(f'  - `{step["id"]}` {step["label"]} · {step["purpose"]} · {", ".join(step["frames"])}')
-        for fail in (*item.get('failedChecks', ()), *item.get('failedAssertions', ())):
-            lines.append(
-                f'  - `[{fail["status"].upper()}]` {fail.get("phase") or ""}/{fail.get("id")}: '
-                f'{fail.get("reason") or ""} (expected={fail.get("expected")!r}, actual={fail.get("actual")!r})'
-            )
+        if 'worldGroup' in item:
+            lines.append(f'  - 同档组 `{item["worldGroup"]}` · {item["worldReason"]}')
+        if 'scenarioLogs' in item:
+            lines.append(f'  - 场景日志：{_windows(item["scenarioLogs"])}')
+        for action in item['actions']:
+            lines.append(f'  - 动作 `{json.dumps(action, ensure_ascii=False)}`')
+        for step in item['steps']:
+            lines.append(f'  - `{step["id"]}` {step["label"]} · {step["purpose"]}')
+            for field, label in (('observations', '检查与断言'), ('frames', '原图')):
+                if step[field]:
+                    lines.append(f'    - {label}：{", ".join(step[field])}')
+            if 'inputAction' in step:
+                lines.append(f'    - 投递 `{step.get("dispatch")}` · 接收 `{step.get("receipt")}`')
+            if 'afterCapture' in step:
+                lines.append(f'    - 截图后读回：`{json.dumps(step["afterCapture"], ensure_ascii=False)}`')
+            rpc = dict.fromkeys(row['file'] for row in step['rpc'])
+            if rpc:
+                lines.append(f'    - RPC：{", ".join(rpc)}')
+            if step['logs']:
+                lines.append(f'    - 日志：{_windows(step["logs"])}')
+        for ref, row in observations(item):
+            lines.append(f'  - `{ref}` [{row["status"]}] {row.get("reason", "")} '
+                         f'预期 `{row.get("expected")!r}` · 实测 `{row.get("actual")!r}`')
+            for field, label in (('observation', '实际读回'), ('sample', '样本输出')):
+                if field in row:
+                    lines.append(f'    - {label}：`{json.dumps(row[field], ensure_ascii=False)}`')
 
     lines.extend(['', '## 2. 日志异常'])
+    for source in logs['scannedFiles']:
+        pid = f' PID {source["pid"]}' if source['pid'] else ''
+        lines.append(f'- {source["side"]}{pid} / {source["kind"]} `{source["file"]}`')
+    for path in logs['rpc']['files']:
+        lines.append(f'- RPC `{path}`')
+    for path in logs['shutdownJstacks']:
+        lines.append(f'- 停机线程栈 `{path}`')
+    for copy, original in logs.get('copies', {}).items():
+        lines.append(f'- 同档副本 `{copy}` → `{original}`')
     for session in outcomes['sessions']:
+        if 'plan' in session:
+            lines.append(f'- 场景计划 `{session["plan"]}`')
+        for error in session['cleanupErrors']:
+            if error not in outcomes['cleanupErrors']:
+                lines.append(f'- 会话 `{session["name"]}` 清理失败：{error}')
         for row in session['tailLogs']:
             lines.append(f'- 尾段 PID {row["pid"]} `{row["file"]}:{row["byteOffset"]}+{row["byteLength"]}`')
         for event in session['sessionNotifications']:
@@ -188,7 +237,7 @@ def format_markdown(digest: dict) -> str:
         for shot in ui['screenshots']:
             size = f'{shot["width"]}x{shot["height"]}' if shot.get('width') and shot.get('height') else ''
             tags = ' · '.join(filter(None, (shot['case'], shot['language'], shot['source'], shot['purpose'],
-                                             shot.get('screen'), size)))
+                                             shot.get('screen'), shot.get('stepId'), shot.get('sampleId'), size)))
             lines.append(f'- `{shot["relative"]}` ({tags})' + ('' if shot['available'] else ' **缺少原图**'))
     else:
         lines.append('- 无截图产物。')
@@ -196,7 +245,7 @@ def format_markdown(digest: dict) -> str:
         lines.append(f'- **[{str(finding.get("severity", "info")).upper()}]** `{finding.get("case")}/{finding.get("id")}`: {finding.get("message", "")}')
 
     lines.extend(['', '## 4. 缺口与隐性告警'])
-    for gap in outcomes['gaps']:
+    for gap in review['gaps']:
         lines.append(f'- {gap}')
     for error in outcomes['cleanupErrors']:
         lines.append(f'- 清理失败：{error}')
@@ -258,10 +307,12 @@ def cmd_slice(args) -> int:
 
     if args.rpc_id is not None:
         rpc_info = run.logs['rpc']
+        paths = rpc_info['files']
+        if args.file:
+            original = run.logs.get('copies', {}).get(args.file, args.file)
+            paths = [args.file] if original in paths else []
         matches = []
-        for rel in rpc_info['files']:
-            if args.file and rel != args.file:
-                continue
+        for rel in paths:
             path = run_dir / evidence_path(run_dir, '', rel)
             with path.open('r', encoding='utf-8', errors='replace') as stream:
                 for line_no, raw in enumerate(stream, start=1):
@@ -292,7 +343,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog='probe_digest.py', description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p_sum = sub.add_parser('summary', help='输出运行目录的单屏紧凑摘要')
+    p_sum = sub.add_parser('summary', help='输出运行目录的实机证据索引')
     p_sum.add_argument('run_dir', type=Path, help='探针运行目录')
     p_sum.add_argument('--format', choices=('md', 'json'), default='md')
     p_sum.add_argument('--include-noise', action='store_true', help='同时展开已知环境噪音聚类')

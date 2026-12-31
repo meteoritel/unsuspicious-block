@@ -16,7 +16,6 @@ FILE_UI_EVOLUTION = 'data/usb_probe/loot_table/archaeology/ui_evolution.json'
 FILE_UI_EVOLUTION_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/ui_evolution.json'
 FILE_COMPLETE = 'data/usb_probe/loot_table/archaeology/complete.json'
 FILE_RIVER = 'data/unsuspiciousblock/loot_table/gameplay/panning/river.json'
-FILE_TRADES = 'data/usb_probe/merchant_cat_trades/architecture.json'
 
 
 @dataclass(frozen=True)
@@ -84,8 +83,6 @@ PANNING_GENERATION = FixtureBundle('panning-generation', (
 ))
 CORE_INVENTORY = FixtureBundle('core-inventory', ARENA.files)
 CORE_CATALOG = FixtureBundle('core-catalog', (PACK,))
-MERCHANT = FixtureBundle('merchant', (FILE_TRADES,))
-CAT_BOND = FixtureBundle('cat-bond', ('data/usb_probe/function/cat_bond_command.mcfunction',))
 WIKI_WORKSHOP = FixtureBundle('wiki-workshop', ('data/usb_probe/function/wiki/workshop.mcfunction',))
 WIKI_SCAN = FixtureBundle('wiki-scan', (
     'data/usb_probe/function/wiki/scan.mcfunction',

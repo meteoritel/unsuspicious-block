@@ -1,8 +1,10 @@
 """单次用例的动作、观察、证据绑定和清理。"""
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import math
+from pathlib import Path
+import sys
 import time
 
 from .autojs import ProbeError, active_step
@@ -22,6 +24,7 @@ def catalog_generation(control):
 class Case:
     def __init__(self, runtime, record, required=()):
         self.runtime, self.record = runtime, record
+        self.artifact_dir = Path(record.get('artifactDir', runtime.directory))
         self.case_id = f'{runtime.directory.parent.name}/{runtime.directory.name}/{record["name"]}'
         self.verdict = Verdict(required)
         self._active_checks = ()
@@ -31,6 +34,7 @@ class Case:
         self.scene_owned = False
         self.original_op = None
         self.player_baseline = None
+        self.cleanup_interrupt = None
 
     @property
     def server(self):
@@ -93,13 +97,43 @@ class Case:
                 self._restore(errors)
         except Exception as error:
             errors.append(f'清理用例失败: {error}')
+        if self.cleanup_interrupt is not None:
+            raise self.cleanup_interrupt
+
+    @contextmanager
+    def restore(self, label):
+        """在关闭界面前恢复场景控件，清理失败单列，保留业务首因。"""
+        primary = sys.exception()
+        try:
+            with self.step(label=label, purpose='cleanup'):
+                yield
+        except BaseException as error:
+            self.record.setdefault('cleanupErrors', []).append(f'{label}: {type(error).__name__}: {error}')
+            if not isinstance(error, Exception):
+                if primary is None:
+                    raise
+                if self.cleanup_interrupt is None:
+                    self.cleanup_interrupt = primary if not isinstance(primary, Exception) else error
 
     def close_session(self):
-        """独占会话的专项在恢复现场后回收进程，两个阶段共用同一份错误记录。"""
+        """独占会话先恢复现场，再回收进程，两个阶段共用同一份错误记录。"""
+        errors = self.record.setdefault('cleanupErrors', [])
+        interrupted = None
         try:
             self.cleanup()
+        except BaseException as error:
+            errors.append(f'场景恢复中断: {type(error).__name__}')
+            interrupted = error
+        try:
+            self.runtime.close()
+        except BaseException as error:
+            errors.append(f'会话关闭失败: {type(error).__name__}: {error}')
+            if interrupted is None:
+                raise
         finally:
-            self.record['cleanupErrors'].extend(self.runtime.close())
+            errors.extend(self.runtime.cleanup_errors)
+        if interrupted is not None:
+            raise interrupted
 
     def _restore(self, errors):
         # 清理只使用已启动且当前有效的连接；重启不会留下旧 control。
@@ -149,10 +183,14 @@ class Case:
                 errors.append(f'恢复权限: {error}')
 
     def equal(self, label, actual, expected):
+        self._assertion(label, actual, expected, actual == expected)
+
+    def _assertion(self, label, actual, expected, passed):
         self.record['phase'] = 'assert'
-        passed = actual == expected
-        self.record['assertions'].append(dict(id=label, expected=expected, actual=actual,
-                                              status=PASSED if passed else FAILED))
+        observation = dict(id=label, expected=expected, actual=actual, status=PASSED if passed else FAILED)
+        if (step := active_step.get()) is not None:
+            observation.update(stepId=step['id'], actionIds=list(step['actions']))
+        self.record['assertions'].append(observation)
         if not passed:
             raise AssertionError(f'{label}: expected={expected!r}, actual={actual!r}')
 
@@ -214,10 +252,7 @@ class Case:
             actual = query()
             passed = bool(accept(actual))
             if passed or time.monotonic() >= deadline:
-                self.record['assertions'].append(dict(id=label, expected=expected, actual=actual,
-                                                      status=PASSED if passed else FAILED))
-                if not passed:
-                    raise AssertionError(f'{label}: expected={expected!r}, actual={actual!r}')
+                self._assertion(label, actual, expected, passed)
                 return actual
             time.sleep(.15)
 
@@ -353,16 +388,20 @@ class Case:
         wait_for(lambda: self.client.evaluate(f'Probe.hovered({json.dumps(key)})'), bool)
 
     def screenshot(self, name):
-        self.record['phase'] = 'capture'
-        path = self.runtime.directory / f'{self.record["name"]}-{name}.png'
-        result = capture_f2(self.runtime.directory / 'client/screenshots', path, timeout=30,
-                            press=lambda: self.action('client', 'Probe.pressF2()', path='client-key'))
-        result.update(relative=path.name, actionId=self.last_action, purpose='acceptance')
-        if (step := active_step.get()) is not None:
-            result['stepId'] = step['id']
+        path = self.artifact_dir / f'{self.record["name"]}-{name}.png'
+        current = active_step.get()
+        if current is not None and path.name in current['requiredFrames']:
+            scope = nullcontext(current)
+        else:
+            scope = self.step(label=name, purpose='observation', frames=(name,))
+        with scope as step:
+            self.record['phase'] = 'capture'
+            result = capture_f2(self.runtime.directory / 'client/screenshots', path, timeout=30,
+                                press=lambda: self.action('client', 'Probe.pressF2()', path='client-key'))
+            result.update(relative=path.name, actionId=self.last_action, purpose='acceptance', stepId=step['id'])
             step['frames'].append(path.name)
-        self.record['screenshots'].append(result)
-        return result
+            self.record['screenshots'].append(result)
+            return result
 
     def diagnostic_screenshot(self):
         if 'failedStep' in self.record or 'client' not in self.runtime.controls:
@@ -373,7 +412,7 @@ class Case:
     def _capture_failure(self, step):
         if 'client' not in self.runtime.controls:
             return
-        path = self.runtime.directory / f'{self.record["name"]}-failure.png'
+        path = self.artifact_dir / f'{self.record["name"]}-failure.png'
         phase = self.record.get('phase', 'capture')
         try:
             result = capture_frame(self, path, timeout=10)

@@ -105,7 +105,6 @@ def load_environment(
     script_sides: tuple[str, ...] = (),
     *,
     require_eula: bool = True,
-    check_ports: bool = True,
     bind_ports: bool = True,
     overrides: dict | None = None,
 ) -> tuple[dict, dict[str, str]]:
@@ -155,15 +154,14 @@ def load_environment(
     if require_eula and config['acceptEula'] is not True:
         raise ProbeError('首次运行需接受 Minecraft EULA，并在本地配置显式设置 acceptEula=true')
 
-    if check_ports:
-        port_keys = ('gamePort', *(f'{side}McpPort' for side in script_sides)) if script_sides else tuple(PORT_DEFAULTS)
-        ports = [config[key] for key in port_keys]
-        if any(type(port) is not int or not 1024 <= port <= 65535 for port in ports) or len(set(ports)) != len(ports):
-            raise ProbeError('游戏与 MCP 端口需互异且位于 1024..65535')
-        if bind_ports:
-            for port in ports:
-                with socket.socket() as listener:
-                    listener.bind(('127.0.0.1', port))
+    port_keys = ('gamePort', *(f'{side}McpPort' for side in script_sides)) if script_sides else tuple(PORT_DEFAULTS)
+    ports = [config[key] for key in port_keys]
+    if any(type(port) is not int or not 1024 <= port <= 65535 for port in ports) or len(set(ports)) != len(ports):
+        raise ProbeError('游戏与 MCP 端口需互异且位于 1024..65535')
+    if bind_ports:
+        for port in ports:
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', port))
     return config, sources
 
 

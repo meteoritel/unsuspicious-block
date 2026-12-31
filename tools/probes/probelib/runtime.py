@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import zipfile
 
-from .autojs import AutoJS, ProbeError, active_step
+from .autojs import AutoJS, ProbeError, active_step, is_js_integer
 from .console import ServerConsole
 from .definition import LaunchNeeds
 from . import launch
@@ -26,7 +27,7 @@ from .environment import (
 from .execution import write_json
 from .metrics import Metrics
 from .preparation import PreparationBatch, digest, materialize_launch, read_launch
-from .processes import close_process, start_process
+from .processes import Cleanup, check_released_ports, close_process, start_process
 from .workspace import resolve_session_directory
 
 
@@ -58,6 +59,8 @@ class Runtime:
         self.needs = needs
         self.processes = {}
         self._live_entries = {}
+        self._cleanup = Cleanup()
+        self.cleanup_errors = self._cleanup.errors
         self.controls = {}
         self.launch = {}
         self.metrics = Metrics()
@@ -271,6 +274,7 @@ class Runtime:
     def _start(self, side, wait_for_tick, singleplayer_world):
         if side not in self.needs.sides:
             raise ProbeError(f'会话未声明 {side}')
+        self._cleanup.raise_if_failed()
         if side in self.processes:
             if self.processes[side].poll() is None:
                 raise ProbeError(f'{side} 已在运行')
@@ -294,22 +298,47 @@ class Runtime:
             from .desktop import BackgroundDesktop
             if self.desktop is None:
                 self.desktop = BackgroundDesktop()
-            self.manifest['desktop'] = self.desktop.state()
+            self.manifest['desktop'] = dict(self.desktop.state(), closed=False)
             desktop = self.desktop.name
 
         stamp = time.time_ns()
         stdout = self.directory / f'{side}-process-{stamp}.log'
         stderr = self.directory / f'{side}-process-{stamp}.err.log'
-        # 子进程继承独立句柄，父进程只在启动期间持有日志文件。
-        with stdout.open('xb') as output, stderr.open('xb') as error_output:
-            process = start_process(argv, self.directory / side, output, error_output=error_output,
-                                    environment=environment, with_input=side == 'server', desktop=desktop)
-            self.metrics.game_jvms += 1
-            self.processes[side] = process
-            entry = dict(side=side, pid=process.pid, argv=argv, gameDir=str(self.directory / side),
-                         log=stdout.name, errLog=stderr.name, exitCode=None)
-            self.history.append(entry)
-            self._live_entries[side] = entry
+        ports = [self.config['gamePort']] if side == 'server' else []
+        if side in self.needs.script_sides:
+            ports.append(self.config[f'{side}McpPort'])
+        entry = dict(side=side, pid=None, argv=argv, gameDir=str(self.directory / side),
+                     log=stdout.name, errLog=stderr.name, exitCode=None, ports=ports, released=False)
+        self.history.append(entry)
+        self._live_entries[side] = entry
+        # Ctrl+C 可能在进程句柄返回、登记前送达，先完成所有权移交再响应。
+        pending_interrupt = False
+
+        def defer_interrupt(signum, frame):
+            nonlocal pending_interrupt
+            pending_interrupt = True
+
+        try:
+            with stdout.open('xb') as output, stderr.open('xb') as error_output:
+                handler = signal.signal(signal.SIGINT, defer_interrupt)
+                try:
+                    process = start_process(argv, self.directory / side, output, error_output=error_output,
+                                            environment=environment, with_input=side == 'server', desktop=desktop,
+                                            ownership=entry)
+                    self.processes[side] = process
+                    entry['pid'] = process.pid
+                    self.metrics.game_jvms += 1
+                finally:
+                    signal.signal(signal.SIGINT, handler)
+                if pending_interrupt:
+                    raise KeyboardInterrupt
+        except BaseException as error:
+            entry['launchError'] = f'{type(error).__name__}: {error}'
+            if side not in self.processes:
+                if not entry['pid'] or entry['released']:
+                    del self._live_entries[side]
+                self.cleanup_errors.extend(f'{side} 启动回收: {message}' for message in entry.get('cleanupErrors', ()))
+            raise
         write_json(self.directory / 'manifest.json', self.manifest)
         if side == 'server':
             self.console = ServerConsole(process, stdout, self.metrics)
@@ -370,16 +399,16 @@ class Runtime:
                 raise ProbeError('通知响应必须是序列')
             previous = cursor
             for event in events:
-                if not isinstance(event, dict) or type(event.get('seq')) is not int or event['seq'] <= previous:
+                if not isinstance(event, dict) or not is_js_integer(event.get('seq')) or event['seq'] <= previous:
                     raise ProbeError(f'通知序号无效: {event}')
-                if (type(event.get('tick')) is not int or type(event.get('timeMs')) is not int
+                if (not is_js_integer(event.get('tick')) or not is_js_integer(event.get('timeMs'))
                         or not isinstance(event.get('type'), str) or not isinstance(event.get('text'), str)
                         or type(event.get('hidden')) is not bool):
                     raise ProbeError(f'通知缺少时点、类型、原文或可见性: {event}')
                 if event['seq'] > previous + 1:
                     owner.setdefault('evidenceGaps', []).append(
                         f'客户端 PID {client.pid} 遗漏通知 {previous + 1}..{event["seq"] - 1}')
-                previous = event['seq']
+                previous = int(event['seq'])
             if events:
                 destination = step['notifications'] if in_step else self.manifest.setdefault('sessionNotifications', [])
                 rpc = client.last_rpc
@@ -446,59 +475,70 @@ class Runtime:
         except (OSError, ProbeError, subprocess.TimeoutExpired) as error:
             entry['shutdownJstackError'] = str(error)
 
+    def _request_exit(self, side, process, entry):
+        if process.poll() is not None:
+            return
+        if side == 'server':
+            try:
+                process.stdin.write('stop\n')
+                process.stdin.flush()
+            except BrokenPipeError:
+                pass  # 退出码仍由自有进程报告。
+        elif side in self.controls:
+            self.collect_notifications()
+            try:
+                self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)',
+                                             purpose='cleanup')
+            except ProbeError:
+                pass  # stop 可先关闭 MCP；退出状态由自有进程确认。
+
+        deadline = time.monotonic() + 40
+        if side == 'server':
+            try:
+                process.wait(timeout=15)
+                return
+            except subprocess.TimeoutExpired:
+                self.capture_shutdown_stack(entry)
+        try:
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as error:
+            stack = f'，线程栈 {entry["shutdownJstack"]}' if 'shutdownJstack' in entry else ''
+            raise ProbeError(f'未正常退出{stack}') from error
+
     def stop(self, side: str):
+        self._stop(side)
+        self._cleanup.raise_if_failed()
+
+    def _stop(self, side):
         process = self.processes.get(side)
         if process is None:
             return
-        forced = False
-        errors = []
         entry = self._live_entries[side]
-        try:
-            if process.poll() is None:
-                if side == 'server':
-                    try:
-                        process.stdin.write('stop\n')
-                        process.stdin.flush()
-                    except BrokenPipeError:
-                        pass  # 退出码仍由自有进程报告。
-                elif side in self.controls:
-                    self.collect_notifications()
-                    try:
-                        self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)',
-                                                     purpose='cleanup')
-                    except ProbeError:
-                        pass  # stop 可先关闭 MCP；退出状态由自有进程确认。
-                deadline = time.monotonic() + 40
-                if side == 'server':
-                    try:
-                        process.wait(timeout=15)
-                    except subprocess.TimeoutExpired:
-                        self.capture_shutdown_stack(entry)
-                if process.poll() is None:
-                    try:
-                        process.wait(timeout=max(0, deadline - time.monotonic()))
-                    except subprocess.TimeoutExpired:
-                        forced = True
-        except Exception as error:
-            errors.append(f'{side} 退出请求失败: {error}')
-        finally:
-            try:
-                entry['terminatedProcessTree'] = close_process(process)
-            except Exception as error:
-                errors.append(f'{side} 回收进程失败: {error}')
+        if entry.get('cleanupErrors'):
+            # 未确认回收时保留登记，已尝试关闭的原生句柄不能复用。
+            return
+
+        label = f'{side} PID {process.pid}'
+        before = len(self.cleanup_errors)
+        with self._cleanup.step(f'{label} 退出请求失败'):
+            self._request_exit(side, process, entry)
+
+        release_start = len(self.cleanup_errors)
+        with self._cleanup.step(f'{label} 回收进程失败'):
+            entry['terminatedProcessTree'] = close_process(process)
+            if process.returncode is None:
+                raise ProbeError('未确认进程退出')
+        check_released_ports(entry['ports'], self._cleanup)
+        released = len(self.cleanup_errors) == release_start
+        if process.returncode:
+            self.cleanup_errors.append(f'{label} 退出码 {process.returncode}')
+        entry.update(exitCode=process.returncode, released=released, cleanupErrors=self.cleanup_errors[before:])
+        self.controls.pop(side, None)
+        if side == 'server':
+            self.console = None
+        if released:
             del self._live_entries[side]
-            self.controls.pop(side, None)
             del self.processes[side]
-            if side == 'server':
-                self.console = None
-            entry['exitCode'] = process.returncode
-        if forced:
-            stack = f'，线程栈 {entry["shutdownJstack"]}' if 'shutdownJstack' in entry else ''
-            errors.append(f'{side} PID {process.pid} 未正常退出{stack}')
-        elif process.returncode:
-            errors.append(f'{side} 退出码 {process.returncode}')
-        if errors:
-            raise ProbeError('; '.join(errors))
 
     def fresh_client(self):
         if 'client' in self.processes:
@@ -513,34 +553,28 @@ class Runtime:
         self.manifest.setdefault('freshClientProfiles', []).append(str(backup))
         write_json(self.directory / 'manifest.json', self.manifest)
 
-    def close(self):
+    def close(self) -> list[str]:
+        """回收所有自有资源并写回清单；中断在收尾后传播，错误仍可从 cleanup_errors 读取。"""
         with self.metrics.measure('cleanup'):
-            errors = self._close()
-        if self.manifest:
-            self.manifest['metrics'] = self.metrics.summary()
-            try:
-                write_json(self.directory / 'manifest.json', self.manifest)
-            except (OSError, ValueError, TypeError) as error:
-                errors.append(f'保存会话清单失败: {error}')
-        return errors
-
-    def _close(self):
-        errors = []
-        for side in ('client', 'server'):
-            try:
-                self.stop(side)
-            except Exception as error:
-                errors.append(str(error))
-        if self.desktop:
-            try:
-                self.manifest['desktop'] = self.desktop.state()
-                if not self.manifest['desktop']['isolated']:
-                    errors.append('后台 desktop 成为了输入桌面')
-            except Exception as error:
-                errors.append(f'读取隔离桌面状态失败: {error}')
-            finally:
-                try:
+            for side in ('client', 'server'):
+                with self._cleanup.step(f'{side} 收尾失败'):
+                    self._stop(side)
+            if self.desktop:
+                state = self.manifest.setdefault('desktop', dict(name=self.desktop.name, closed=False))
+                with self._cleanup.step('读取隔离桌面状态失败'):
+                    state.update(self.desktop.state())
+                    if not state['isolated']:
+                        self.cleanup_errors.append('后台 desktop 成为了输入桌面')
+                with self._cleanup.step(f'回收隔离桌面 {self.desktop.name} 失败'):
                     self.desktop.close()
-                except Exception as error:
-                    errors.append(f'回收隔离桌面失败: {error}')
-        return errors
+                    state['closed'] = True
+                    self.desktop = None
+
+        if self.manifest:
+            self.manifest['cleanupErrors'] = self.cleanup_errors
+            with self._cleanup.step('保存会话清单失败'):
+                self.manifest['metrics'] = self.metrics.summary()
+                write_json(self.directory / 'manifest.json', self.manifest)
+        if self._cleanup.interruption is not None:
+            raise self._cleanup.interruption
+        return self.cleanup_errors

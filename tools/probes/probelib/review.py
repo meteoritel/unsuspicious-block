@@ -2,7 +2,8 @@
 import hashlib
 import json
 
-from .evidence import RunEvidence, evidence_path, publication_error
+from .autojs import is_js_integer
+from .evidence import RunEvidence, evidence_path, log_files, observations, publication_error
 from .log_scanner import decode_rpc_line
 
 
@@ -24,25 +25,35 @@ def machine_state(case: dict) -> tuple[str, str]:
     return execution, 'matched'
 
 
+def _item(identifier, evidence, **fields):
+    return dict(id=identifier, status='pending', reason='', evidence=evidence, unexpected=[], next='',
+                attribution='', **fields)
+
+
 def _review_targets(run: RunEvidence):
     for number, case in enumerate(run.cases, 1):
         ref = f'{case["session"] or number}/{case["name"]}'
-        if not case['checks']:
-            yield ref, [ref]
-        for index, check in enumerate(case['checks'], 1):
-            item_id = f'{ref}/check/{index}:{check["id"]}'
-            yield item_id, [item_id, *check.get('actionIds', ()), *check['evidence']]
-        for shot in case['screenshots']:
-            if not shot['diagnostic']:
-                yield f'{ref}/frame/{shot["relative"]}', [shot['relative']]
+        if not case['checks'] and not case['assertions']:
+            yield _item(ref, [ref])
+        for key, observation in observations(case):
+            identifier = f'{ref}/{key}'
+            refs = [identifier, *observation.get('actionIds', ()), *observation['evidence']]
+            if 'stepId' in observation:
+                refs.append(observation['stepId'])
+            yield _item(identifier, refs)
         for index, finding in enumerate(case['findings'], 1):
             if finding['severity'] in ('warn', 'error'):
-                yield f'{ref}/finding/{index}', [finding['id']]
+                yield _item(f'{ref}/finding/{index}', [finding['id']])
+    for shot in run.screenshots:
+        refs = [shot['relative']]
+        refs.extend(shot[key] for key in ('stepId', 'actionId', 'sampleId') if key in shot)
+        yield _item(f'{shot["purpose"]}/{shot["relative"]}', refs,
+                    input='', observed='', expected='', difference='')
     for cluster in run.logs['unknownIssues']:
         for number, loc in enumerate(cluster['locations'], 1):
-            yield f'log/{cluster["clusterId"]}/{number}', [_location(loc)]
+            yield _item(f'log/{cluster["clusterId"]}/{number}', [_location(loc)])
     for row in run.logs['rpc']['errors']:
-        yield f'rpc/{row["file"]}:{row["line"]}', [_location(row)]
+        yield _item(f'rpc/{row["file"]}:{row["line"]}', [_location(row)])
 
 
 def _location(row: dict) -> str:
@@ -51,9 +62,7 @@ def _location(row: dict) -> str:
 
 def review_template(run: RunEvidence) -> dict:
     review = run.record['review']
-    items = [dict(id=identifier, status='pending', reason='', evidence=evidence, unexpected=[], next='')
-             for identifier, evidence in _review_targets(run)]
-    template = dict(binding=review['binding'], reviewer='', items=items)
+    template = dict(binding=review['binding'], reviewer='', items=list(_review_targets(run)))
     if not review['reviewer'] and not review['items']:
         return template
     saved = {key: review[key] for key in template}
@@ -82,6 +91,17 @@ def validate_review(draft: dict, template: dict) -> None:
             raise ValueError(f'{item["id"]} 需要理由或异常影响与处置')
         if status == 'inconclusive' and not item['next'].strip():
             raise ValueError(f'{item["id"]} 需要最小补证步骤 next')
+        if status in ('rejected', 'inconclusive'):
+            if item['attribution'] not in ('probe', 'production', 'environment', 'unknown'):
+                raise ValueError(f'{item["id"]} 需要填写归因 attribution')
+            if status == 'inconclusive' and item['attribution'] == 'production':
+                raise ValueError(f'{item["id"]} 尚缺证据，请保留为未归因')
+        elif item['attribution'] != '':
+            raise ValueError(f'{item["id"]} 待审或已接受项不填写缺陷归因')
+        if 'observed' in target:
+            for field in ('input', 'observed', 'expected', 'difference'):
+                if not isinstance(item[field], str) or (status in ('accepted', 'rejected') and not item[field].strip()):
+                    raise ValueError(f'{item["id"]} 需要逐张填写原图复核字段 {field}')
 
 
 def _received(step: dict, action: dict) -> bool:
@@ -107,13 +127,14 @@ def _received(step: dict, action: dict) -> bool:
         return False
     client = (before['client'].get('tick'), dispatch.get('tick'), receipt.get('tick'), after.get('client', {}).get('tick'))
     server = (before['server'].get('player', {}).get('tick'), after.get('server', {}).get('player', {}).get('tick'))
-    return (all(type(tick) is int for tick in (*client, *server))
+    return (all(is_js_integer(tick) for tick in (*client, *server))
             and client[0] <= client[1] <= client[2] <= client[3] and server[0] <= server[1])
 
 
 def _rpc_record(run: RunEvidence, step: dict, row: dict) -> dict:
     filename = row['file']
-    if filename not in run.logs['rpc']['files'] or filename.split('/')[-1] != f'{row["side"]}-rpc-{row["pid"]}.jsonl':
+    source = run.logs.get('copies', {}).get(filename, filename)
+    if source not in run.logs['rpc']['files'] or filename.split('/')[-1] != f'{row["side"]}-rpc-{row["pid"]}.jsonl':
         raise ValueError(f'RPC 文件与端或 PID 不符: {filename}')
     offset, length = row['byteOffset'], row['byteLength']
     if offset < 0 or length <= 0:
@@ -140,7 +161,7 @@ def _verify_input(run: RunEvidence, step: dict, action: dict):
     processes = {(row['side'], row['pid']) for row in step['rpc']}
     if {side for side, _ in processes} != {'client', 'server'} or len(processes) != 2:
         raise ValueError('输入步骤缺少同一对客户端与服务端的 RPC')
-    _verify_windows(run, step, processes)
+    _verify_windows(run, step['logs'], processes)
     dispatched = received = False
     previous = {}
     generations = {'client': generation}
@@ -177,11 +198,12 @@ def _verify_input(run: RunEvidence, step: dict, action: dict):
                 raise ValueError(f'{phase}/{side} 快照与原始 RPC 不符')
 
 
-def _verify_windows(run: RunEvidence, step: dict, processes: set[tuple[str, int]]):
+def _verify_windows(run: RunEvidence, windows: list[dict], processes: set[tuple[str, int]]):
     sources = {row['file']: row for row in run.logs['scannedFiles']}
+    copies = run.logs.get('copies', {})
     required = {(side, pid, kind) for side, pid in processes for kind in ('stdout', 'stderr')}
-    for row in step['logs']:
-        source = sources[row['file']]
+    for row in windows:
+        source = sources[copies.get(row['file'], row['file'])]
         identity = (row['side'], row['pid'], row['kind'])
         if (identity != (source['side'], source['pid'], source['kind']) or row['byteOffset'] < 0
                 or row['byteLength'] < 0 or row['byteOffset'] + row['byteLength'] > source['bytes']):
@@ -199,7 +221,7 @@ def _verify_restart(run: RunEvidence, step: dict, action: dict):
             or any(before[side] == after[side] for side in ('client', 'server'))
             or action['result']['before'] != before['server'] or action['result']['after'] != after['server']):
         raise ValueError('重启前后进程未分离或与动作不符')
-    _verify_windows(run, step, set(before.items()) | set(after.items()))
+    _verify_windows(run, step['logs'], set(before.items()) | set(after.items()))
     installed = set()
     started = set()
     for row in step['rpc']:
@@ -238,7 +260,7 @@ def _verify_notifications(run: RunEvidence, step: dict):
 def _verify_step(run: RunEvidence, step: dict, actions: dict, restarted: dict) -> dict:
     identifier = step['id']
     if restarted:
-        _verify_windows(run, step, set(restarted.items()))
+        _verify_windows(run, step['logs'], set(restarted.items()))
         for row in step['rpc']:
             if row['pid'] != restarted[row['side']] or row['scriptGeneration'] != 1:
                 raise ValueError('重启后步骤使用了错误进程或脚本代次')
@@ -276,20 +298,36 @@ def _fingerprint(record: dict, files: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _files(run: RunEvidence) -> set[str]:
+    files = log_files(run.logs)
+    files.update(run.logs.get('copies', ()))
+    files.update(shot['relative'] for shot in run.screenshots)
+    for session in run.sessions:
+        files.add(session['manifest'])
+        if 'plan' in session:
+            files.add(session['plan'])
+        files.update(row['file'] for row in (*session['tailLogs'], *session['sessionNotifications']))
+    for case in run.cases:
+        files.update(row['file'] for row in case['scenarioLogs'])
+        files.update(item['path'] for item in case['artifacts'])
+        for _, item in observations(case):
+            files.update(item['evidence'])
+        for step in case['steps']:
+            files.update(row['file'] for row in (*step['rpc'], *step['logs'], *step['notifications']))
+    # 主记录本身包含可变的复核区，只绑定机器数据。
+    files.discard(run.filename)
+    return files
+
+
 def _evidence(run: RunEvidence):
     logs = run.logs
     gaps = [*run.gaps, *run.projection_errors]
-    files = {item['file'] for item in logs['scannedFiles']}
-    files.update(logs['rpc']['files'])
-    files.update(logs['crashes'])
     builds = {}
     for session in run.sessions:
         name = session['name']
-        files.add(session['manifest'])
         builds[name] = session['build']
-        for row in (*session['tailLogs'], *session['sessionNotifications']):
-            files.add(row['file'])
-        prefix = f'{name}/' if name else ''
+        owner = session.get('copyOf', name)
+        prefix = f'{owner}/' if owner else ''
         if not any(row['file'].startswith(prefix) and row['kind'] != 'stderr' for row in logs['scannedFiles']):
             gaps.append(f'{prefix}缺少进程日志')
     for case in run.cases:
@@ -304,13 +342,18 @@ def _evidence(run: RunEvidence):
         if case['status'] == 'not_covered':
             gaps.append(f'{name}: 未覆盖 {case["message"]}')
         gaps.extend(f'{name}: {gap}' for gap in case.get('evidenceGaps', ()))
-        files.update(item['path'] for item in case['artifacts'])
-        for item in (*case['checks'], *case['assertions']):
+        if case['scenarioLogs']:
+            try:
+                processes = {(row['side'], row['pid']) for row in case['scenarioLogs']}
+                _verify_windows(run, case['scenarioLogs'], processes)
+            except (ValueError, KeyError, TypeError) as error:
+                gaps.append(f'{name}: 场景日志窗口无效: {error}')
+        elif 'worldGroup' in case:
+            gaps.append(f'{name}: 缺少场景日志窗口')
+        for _, item in observations(case):
             if item['status'] not in ('pass', 'fail'):
                 gaps.append(f'{name}/{item["id"]}: {item["status"]} {item.get("reason", "")}'.rstrip())
-            files.update(item['evidence'])
         frames = {shot['relative']: shot.get('stepId') for shot in case['screenshots'] if not shot['diagnostic']}
-        files.update(frames)
         requires_frame = run.filename == 'probe-run.json' and case.get('surface') == 'gui'
         if (requires_frame or case.get('framePolicy') == 'required') and not frames:
             gaps.append(f'{name}: 缺少验收原图')
@@ -321,20 +364,17 @@ def _evidence(run: RunEvidence):
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                 gaps.append(f'{step["id"]}: 步骤证据无效: {error}')
             gaps.extend(_step_gaps(step, frames))
-            for row in (*step['rpc'], *step['logs'], *step['notifications']):
-                files.add(row['file'])
         for check in set(case.get('requiredChecks', ())) - {item['id'] for item in case['checks']}:
             gaps.append(f'{name}: 缺少必验项 {check}')
-        for key, error in case.get('sectionErrors', {}).items():
-            gaps.append(f'{name}/{key}: {error}')
     for gap in run.record.get('coverageGaps', ()):
         gaps.append(f'{gap.get("phase", "")}/{gap.get("id", "")}: {gap["reason"]}')
     gaps.extend(f'日志缺失: {item}' for item in logs['missingLogs'])
     gaps.extend(f'崩溃报告: {item}' for item in logs['crashes'])
 
-    # 主记录本身包含可变的复核区，只绑定机器数据。
-    files.discard(run.filename)
-    for name in run.children:
+    files = _files(run)
+    child_files = {name: sorted(_files(child)) for name, child in run.children.items()}
+    for name, paths in child_files.items():
+        files.update(f'{name}/{path}' for path in paths)
         files.discard(f'{name}/result.json')
     fingerprints = {}
     for relative in sorted(files):
@@ -347,10 +387,13 @@ def _evidence(run: RunEvidence):
                 fingerprints[relative] = hashlib.file_digest(stream, 'sha256').hexdigest()
         except (OSError, ValueError) as error:
             gaps.append(f'{relative}: 证据读取失败: {error}')
+    for copy, original in logs.get('copies', {}).items():
+        if fingerprints.get(copy) != fingerprints.get(original):
+            gaps.append(f'同档副本与原件不符: {copy} → {original}')
     child_reviews = []
-    for name, child in run.children.items():
-        prefix = f'{name}/'
-        scoped = {path.removeprefix(prefix): digest for path, digest in fingerprints.items() if path.startswith(prefix)}
+    for name, child_run in run.children.items():
+        child = child_run.record
+        scoped = {path: fingerprints[f'{name}/{path}'] for path in child_files[name] if f'{name}/{path}' in fingerprints}
         digest = _fingerprint(child, scoped)
         fingerprints[f'{name}/result.json'] = digest
         if publication_error(child):
@@ -362,9 +405,6 @@ def _evidence(run: RunEvidence):
             continue
         if review['items'] or review['reviewer']:
             try:
-                child_run = RunEvidence(run.directory / name, 'result.json', child)
-                if child_run.projection_errors:
-                    raise ValueError('; '.join(child_run.projection_errors))
                 form = review_template(child_run)
             except ValueError as error:
                 gaps.append(f'{name}: 子场景复核无效: {error}')

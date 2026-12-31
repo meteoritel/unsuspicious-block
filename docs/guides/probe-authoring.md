@@ -1,27 +1,14 @@
 # 探针编写指南
 
-新增或修改探针时，按本指南先完成立项准入设计与高密度结构规划，再按标准骨架实现。执行权限由仓库根目录 `AGENTS.md` 的「探针调用授权」规定；统一入口、产物落点与判读顺序见[探针使用与诊断指南](probes.md)。
+探针通过实际游戏输入观察功能行为。执行前按[探针使用指南](probes.md)核对当轮授权、生产冻结和证据要求。未经用户当轮明确许可，严禁撰写任何新探针，包括用例、场景、脚本、夹具、入口和桥接。
 
-## 1. 立项准入卡与高密度单次调用设计
+## 1. 按业务目标拆分场景
 
-动手写任何新探针前，先填写下列准入卡并核对是否可复用既有复合表或共享会话：
-
-| 准入项 | 要求 |
-| --- | --- |
-| **独有风险** | 能捕获哪类现有探针无法覆盖的真实回归？ |
-| **已有覆盖与承接** | 是否与既有探针或复合表重叠？能否作为一个正交池并入已有复合 Debug 表？ |
-| **真实入口** | 触发路径必须经过真实玩家输入、正式宿主、数据包/配置重载、真实网络包或活动 Screen |
-| **独立预期** | 预期来自玩法契约、夹具数学推导或另一路径获取的真实游戏观察，严禁由被测输出动态派生自身预期 |
-| **关键反例** | 明确一个必然令必验项 `actual` 失配的生产 bug |
-| **单次调用高密度方案** | 明确采用的复用机制（正交多池复合 Debug 表、共享只读世界状态、同页单次批量只读读回或单会话状态机） |
-| **解析接入与观察证据** | 明确落盘产物、截图与结构化日志标记，确保 `tools/diagnostics/probe_digest.py` 可直接机械摘要 |
-| **成本与适用范围** | 声明所需启动端、`own_world` 原因、外部模组依赖及明确未覆盖边界 |
-
-### 设计红线（静态门禁与评审同步把关）
-
-- **拒绝无意义校验**：不接受带着答案写过滤谓词、变量自比、空集合永真断言、`bool(result.get("passed"))` 自证汇总、反射构造包私有对象内存单测、覆盖全局钩子伪造按键/网络回包、或复制生产排版公式的白盒几何镜像。
-- **拒绝伪高密度串行拼接**：高密度复用指在单次加载与单次读回内正交覆盖多维度（如 `ui_matrix` / `ui_glm_matrix` / `semantic-matrix` 的正交多池复合表、或同页批量读回），严禁将多个弱相关独立任务线性硬塞进同一易碎 UI 状态里伪装成「单次调用」。
-- **临时诊断不默认升格**：`.local/probes/scripts/` 中的一次性脚本仅用于排查现场；除非能通过上述准入卡并迁入统一入口与 `ExecutionResult`，否则不升格为常驻用例。修夹具时保留原失败记录与独立修正依据。
+- **可单选。** 一个模块有独立 ID、布景、观察面和恢复动作。可独立判断的业务目标分别注册，不用一个总断言包住多段任务。必验项在运行前声明，后段失败仍能识别已完成项。
+- **同档串行。** 相同启动条件、能恢复现场的模块共享存档。先检查前置状态，缺失时只执行必要布景，标为 `setup`。例如日志视口可复用取物记录；冷启动只需生成可读日志，不重复验收交付和空目标复扫。重启、动态包冲突或缓存污染需要独立世界时声明原因。
+- **真实输入。** 经玩家按键、实际宿主、重载、网络或活动 Screen 触发。记录命令参数与游戏同次读回；物品、键态或目标不符时登记缺口，不能按请求值给输出贴标签。
+- **独立预期。** 用玩法契约、固定夹具推导或独立路径读回说明预期。明确什么实际结果构成偏差。禁止从被测输出生成答案、伪造按键或回包、复制生产布局公式或以自身汇总作断言。
+- **复用读回。** 互不干扰的条件可共享复合表，同页数据批量读取。夹具字段与顺序变体在启动前校验；契约错误归探针，保留原始失败依据。
 
 ### 个人态复合夹具示例
 
@@ -34,7 +21,7 @@
 ### 获授权后使用编写命令
 
 ```powershell
-python tools/probes/run.py describe ui-form-bodies
+python tools/probes/run.py describe ui-log-retention
 python tools/probes/run.py new journal-retention --preset journal-ui
 python tools/probes/run.py lint journal-retention
 python tools/probes/run.py plan --only journal-retention
@@ -48,7 +35,7 @@ python tools/probes/run.py plan --only journal-retention
 
 | 观察面 | 接入点 |
 | --- | --- |
-| 命令回执、方块和实体条件 | 用 `ServerConsole` 向专用服务端投递命令并读日志，声明 `autojs=()`。[命令用例](../../tools/probes/probelib/command_cases.py) |
+| 命令回执、方块和实体条件 | 用 `ServerConsole` 向专用服务端投递命令并读日志，声明 `autojs=()`。 |
 | 游戏对象、玩家交互、双端同步或活动 UI | 使用 `case.client` / `case.server` 与共享场景模块，通过 `ScriptModule` 声明所需 JS 模块。[双端用例](../../tools/probes/probelib/journal_cases.py) |
 | GLM、战利品语义规则、真实抽取与概率对照 | 优先并入正交复合表，独立场景用 `new <id> --preset loot-scenario` 创建并填写 `launch` 和 `tables`，复用共用会话与分页读回。[战利品探针](../../tools/probes/loot_injection/README.md) |
 
@@ -64,7 +51,7 @@ python tools/probes/run.py plan --only journal-retention
 
 把 `Check` 定义在用例旁，`required`、`case.step` 和判定引用同一个对象。一个必验项可关联多个步骤，最终判定一次。显式传入 `actions` 时使用动作发生时保存的 ID。只读观察也可用 `case.step(label=..., purpose='observation')` 单独记录。
 
-[扫描取物用例](../../tools/probes/probelib/journal_cases.py)把状态采样、右键和拍摄放在同一步。`frames` 声明必看帧名，`case.screenshot` 用同名参数采集。帧须属于声明它的步骤。
+[扫描取物用例](../../tools/probes/probelib/journal_cases.py)把状态采样、右键和拍摄放在同一步。`frames` 提前声明必看帧，`case.screenshot` 用同名参数采集。多视口、语言和状态变体分别命名，缺少任一必看帧都保留缺口。
 
 ```python
 with case.step(SCAN_FIRST, SCAN_FIRST_HUD, label='首次右键', frames=('first-hud',)) as first:
@@ -76,7 +63,9 @@ with case.step(SCAN_FIRST, SCAN_FIRST_HUD, label='首次右键', frames=('first-
     case.check(SCAN_FIRST_HUD, targets, [dict(pos=SCAN_POS, id=item, count=1)])
 ```
 
-[Case](../../tools/probes/probelib/cases.py)以运行目录、会话、用例和序号标识步骤与动作。把前后读回写入步骤，轮询时更新最后一次实际值。区分完成观察但无命中与待查目标缺失，后者明确失败或登记缺口。用 `case.finding` 登记发现，用 `case.artifact` 关联会话内的相对路径。
+[Case](../../tools/probes/probelib/cases.py)用运行目录、会话、用例和序号标识步骤与动作。步骤保留前后读回和轮询的最后实际值。未命中与没有完成观察分开记录。`case.finding` 登记发现，`case.artifact` 关联会话内的相对路径。
+
+独立调用 `case.screenshot` 会建立观察步骤。直接采集的专项和素材原图登记相对路径、`purpose`（`acceptance` 或 `asset`）与实际采集 `actionId`。未绑定图片仅供诊断。功能截图保留自然通知与遮挡，需对照时等通知自然消退后另拍；仅干净素材可主动清通知。所有画面交给多模态 Agent 逐张查看。
 
 ### 4.2 区分投递、接收与生效
 
@@ -90,8 +79,8 @@ with case.step(SCAN_FIRST, SCAN_FIRST_HUD, label='首次右键', frames=('first-
 2. **批量读回。** 由桥接在同一代次读取整页槽位和活动布局，如 `JournalUiProbe#gridPageBatch`。直接使用活动节点坐标，避免逐格 RPC 和复制生产排版公式。
 3. **登记恢复。** 改动场景前调用 `case.own_scene()`，额外恢复动作交给 `case.defer(side, expression)` 逆序执行。重置笔记表用 `case.reset_table(table, reset_after=True)`，等待客户端自然同步；需要同一会话后续用例复用真实记录时显式传 `reset_after=False`。
 4. **保留现场。** 核心用例在清理前尝试拍摄失败现场并保存检查点。诊断帧单列，截图、通知、日志或检查点采证中断记入 `evidenceGaps`，保留首发错误。
-5. **划清清理责任。** 共享会话的 `case.cleanup()` 只恢复用例现场，运行器在会话结束后关闭进程。由 `Case` 独占会话的专项在 `finally` 调用 `case.close_session()`，即使恢复现场出错也回收进程。恢复与回收错误统一写入记录的 `cleanupErrors`。
-6. **发布终态。** 专项用 [workspace.py](../../tools/probes/probelib/workspace.py) 解析目录，在记录中显式写入整项 `status`（普通成功为 `pass`，基准采样成功为 `sampled`），收尾后调用 `ExecutionResult.finish(error)`；核心与批次用 `finalize_run`。[发布器](../../tools/probes/probelib/execution.py)从记录读取清理错误，统一处理 HTML、JUnit 和专项 Markdown 写入失败。
+5. **恢复与停机。** 共享会话每例用 `case.cleanup()` 恢复现场。独占会话的专项在 `finally` 调用 `case.close_session()`。场景恢复失败时停止后续调度。`Runtime.close()` 独立回收各端和隔离桌面，记录 `cleanupErrors` 后再传播中断。
+6. **发布机器记录。** 用 [workspace.py](../../tools/probes/probelib/workspace.py) 解析目录。专项在回收后用 `ExecutionResult.finish(error)`，核心与批次用 `finalize_run`。[发布器](../../tools/probes/probelib/execution.py)保留首发错误，清理或发布失败单独报告，业务判断由停机后的证据复核给出。
 
 ## 5. 静态门禁与验证交付
 

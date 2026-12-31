@@ -7,8 +7,9 @@ from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
 from .fixtures import UI_EVOLUTION, fixture_files
 from .journal_scenes import (
     JOURNAL_UI, SCAN_TABLE, active_log_detail, ensure_discovered_table,
-    ensure_scanned_table, open_log_list, select_probe_table,
+    ensure_scanned_table, open_journal, open_log_list, select_probe_table,
 )
+from .scenes import ARENA_POSITION, move_player, stage_arena
 from .verdicts import Check, wait_for
 
 
@@ -117,37 +118,38 @@ RETENTION_LIMIT = Check('retention-limit', '提交到界面的固定保留上限
 
 
 @probe(
-    'ui-form-bodies', purpose='正文输入与保存', order=14,
+    'ui-log-retention', purpose='日志保留设置、输入校验与一次性裁剪', order=14,
     surface='gui',
     required=(RETENTION_LIMIT,),
-    needs=replace(JOURNAL_UI, modules=(ScriptModule('client', 'scripts/ui_scenarios.js'),)),
+    needs=JOURNAL_UI,
     suites=('journal-ui',),
 )
-def ui_form_bodies(case):
+def ui_log_retention(case):
     table = SCAN_TABLE
     ensure_scanned_table(case)
+    case.defer('server', f'Probe.command("execute as UsbProbe run usb journal reset {table}")')
     select_probe_table(case, table)
     retention = 'screen.unsuspiciousblock.archaeology_journal.log_retention.'
     case.action('client', 'Probe.guiScale(2)')
     case.resize(1100, 720)
     open_log_list(case)
-    case.click(_control(case, retention+'open_tooltip'))
-    fields = _nodes(case, kind='TEXT_INPUT')
-    case.equal('保留页装配真实数字字段', len(fields), 2)
-    first = dict(kind='TEXT_INPUT', name=_label(case, retention+'limit_label'))
-    case.click(first)
-    case.action('client', 'Probe.replaceText("42x")')
-    case.equal('数字过滤拒绝非数字字符', bool(_nodes(case, kind='TEXT_INPUT', value='42')), True)
-    case.resize(640, 480)
-    second = dict(kind='TEXT_INPUT', name=_label(case, retention+'keep_recent_label'))
-    prune = _control(case, retention+'prune_now')
-    case.equal('窄窗动作需要正文揭示', _fully_visible(_node(case, prune)), False)
-    current = _tab_to(case, prune)
-    case.equal('Tab 自动揭示正文外动作', _fully_visible(current), True)
-    case.screenshot('retention-narrow')
-    case.resize(1100, 720)
-    case.click(first)
-    with case.step(RETENTION_LIMIT):
+    with case.step(RETENTION_LIMIT, frames=('retention-narrow',)):
+        case.click(_control(case, retention+'open_tooltip'))
+        fields = _nodes(case, kind='TEXT_INPUT')
+        case.equal('保留页装配真实数字字段', len(fields), 2)
+        first = dict(kind='TEXT_INPUT', name=_label(case, retention+'limit_label'))
+        case.click(first)
+        case.action('client', 'Probe.replaceText("42x")')
+        case.equal('数字过滤拒绝非数字字符', bool(_nodes(case, kind='TEXT_INPUT', value='42')), True)
+        case.resize(640, 480)
+        second = dict(kind='TEXT_INPUT', name=_label(case, retention+'keep_recent_label'))
+        prune = _control(case, retention+'prune_now')
+        case.equal('窄窗动作需要正文揭示', _fully_visible(_node(case, prune)), False)
+        current = _tab_to(case, prune)
+        case.equal('Tab 自动揭示正文外动作', _fully_visible(current), True)
+        case.screenshot('retention-narrow')
+        case.resize(1100, 720)
+        case.click(first)
         case.action('client', 'Probe.replaceText("2")')
         case.click(_control(case, retention+'apply_limit'))
     limit_query = f'Probe.journal({json.dumps(table)}).history.retentionLimit'
@@ -170,7 +172,31 @@ def ui_form_bodies(case):
     wait_for(lambda: case.client.evaluate('Probe.screenName()'),
              lambda name: bool(name and name.endswith('ArchaeologyJournalScreen')), timeout=20)
 
-    case.action('server', 'Probe.command("op UsbProbe")')
+
+def _open_form_journal(case):
+    case.client
+    stage_arena(case)
+    move_player(case, ARENA_POSITION)
+    case.action('server', 'Probe.command("item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal")')
+    open_journal(case)
+    case.action('client', 'Probe.guiScale(2)')
+    case.resize(1100, 720)
+
+
+MANAGEMENT_DRAFT = Check('management-draft', '切换语言与缩放窗口后保留未保存名称', '管理详情活动文本字段')
+
+
+@probe(
+    'ui-management-draft', purpose='管理名称草稿、语言弹窗与放弃未保存修改', order=14,
+    surface='gui', required=(MANAGEMENT_DRAFT,), needs=JOURNAL_UI, suites=('journal-ui',),
+)
+def ui_management_draft(case):
+    with case.step(label='准备管理权限和笔记', purpose='setup'):
+        case.client
+        case.own_scene()
+        case.action('server', 'Probe.command("op UsbProbe")')
+        _open_form_journal(case)
+    table = SCAN_TABLE
     prefix = 'screen.unsuspiciousblock.loot_table_management.'
     case.click('journal/management')
     search = dict(kind='TEXT_INPUT', name=_label(case, prefix+'search'))
@@ -186,35 +212,36 @@ def ui_form_bodies(case):
              timeout=20)
     name = dict(kind='TEXT_INPUT', name=name_label)
     language = dict(kind='TEXT_INPUT', name=_label(case, prefix+'language'))
-    _tab_to(case, name)
-    case.action('client', 'Probe.replaceText("Probe draft EN")')
-    _tab_to(case, language)
-    case.action('client', 'Probe.replaceText("zh_cn")')
-    _tab_to(case, name)
-    case.action('client', 'Probe.replaceText("Probe draft ZH")')
-    _tab_to(case, language)
-    case.action('client', 'Probe.replaceText("en_us")')
-    case.equal('语言切换保留复合名称草稿', _node(case, name)['value'], 'Probe draft EN')
-    case.resize(640, 480)
-    field = _tab_to(case, name)
-    case.equal('管理详情 Tab reveal', _fully_visible(field), True)
-    case.equal('管理详情 resize 保留草稿', field['value'], 'Probe draft EN')
-    case.screenshot('management-narrow')
-    choose = _control(case, prefix+'choose_language')
-    _tab_to(case, choose)
-    _key(case, 257)
-    case.equal('语言模态贡献真实列表', bool(_nodes(case, key='management/languages')), True)
-    case.equal('语言模态遮蔽管理列表', bool(_nodes(case, key='management/tables')), False)
-    layout = case.stable_layout()
-    modal_nodes = [node for node in layout['nodes'] if node['kind'] == 'MODAL']
-    control_nodes = [node for node in layout['nodes'] if node['kind'] == 'CONTROL']
-    case.equal('语言模态节点存在且按钮非空', bool(modal_nodes) and bool(control_nodes), True)
-    case.equal('窄窗模态与按钮保持屏内可达', all(
-        node['x'] >= 0 and node['y'] >= 0
-        and node['x'] + node['width'] <= layout['width']
-        and node['y'] + node['height'] <= layout['height']
-        for node in (*modal_nodes, *control_nodes)), True)
-    case.screenshot('language-modal')
+    with case.step(MANAGEMENT_DRAFT, frames=('management-narrow', 'language-modal')):
+        _tab_to(case, name)
+        case.action('client', 'Probe.replaceText("Probe draft EN")')
+        _tab_to(case, language)
+        case.action('client', 'Probe.replaceText("zh_cn")')
+        _tab_to(case, name)
+        case.action('client', 'Probe.replaceText("Probe draft ZH")')
+        _tab_to(case, language)
+        case.action('client', 'Probe.replaceText("en_us")')
+        case.equal('语言切换保留复合名称草稿', _node(case, name)['value'], 'Probe draft EN')
+        case.resize(640, 480)
+        field = _tab_to(case, name)
+        case.equal('管理详情 Tab reveal', _fully_visible(field), True)
+        case.check(MANAGEMENT_DRAFT, field['value'], 'Probe draft EN')
+        case.screenshot('management-narrow')
+        choose = _control(case, prefix+'choose_language')
+        _tab_to(case, choose)
+        _key(case, 257)
+        case.equal('语言模态贡献真实列表', bool(_nodes(case, key='management/languages')), True)
+        case.equal('语言模态遮蔽管理列表', bool(_nodes(case, key='management/tables')), False)
+        layout = case.stable_layout()
+        modal_nodes = [node for node in layout['nodes'] if node['kind'] == 'MODAL']
+        control_nodes = [node for node in layout['nodes'] if node['kind'] == 'CONTROL']
+        case.equal('语言模态节点存在且按钮非空', bool(modal_nodes) and bool(control_nodes), True)
+        case.equal('窄窗模态与按钮保持屏内可达', all(
+            node['x'] >= 0 and node['y'] >= 0
+            and node['x'] + node['width'] <= layout['width']
+            and node['y'] + node['height'] <= layout['height']
+            for node in (*modal_nodes, *control_nodes)), True)
+        case.screenshot('language-modal')
     _key(case, 256)
     case.equal('退出语言模态恢复管理列表', bool(_nodes(case, key='management/tables')), True)
     case.resize(1100, 720)
@@ -225,40 +252,6 @@ def ui_form_bodies(case):
     wait_for(lambda: case.client.evaluate('Probe.screenName()'),
              lambda name: bool(name and name.endswith('ArchaeologyJournalScreen')), timeout=20)
 
-    # 通过模组正式注册的 IConfigScreenFactory 进入配置入口页，再点击 COMMON 配置进入编辑器。
-    opened = case.action('client', 'Probe.openConfiguration()')
-    original = opened['values']
-    case.equal('经 IConfigScreenFactory 打开配置入口页',
-               case.stable_layout()['screen'].endswith('NeoForgeConfigScreen'), True)
-    config_list = _node(case, {'kind': 'LIST'})
-    click_y = config_list['clip']['y'] + 17
-    click_x = config_list['clip']['x'] + config_list['clip']['width'] / 2
-    case.action('client', f'(Probe.pointer("press", {{"x": {click_x}, "y": {click_y}}}), Probe.pointer("release", {{"x": {click_x}, "y": {click_y}}}))')
-    case.expect('激活 COMMON 配置进入编辑器', lambda: case.client.evaluate('Probe.screenName()'),
-                lambda screen: bool(screen and screen.endswith('NeoForgeConfigEditor')),
-                expected='NeoForgeConfigEditor')
-    config_key = 'spirit_cat.fire_resistance_duration_ticks'
-    selector = dict(kind='TEXT_INPUT', name=opened['labels'][config_key])
-    expected_default = opened['defaults'][config_key]
-    _tab_to(case, selector)
-    case.action('client', 'Probe.replaceText("invalid")')
-    case.click(_control(case, 'unsuspiciousblock.config.save'))
-    case.equal('配置保存校验失败保留页面与草稿', _node(case, selector)['value'], 'invalid')
-    case.equal('配置校验失败保持实际配置', case.client.evaluate('Probe.configurationValues()'), original)
-    case.resize(640, 480)
-    field = _tab_to(case, selector)
-    case.equal('窄窗配置 Tab reveal', _fully_visible(field), True)
-    case.equal('配置 resize 保留无效草稿', field['value'], 'invalid')
-    case.screenshot('configuration-validation')
-    case.click(_control(case, 'unsuspiciousblock.config.reset'))
-    case.equal('重置恢复 spec 声明默认值', _node(case, selector)['value'], expected_default)
-    case.equal('重置只修改草稿', case.client.evaluate('Probe.configurationValues()'), original)
-    case.click(_control(case, 'gui.cancel'))
-    case.equal('取消不保存配置', case.client.evaluate('Probe.configurationValues()'), original)
-    case.equal('配置编辑取消返回配置入口页', case.stable_layout()['screen'].endswith('NeoForgeConfigScreen'), True)
-    case.click(_control(case, 'gui.done'))
-    case.equal('配置入口完成返回父页面', case.stable_layout()['screen'].endswith('ArchaeologyJournalScreen'), True)
-    case.resize(1100, 720)
 
 SCENARIO_PREFIX = 'screen.unsuspiciousblock.archaeology_journal.simulation.'
 

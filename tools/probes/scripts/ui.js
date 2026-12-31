@@ -101,6 +101,15 @@
         } else throw new Error('未知指针动作: ' + phase);
         return handled;
     };
+    Probe.uiRevealRow = function(label, mod) {
+        return JSON.parse(String(this.scenarioBridge().revealRow(this.client(), label, mod)));
+    };
+    Probe.uiClickAt = function(x, y) {
+        var point = {x: x, y: y}, press, release;
+        try { press = this.pointer('press', point); }
+        finally { release = this.pointer('release', point); }
+        return {press: press, release: release};
+    };
     Probe.press = function(selector) {
         var position = point(selector);
         this.pointer('press', position);

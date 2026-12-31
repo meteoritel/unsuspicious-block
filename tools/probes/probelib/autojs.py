@@ -15,6 +15,11 @@ class ProbeError(RuntimeError):
     """配置、协议或运行环境未满足用例前置条件。"""
 
 
+def is_js_integer(value) -> bool:
+    # Rhino 将序号和 tick 也序列化为 1.0；不能把布尔值或小数截成有效回执。
+    return type(value) in (int, float) and value.is_integer()
+
+
 class AutoJS:
     def __init__(self, port: int, side: str, trace, pid: int, metrics, manifest):
         self.url = f'http://127.0.0.1:{port}/mcp'
@@ -38,6 +43,8 @@ class AutoJS:
                         scriptGeneration=self.script_generation, submittedAt=time.time(), purpose='setup')
         if meta:
             exchange.update(meta)
+        if 'scriptChars' not in exchange:
+            exchange['params'] = params
         step = active_step.get()
         if step is not None:
             exchange['stepId'] = step['id']

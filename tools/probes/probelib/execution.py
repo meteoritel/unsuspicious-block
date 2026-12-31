@@ -68,6 +68,26 @@ def _publish(directory: Path, filename: str, record: dict, title: str, summary: 
     record['acceptable'] = False
     record['exitCode'] = {ERROR: 2, FAILED: 1}.get(record['status'], 0)
     primary = directory / filename
+    run = None
+    interruption = None
+
+    def publication_failed(error):
+        nonlocal interruption
+        record.setdefault('primaryStatus', record['status'])
+        record.setdefault('primaryFailureClass', record['failureClass'])
+        record.setdefault('primaryFailure', record.get('failure', ''))
+        if not isinstance(error, Exception):
+            record['interrupted'] = True
+            if interruption is None:
+                interruption = error
+        record.setdefault('reportError', str(error) or type(error).__name__)
+        record.update(exitCode=2, execution=ERROR, status=ERROR, failureClass='publication')
+        record.pop('review', None)
+        try:
+            write_json(primary, record)
+        except OSError as write_error:
+            print(f'{primary}: 发布失败: {error}；主记录写入失败: {write_error}', file=sys.stderr)
+
     try:
         run = RunEvidence(directory, filename, sanitize_json(record))
         if run.projection_errors:
@@ -89,20 +109,21 @@ def _publish(directory: Path, filename: str, record: dict, title: str, summary: 
         run.record['review'] = review_state(run, publishing=True)
         record.update(run.record)
         write_json(primary, record)
-        write_junit(run)
         if markdown is not None:
             primary.with_suffix('.md').write_text(markdown(record), encoding='utf-8', newline='\n')
-        render_html(run, record['review'])
-    except Exception as error:
-        record.setdefault('primaryStatus', record['status'])
-        record.setdefault('primaryFailureClass', record['failureClass'])
-        record.setdefault('primaryFailure', record.get('failure', ''))
-        record.update(reportError=str(error), exitCode=2, execution=ERROR, status=ERROR, failureClass='publication')
-        record.pop('review', None)
+        render_html(run, record['review'], pending_junit=True)
+    except BaseException as error:
+        publication_failed(error)
+
+    # 展示报告同属发布结果，JUnit 必须反映它们的失败。
+    if run is not None and 'publication' in run.record:
+        run.record.update(record)
         try:
-            write_json(primary, record)
-        except OSError as write_error:
-            print(f'{primary}: 发布失败: {error}；主记录写入失败: {write_error}', file=sys.stderr)
+            write_junit(run)
+        except BaseException as error:
+            publication_failed(error)
+    if interruption is not None:
+        raise interruption
     return record['exitCode']
 
 
@@ -145,7 +166,9 @@ def finalize_run(directory: Path, record: dict, *, primary_file: str = 'probe-ru
         failures.setdefault(status, case)
     if gaps:
         record['coverageGaps'] = gaps
-    if record.get('error') or record.get('failure'):
+    if record.get('interrupted'):
+        status, category, message = ERROR, 'interrupted', record.get('error') or record.get('failure') or '运行中断'
+    elif record.get('error') or record.get('failure'):
         status, category, message = ERROR, 'tool', record.get('error') or record['failure']
     elif ERROR in failures or FAILED in failures:
         status = ERROR if ERROR in failures else FAILED
@@ -174,6 +197,31 @@ class ExecutionResult:
     summary: dict | None = None
     markdown: Callable[[dict], str] | None = None
 
+    def finish_session(self, error: BaseException | None, *, case) -> int:
+        """独占会话先停机、发布，再传播最早的中断；普通失败仍按退出码返回。"""
+        interruption = None if isinstance(error, Exception) else error
+        self.record['artifactDir'] = str(case.runtime.directory)
+        if isinstance(error, Exception):
+            try:
+                case.diagnostic_screenshot()
+            except BaseException as capture_error:
+                self.record.setdefault('evidenceGaps', []).append(
+                    f'失败现场采集: {type(capture_error).__name__}: {capture_error}'.rstrip(': '))
+                if not isinstance(capture_error, Exception):
+                    interruption = capture_error
+        try:
+            case.close_session()
+        except BaseException as close_error:
+            if not isinstance(close_error, Exception) and interruption is None:
+                interruption = close_error
+        if interruption is not None:
+            self.record['interrupted'] = True
+        try:
+            return self.finish(error if error is not None else interruption)
+        finally:
+            if interruption is not None:
+                raise interruption
+
     def finish(self, error: BaseException | None) -> int:
         record = self.record
         record['surface'] = self.surface
@@ -182,7 +230,12 @@ class ExecutionResult:
         if error is not None:
             status = FAILED if isinstance(error, AssertionError) else ERROR
             category = 'assertion' if status == FAILED else 'tool'
-            message = str(error)
+            if not isinstance(error, Exception):
+                record['interrupted'] = True
+                category = 'interrupted'
+            message = str(error) or type(error).__name__
+        elif record.get('interrupted') and record.get('status') != ERROR:
+            status, category, message = ERROR, 'interrupted', record.get('error') or '运行中断'
         elif record.get('status') in (FAILED, ERROR, NOT_COVERED, SKIPPED):
             status = record['status']
             category = record.get('failureClass') or {FAILED: 'assertion', ERROR: 'tool'}.get(status, 'coverage')
@@ -193,5 +246,6 @@ class ExecutionResult:
             status, category, message = record['status'], None, ''
         else:
             status, category, message = ERROR, 'tool', '专项未生成完整终态'
-        _outcome(record, status, category, message, record.get('cleanupErrors', []))
+        publication_errors = [record['reportError']] if 'reportError' in record else []
+        _outcome(record, status, category, message, record.get('cleanupErrors', []), publication_errors)
         return _publish(Path(record['artifactDir']), self.primary_file, record, record['name'], self.summary, self.markdown)

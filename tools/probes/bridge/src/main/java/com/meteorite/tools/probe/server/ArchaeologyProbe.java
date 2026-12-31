@@ -14,6 +14,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -29,10 +30,29 @@ import net.minecraft.world.phys.AABB;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** 实际考古宿主和物品流程的夹具与观察。 */
 public final class ArchaeologyProbe {
     private ArchaeologyProbe() {}
+
+    /** 在服务端主线程执行夹具命令，通过结果回调收集成功分支的返回值。 */
+    public static int command(MinecraftServer server, String command) {
+        var result = new AtomicInteger();
+        var source = server.createCommandSourceStack().withSuppressedOutput().withCallback((success, value) -> {
+            if (success) {
+                result.addAndGet(value);
+            }
+        });
+        server.getCommands().performPrefixedCommand(source, command);
+        return result.get();
+    }
+
+    /** 清理并同步场景背包，避免 Rhino 在专服反射菜单时解析客户端配方书类型。 */
+    public static void clearInventory(ServerPlayer player) {
+        player.getInventory().clearContent();
+        player.inventoryMenu.broadcastChanges();
+    }
 
     /** 读取刷拭方块的库存、战利品表和待结算记录。 */
     public static String brushState(ServerLevel level, BlockPos pos) {

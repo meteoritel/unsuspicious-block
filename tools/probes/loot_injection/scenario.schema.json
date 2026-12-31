@@ -29,13 +29,29 @@
     "scenarios": {"type": "object"},
     "configuration": {"type": "array", "items": {"type": "object"}},
     "explain": {"type": "object"},
-    "orderedTables": {"type": "object"},
+    "orderedTables": {
+      "type": "object",
+      "description": "同表各变体的修改器成员一致，每种顺序只声明一次",
+      "additionalProperties": {
+        "type": "array", "minItems": 1,
+        "items": {
+          "type": "object", "required": ["rules", "items", "worldDraw"],
+          "properties": {
+            "rules": {
+              "type": "array", "minItems": 1,
+              "items": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string", "minLength": 1}}}
+            },
+            "items": {"type": "object"},
+            "worldDraw": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      }
+    },
     "loaderOrderedRules": {"type": "boolean"},
     "loaderOrderedDraws": {"type": "object"},
     "sampleCounts": {"type": "object"},
     "fixtureDatapackGlms": {"type": "boolean"},
     "blackboxFixture": {"type": "boolean"},
-    "linkedModUi": {"type": "object"},
     "phases": {"type": "array", "items": {"type": "string"}},
     "include": {"type": "array", "items": {"type": "string"}},
     "overlay": {"type": "string"},

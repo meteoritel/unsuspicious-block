@@ -170,10 +170,10 @@ def check_delivery(case, scanned, taken, item):
     return entry
 
 
-def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot', *, rewards=(), reset_after=True):
+def prepare_restart_log(case, table, item, *, rewards):
     signature = f'usb_sig|PLAIN|{item}|'
     with case.step(label='布置扫描场景', purpose='setup') as setup:
-        case.reset_table(table, reset_after=reset_after)
+        case.reset_table(table, reset_after=True)
         before = prepare_scan(case, setup, table)
     with case.step(label='首次右键', purpose='setup') as first:
         scanned = use_sand(case, first, table, before, scanned=False)
@@ -200,13 +200,30 @@ def ensure_scanned_table(case):
     """同会话共享实际扫描、取物和日志，避免反复清空已就绪的表。"""
     case.client
     case.own_scene()
-    existing = case.server.evaluate(f'Probe.journal({json.dumps(SCAN_TABLE)})')
-    if existing['unlocked'] and existing['logs'] and not existing['claimed']:
-        case.action('server', 'Probe.equipScan()')
+    with case.step(label='准备日志来源', purpose='setup') as setup:
+        existing = case.server.evaluate(f'Probe.journal({json.dumps(SCAN_TABLE)})')
+        reuse = existing['unlocked'] and bool(existing['logs']) and not existing['claimed']
+        setup['before'] = dict(server=existing)
+        if reuse:
+            case.action('server', 'Probe.equipScan()')
+        else:
+            case.reset_table(SCAN_TABLE, reset_after=False)
+            before = prepare_scan(case, setup, SCAN_TABLE)
+
+    if not reuse:
+        with case.step(label='扫描日志目标', purpose='setup') as first:
+            scanned = use_sand(case, first, SCAN_TABLE, before, scanned=False)
+        with case.step(label='取物生成日志', purpose='setup') as take:
+            existing = use_sand(case, take, SCAN_TABLE, scanned, scanned=True)
+            if not existing['logs']:
+                raise ProbeError('取物后未生成布景所需的日志')
+
+    snapshot = journal_snapshot(existing)
+    with case.step(label='打开已同步的日志', purpose='setup') as journal:
         open_journal_history(case, SCAN_TABLE)
+        wait_for(lambda: record_journal_sample(case.client, journal, SCAN_TABLE), lambda value: value == snapshot)
         case.click('journal/tab/archaeology')
-        return journal_snapshot(existing)
-    return journal_snapshot(scan_and_take(case, reset_after=False))
+    return snapshot
 
 
 def ensure_discovered_table(case, table):
@@ -229,7 +246,7 @@ def ensure_discovered_table(case, table):
         before = journal['before'] = {}
         scan_input(case, before, scanned=scanned['loot'] == 0)
         wait_for(lambda: record_journal_sample(client, journal, table), lambda value: value['unlocked'])
-        _open_journal(case)
+        open_journal(case)
 
 
 def prepare_table_selection(case, table=SCAN_TABLE):
@@ -253,7 +270,7 @@ def open_log_list(case):
         case.click('journal/log-back')
 
 
-def _open_journal(case):
+def open_journal(case):
     # 重连后玩家对象创建早于背包同步与加载层退出。
     wait_for(lambda: case.client.evaluate('Probe.journalInput()'),
              lambda state: state['screen'] is None and not state['loading']
@@ -264,7 +281,7 @@ def _open_journal(case):
 
 
 def open_journal_history(case, table):
-    _open_journal(case)
+    open_journal(case)
     select_probe_table(case, table)
     open_log_list(case)
 

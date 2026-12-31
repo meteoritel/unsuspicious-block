@@ -1,6 +1,5 @@
 """采集完成帧并校验截图证据。"""
 import json
-import shutil
 import struct
 import zlib
 
@@ -39,7 +38,8 @@ def capture_f2(directory, path, *, timeout=180, press=None):
         return source, dimensions
 
     source, (width, height) = wait_for(read_new_png, lambda value: isinstance(value, tuple), timeout)
-    shutil.copyfile(source, path)
+    # F2 原件移入证据目录，留在客户端目录的额外帧按未绑定现场单独复核。
+    source.rename(path)
     return dict(receipt, source='minecraft-f2', path=str(path), width=width, height=height)
 
 
@@ -90,5 +90,4 @@ def png_dimensions(path):
     if len(pixels) != dimensions[1] * stride or any(pixels[row * stride] > 4 for row in range(dimensions[1])):
         raise ProbeError(f'PNG 像素行无效: {path}')
     return dimensions
-
 

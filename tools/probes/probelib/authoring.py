@@ -17,6 +17,7 @@ def _python_template(name, preset, script):
     options = []
     setup = []
     action = 'actual = ...'
+    frames = ''
     screenshot = ''
     needs = ''
     if preset == 'journal-ui':
@@ -35,7 +36,8 @@ def _python_template(name, preset, script):
         action = "case.commands(...)\n        actual = ..."
 
     if preset in ('journal-ui', 'asset'):
-        screenshot = f"\n    case.screenshot('{name}')"
+        frames = f", frames=('{name}',)"
+        screenshot = f"\n        case.screenshot('{name}')"
     if script:
         side = 'server' if preset == 'server' else 'client'
         symbols.append('ScriptModule')
@@ -65,9 +67,9 @@ RESULT = Check('{name.replace('_', '-')}-result', basis='...', source='...')
 )
 def run_{name}(case: Case):
     expected = ...{prepare}
-    with case.step(RESULT):
-        {action}
-    case.check(RESULT, actual, expected){screenshot}
+    with case.step(RESULT{frames}):
+        {action}{screenshot}
+    case.check(RESULT, actual, expected)
 """
 
 

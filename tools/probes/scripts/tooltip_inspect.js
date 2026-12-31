@@ -1,13 +1,17 @@
-/* 纯检查物品 Tooltip 的可复用探针辅助脚本（服务端真实状态同步 + 客户端真实槽位悬停提取）。 */
+/* 物品 Tooltip 巡检：服务端容器样本与客户端悬停读回。 */
 
 Probe.openTooltipChest = function() {
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    return JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe').openChest(this.player(), pos)));
-};
-
-Probe.setServerCatState = function(bond, lives, established) {
-    return JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe')
-        .setCatState(this.player(), Number(bond), Number(lives), Boolean(established))));
+    var player = this.player();
+    var ids = JSON.parse(String(this.type('com.meteorite.tools.probe.server.TooltipProbe').openChest(player, pos))).slots;
+    var items = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    return ids.map(function(id, slot) {
+        var stack = player.containerMenu.getSlot(slot).getItem();
+        return {
+            id: id, slot: slot, item: String(items.getKey(stack.getItem())),
+            components: String(stack.saveOptional(player.registryAccess()).getCompound('components'))
+        };
+    });
 };
 
 /* ===== 客户端能力 ===== */
@@ -20,31 +24,49 @@ Probe.containerReady = function(expectedSlots) {
     for (var i = 0; i < expectedSlots; i++) {
         if (menu.getSlot(i).getItem().isEmpty()) return false;
     }
-    this.client().getToasts().clear();
     return true;
 };
 
-Probe.inspectHoveredSlotTooltip = function(slotIndex, advanced) {
+Probe.hoveredTooltipInput = function() {
     var client = this.client();
     var screen = client.screen;
+    var input = {
+        hovered: false,
+        lang: String(client.getLanguageManager().getSelected()),
+        shiftObserved: Boolean(this.type('net.minecraft.client.gui.screens.Screen').hasShiftDown())
+    };
     var AbstractContainerScreen = this.type('net.minecraft.client.gui.screens.inventory.AbstractContainerScreen');
     if (screen === null || !(screen instanceof AbstractContainerScreen)) {
-        return { hovered: false, reason: 'no_container_screen', lines: [] };
+        input.reason = 'no_container_screen';
+        return input;
     }
-    var target = screen.getMenu().getSlot(Number(slotIndex));
     var hovered = screen.getSlotUnderMouse();
-    if (hovered === null || hovered !== target) {
-        return { hovered: false, reason: 'slot_not_hovered', lines: [] };
+    if (hovered === null) {
+        input.reason = 'slot_not_hovered';
+        return input;
     }
+    var items = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
     var stack = hovered.getItem();
+    input.hovered = true;
+    input.slot = Number(hovered.index);
+    input.item = String(items.getKey(stack.getItem()));
+    input.components = String(stack.saveOptional(client.player.registryAccess()).getCompound('components'));
+    return input;
+};
+
+Probe.inspectHoveredSlotTooltip = function() {
+    var client = this.client();
+    var input = this.hoveredTooltipInput();
+    if (!input.hovered) {
+        return { input: input, lines: [] };
+    }
+    var stack = client.screen.getSlotUnderMouse().getItem();
     var TooltipContext = this.type('net.minecraft.world.item.Item$TooltipContext');
     var TooltipFlag = this.type('net.minecraft.world.item.TooltipFlag');
     var StyledConsumer = this.type('net.minecraft.network.chat.FormattedText$StyledContentConsumer');
     var Style = this.type('net.minecraft.network.chat.Style');
     var Optional = this.type('java.util.Optional');
-    var Screen = this.type('net.minecraft.client.gui.screens.Screen');
-    var flag = advanced ? TooltipFlag.ADVANCED : TooltipFlag.NORMAL;
-    var lines = stack.getTooltipLines(TooltipContext.of(client.level), client.player, flag);
+    var lines = stack.getTooltipLines(TooltipContext.of(client.level), client.player, TooltipFlag.NORMAL);
     var font = client.font;
     var result = [];
     for (var i = 0; i < lines.size(); i++) {
@@ -77,9 +99,7 @@ Probe.inspectHoveredSlotTooltip = function(slotIndex, advanced) {
         });
     }
     return {
-        hovered: true,
-        shiftObserved: Boolean(Screen.hasShiftDown()),
-        item: String(stack.getItem()),
+        input: input,
         hasTooltipImage: Boolean(stack.getTooltipImage().isPresent()),
         lines: result
     };
@@ -95,15 +115,5 @@ Probe.hoverContainerSlot = function(slotIndex) {
     var px = x * window.getScreenWidth() / window.getGuiScaledWidth();
     var py = y * window.getScreenHeight() / window.getGuiScaledHeight();
     this.movePointer(x, y);
-    client.getToasts().clear();
     return { slot: Number(slotIndex), x: x, y: y, px: px, py: py };
-};
-
-Probe.isContainerSlotHovered = function(slotIndex) {
-    var client = this.client();
-    var screen = client.screen;
-    if (screen === null) return false;
-    var target = screen.getMenu().getSlot(Number(slotIndex));
-    var hovered = screen.getSlotUnderMouse();
-    return hovered !== null && hovered === target;
 };

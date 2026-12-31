@@ -7,15 +7,21 @@ def view_distance(needs) -> int:
 
 
 def generator_settings(needs) -> str:
-    if not needs.wiki_desert:
+    if needs.normal_world:
         return ''
-    # 沙面延伸到布景以外，远景仍由同一高度的沙地填满。
-    desert = dict(biome='minecraft:desert', lakes=False, features=False, layers=[
-        dict(block='minecraft:bedrock', height=1),
-        dict(block='minecraft:sandstone', height=159),
-        dict(block='minecraft:sand', height=4),
-    ])
-    return f'generator-settings={json.dumps(desert, separators=(",", ":"))}\n'
+    if needs.wiki_desert:
+        # 沙面延伸到布景以外，远景仍由同一高度的沙地填满。
+        settings = dict(biome='minecraft:desert', lakes=False, features=False, layers=[
+            dict(block='minecraft:bedrock', height=1),
+            dict(block='minecraft:sandstone', height=159),
+            dict(block='minecraft:sand', height=4),
+        ])
+    else:
+        # 空对象会触发专服的层配置解码错误，显式使用原版默认平原。
+        settings = dict(biome='minecraft:plains', structure_overrides=['minecraft:strongholds', 'minecraft:villages'],
+                        layers=[dict(block='minecraft:bedrock', height=1), dict(block='minecraft:dirt', height=2),
+                                dict(block='minecraft:grass_block', height=1)])
+    return f'generator-settings={json.dumps(settings, separators=(",", ":"))}\n'
 
 
 def server_properties(needs, *, game_port: int) -> str:

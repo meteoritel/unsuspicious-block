@@ -60,7 +60,6 @@ Probe.lootFrequencyBoundary = function (x, y, z, floorBiome, truncatedBiome) {
     return null;
 };
 
-Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
-    return JSON.parse(String(this.lootCatalogBridge().frequencyInput(frequencyPlayer(), this.id(table),
-        JSON.stringify(assumptions), JSON.stringify(excluded), prepare)));
+Probe.lootFrequencyInput = function (table, prepare) {
+    return JSON.parse(String(this.lootCatalogBridge().frequencyInput(frequencyPlayer(), this.id(table), prepare)));
 };

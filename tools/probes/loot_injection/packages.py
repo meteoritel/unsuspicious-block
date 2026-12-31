@@ -43,8 +43,8 @@ def pack_files(source):
     return dict(sorted(paths.items()))
 
 
-def install_pack(source, target, *, ignore=None):
-    shutil.copytree(source, target, ignore=ignore)
+def install_pack(source, target):
+    shutil.copytree(source, target)
     for relative, template in table_templates(source).items():
         file = target / relative
         file.parent.mkdir(parents=True, exist_ok=True)

@@ -91,8 +91,7 @@ def main(argv):
                 opened, dict(quickMoves=clicks, goldCount=gold_count, contents=before['items'],
                              remaining=before['remaining'], inventoryId=after['inventoryId'], emptied=after['items']),
                 dict(quickMoves=1, goldCount=1, contents={EXPECTED_ITEM: 1}, remaining={EXPECTED_SIG: 1},
-                     inventoryId=before['inventoryId'], emptied={}),
-                observation=dict(before=before, after=after),
+                      inventoryId=before['inventoryId'], emptied={}),
             )
 
         with case.step(synced, label='核对库存来源日志和客户端解锁', frames=('lootr-journal',)):
@@ -117,17 +116,11 @@ def main(argv):
                     clientGoldUnlocked=client_journal['items'][EXPECTED_SIG]['unlocked'],
                 ),
                 dict(serverUnlocked=True, serverGoldCount=1, clientUnlocked=True, clientGoldUnlocked=True,
-                     acquisitions=[(before['generation'], {EXPECTED_SIG: 1})]),
-                observation=dict(server=server_journal, client=client_journal),
+                      acquisitions=[(before['generation'], {EXPECTED_SIG: 1})]),
             )
         case.verdict.complete()
         record['status'] = PASSED
-    except Exception as error:
+    except BaseException as error:
         failure = error
-        record['failure'] = str(error)
-        case.diagnostic_screenshot()
-    finally:
-        case.close_session()
-    record['artifactDir'] = str(runtime.directory)
     record['checks'] = list(case.verdict.results.values())
-    return ExecutionResult(record, 'gui').finish(failure)
+    return ExecutionResult(record, 'gui').finish_session(failure, case=case)

@@ -1,9 +1,8 @@
 """核对受控条件、按需试抽和真实开箱观测的同一份夹具。"""
 import json
 
-from loot_injection.observation import open_chest, open_table, read_selected, selected_entry
+from loot_injection.observation import open_chest, open_table, read_selected, selected_entry, sync_actor
 from loot_injection.observation_fixture import BURIAL, GUARDED, MARKER_ITEM, OPAQUE, OPAQUE_DRAWS, opaque_file
-from loot_injection.observation_relics import sync_actor
 from loot_injection.run import expression
 from probelib.cases import catalog_generation
 from probelib.execution import write_json
@@ -32,9 +31,10 @@ def full_page(case, table=BURIAL, *, search='Buried Treasure', after=None):
 
 def toggle_source(case, source, table, predicate):
     name = case.client.evaluate(expression('lootSourceName', source))
-    point = case.action('client', expression('relicsRevealRow', name, None))
+    point = case.action('client', expression('uiRevealRow', name, None))
     old = case.client.evaluate(expression('observationScenario', table))
-    case.action('client', expression('relicsPointClick', point))
+    case.action('client', expression('movePointer', point['x'], point['y']))
+    case.action('client', expression('uiClickAt', point['x'], point['y']))
     state = wait_for(lambda: case.client.evaluate(expression('observationScenario', table)),
                      lambda row: row and row['input'] != old['input']
                      and row['status'] in ('UNCOMPUTED', 'CACHED', 'PENDING'))
@@ -89,11 +89,9 @@ def log_evidence(case, label, *parts, since_offset=0):
 
 
 def sync_concrete(case, table):
-    sync_actor(case, table, environment='CONCRETE')
-    return case.expect('实际位置同步发布 CONCRETE 场景',
-                       lambda: case.client.evaluate('Probe.observationPage()'),
-                       lambda row: row and row['id'] == table and row['status'] == 'COMPLETE'
-                       and row['environment'] == 'CONCRETE', expected='CONCRETE')
+    page = sync_actor(case, table, environment='CONCRETE')
+    case.equal('实际位置同步发布 CONCRETE 场景', page['environment'], 'CONCRETE')
+    return page
 
 
 def config_cycle(case, record):
@@ -311,6 +309,19 @@ def check_search(case, table, item, name, *, expected):
                    any(node['key'] == f'table/{table}' and node['visible'] for node in layout['nodes']), expected)
 
 
+def capture_toast_baseline(case, name):
+    """先保留自然画面；下次取物或管理命令只观察新产生的物品通知。"""
+    def item_toasts():
+        return case.client.evaluate('Probe.lootItemUnlockToasts()')
+
+    entries = item_toasts()
+    frame = case.screenshot(name)
+    frame.update(toastState='natural', itemToastsBefore=entries)
+    if entries or item_toasts():
+        wait_for(item_toasts, lambda current: current == [], timeout=45)
+        case.screenshot(name + '-after-item-toasts')['toastState'] = 'item-toasts-expired'
+
+
 def verify_discovery_toast(case, item, name):
     expected = {'name': name, 'icon': item}
     return case.expect('真实取得的黑箱物品进入客户端物品通知',
@@ -338,7 +349,7 @@ def verify_unlock_closure(case, record, seed):
     journal_command(case, 'unlock tables')
     for table in (BURIAL, GUARDED):
         wait_reveal(case, table, unlocked=True, all_items=False, empty=True)
-    case.action('client', 'Probe.dismissNotifications()')
+    capture_toast_baseline(case, 'fixture-before-admin-unlock')
     journal_command(case, 'unlock items')
     for table in (BURIAL, GUARDED):
         wait_reveal(case, table, unlocked=True, all_items=True, empty=True)
@@ -389,7 +400,7 @@ def verify_unlock_closure(case, record, seed):
     full_page(case)
     assert_grid_reveal(case, group['key'], False)
     check_search(case, BURIAL, EMERALD, emerald['name'], expected=False)
-    case.action('client', 'Probe.dismissNotifications()')
+    capture_toast_baseline(case, 'fixture-before-discovery')
     build_scene(case, 'fillbiome -8 92 -8 7 108 7 minecraft:beach')
     record['closureChest'] = open_chest(case, BURIAL, seed=seed, capture=None)
     record['closureToast'] = verify_discovery_toast(case, EMERALD, emerald['name'])

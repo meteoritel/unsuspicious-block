@@ -128,14 +128,21 @@ def run(args):
         collect(runtime, spec, args, record)
         record['status'] = 'sampled'
         metric_values(record)
-    except Exception as error:
+    except BaseException as error:
         failure = error
-        record.update(status='error', error=str(error), failure=str(error))
+        record.update(status='error', error=str(error) or type(error).__name__)
+        if not isinstance(error, Exception):
+            raise
     finally:
-        record['cleanupErrors'].extend(runtime.close())
-
-    execution = ExecutionResult(record, 'benchmark', 'benchmark.json', summary=record['comparable'])
-    code = execution.finish(failure)
+        try:
+            runtime.close()
+        except BaseException as error:
+            failure = error
+            raise
+        finally:
+            record['cleanupErrors'].extend(runtime.cleanup_errors)
+            execution = ExecutionResult(record, 'benchmark', 'benchmark.json', summary=record['comparable'])
+            code = execution.finish(failure)
     print(directory / 'benchmark.json')
     if code and record.get('failure'):
         print(record['failure'], file=sys.stderr)

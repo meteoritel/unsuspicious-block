@@ -45,7 +45,7 @@ def capture_screen(case, name, size):
     path = case.runtime.directory / name
     case.record['phase'] = 'capture'
     frame = capture_frame(case, path)
-    case.record['screenshots'].append(dict(frame, relative=path.name))
+    case.record['screenshots'].append(dict(frame, relative=path.name, purpose='asset', actionId=case.last_action))
     case.equal('截图世界', frame['dimension'], OVERWORLD)
     case.equal('截图画幅', [frame['width'], frame['height']], size)
     return frame['screen'].rsplit('.', 1)[-1]

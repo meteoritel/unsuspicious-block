@@ -33,7 +33,7 @@ def prepare_compatibility(args, expected):
         raise ProbeError('条件验收需要 --fixture 和全新世界，重载由阶段驱动')
     if (args.mod or args.mods_dir or args.datapack or args.include_table or args.native_map or args.structure_facts
             or args.spark_seconds or args.spark_cold or args.record_draws or expected['phases'] != PHASES
-            or {'client', 'frequency', 'blackboxFixture', 'linkedModUi', 'configuration'} & expected.keys()):
+            or {'client', 'frequency', 'blackboxFixture', 'configuration'} & expected.keys()):
         raise ProbeError('条件验收只使用期望清单列出的有序阶段和隔离资源')
     for name in [*expected['include'], expected['overlay']]:
         if not re.fullmatch(r'[a-z0-9-]+', name):

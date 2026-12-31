@@ -1,6 +1,5 @@
 Probe.lootModifierBridge = function() { return this.type('com.meteorite.tools.probe.server.LootModifierProbe'); };
 Probe.archaeologyBridge = function() { return this.type('com.meteorite.tools.probe.server.ArchaeologyProbe'); };
-Probe.catBridge = function() { return this.type('com.meteorite.tools.probe.server.CatProbe'); };
 Probe.panningBridge = function() { return this.type('com.meteorite.tools.probe.server.PanningProbe'); };
 Probe.server = function() { return this.type('net.neoforged.neoforge.server.ServerLifecycleHooks').getCurrentServer(); };
 Probe.lootCatalogBridge = function() { return this.type('com.meteorite.tools.probe.server.LootCatalogProbe'); };
@@ -25,9 +24,7 @@ Probe.ready = function() {
 
 Probe.id = function(value) { return this.type('net.minecraft.resources.ResourceLocation').parse(value); };
 Probe.command = function(command) {
-    var server = this.server();
-    return Number(server.getCommands().performPrefixedCommand(
-        server.createCommandSourceStack().withSuppressedOutput(), command));
+    return this.archaeologyBridge().command(this.server(), command);
 };
 Probe.sceneChunks = function(chunks) {
     var level = this.server().overworld(), ChunkPos = this.type('net.minecraft.world.level.ChunkPos');
@@ -132,17 +129,10 @@ Probe.inventoryCount = function(itemId) {
     return total;
 };
 
-Probe.resetCat = function() {
-    this.player().getInventory().clearContent();
-    this.player().inventoryMenu.broadcastChanges();
-    this.command('execute as UsbProbe run usb cat reset');
-    return true;
-};
 Probe.cleanArena = function() {
     var player = this.player();
     player.releaseUsingItem();
-    player.getInventory().clearContent();
-    player.inventoryMenu.broadcastChanges();
+    this.archaeologyBridge().clearInventory(player);
     var drops = this.server().overworld().getEntitiesOfClass(this.type('net.minecraft.world.entity.item.ItemEntity'),
         new (this.type('net.minecraft.world.phys.AABB'))(-6,98,-6,6,107,6)).iterator();
     while (drops.hasNext()) drops.next().discard();

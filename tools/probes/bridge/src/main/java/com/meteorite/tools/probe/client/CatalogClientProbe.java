@@ -12,7 +12,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -160,17 +159,14 @@ public final class CatalogClientProbe {
         return state;
     }
 
-    /** 返回活动场景的状态、条件和提示，在目标表尚未显示时返回 JSON null。 */
+    /** 返回当前表的场景输入与玩家同步状态。 */
     public static String observationScenario(ResourceLocation id) {
         var session = JournalClientConnection.scenario();
         var ref = session.visibleInvocation();
         if (ref == null || !ref.address().tableId().equals(id)) return "null";
         var snapshot = session.snapshot(id);
         if (snapshot == null) return "null";
-        var notes = snapshot.notes();
-        return JSON.toJson(Map.of("notes", notes.stream().map(note -> note.getString()).toList(),
-                "noteKeys", notes.stream().map(note -> note.getContents() instanceof TranslatableContents translated
-                        ? translated.getKey() : note.getString()).toList(), "conditions", snapshot.choice().conditions(),
+        return JSON.toJson(Map.of("hasNotes", !snapshot.notes().isEmpty(),
                 "pending", snapshot.assistPending(), "environment", snapshot.choice().environment().toString(),
                 "status", snapshot.status().toString(), "input", snapshot.inputKey()));
     }

@@ -1,5 +1,6 @@
 """运行 NeoForge 回归、素材、专项巡检和性能探针。"""
 import argparse
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import sys
@@ -43,6 +44,7 @@ def run_case(spec, runtime, run_record):
     record = case_record(spec, session=runtime.directory.name, language=runtime.needs.language, phase='case')
     started = time.monotonic()
     probe = Case(runtime, record, spec.required)
+    run_record['cases'].append(record)
     token = active_case.set(record)
     try:
         spec.execute(probe)
@@ -54,16 +56,22 @@ def run_case(spec, runtime, run_record):
         record.update(status='fail', message=str(error))
     except Exception as error:
         record.update(status='error', message=str(error), traceback=traceback.format_exc())
+    except (KeyboardInterrupt, SystemExit) as error:
+        record.update(status='error', interrupted=True, message=type(error).__name__)
+        raise
     finally:
         record['checks'] = list(probe.verdict.results.values())
         try:
-            if record['status'] != 'pass':
+            if record['status'] != 'pass' and not record.get('interrupted'):
                 probe.diagnostic_screenshot()
-            checkpoint = dict(run_record, cases=[*run_record['cases'], record], phase='before-cleanup')
+            checkpoint = dict(run_record, phase='before-cleanup')
             _checkpoint(runtime.directory.parent, checkpoint, record)
         finally:
             try:
                 probe.cleanup()
+            except (KeyboardInterrupt, SystemExit) as error:
+                record.setdefault('cleanupErrors', []).append(f'用例清理中断: {type(error).__name__}')
+                raise
             finally:
                 active_case.reset(token)
         if errors := record.get('cleanupErrors'):
@@ -107,20 +115,25 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards,
             for name in names:
                 with runtime.metrics.measure('case.' + name):
                     result = run_case(CASES[name], runtime, record)
-                record['cases'].append(result)
                 _checkpoint(directory, record, result)
-                print(f'{name} [{needs.language}]: {result["status"]}', flush=True)
+                print(f'{name} [{needs.language}] 仅机械检查（尚未实机验收）: {result["status"]}', flush=True)
                 if result['status'] == 'error':
                     return
                 runtime.require_live_processes()
         finally:
-            with runtime.capture_logs(session, 'tailLogs'):
-                errors = runtime.close()
-            session['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
-            metrics.include(runtime.metrics)
-            record['cleanupErrors'].extend(f'{session_dir.name}: {message}' for message in errors)
-            session['manifest'] = f'{session_dir.name}/manifest.json' if runtime.manifest else None
-        if errors:
+            try:
+                with ExitStack() as logs:
+                    try:
+                        logs.enter_context(runtime.capture_logs(session, 'tailLogs'))
+                    finally:
+                        runtime.close()
+            finally:
+                session['cleanupErrors'] = runtime.cleanup_errors
+                record['cleanupErrors'].extend(f'{session_dir.name}: {message}' for message in runtime.cleanup_errors)
+                session['manifest'] = f'{session_dir.name}/manifest.json' if runtime.manifest else None
+                session['metrics'] = runtime.metrics.summary()
+                metrics.include(runtime.metrics)
+        if runtime.cleanup_errors:
             return
 
 
@@ -199,7 +212,8 @@ def main(argv=None):
     add_session_arguments(parser, include_heap=True)
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--list', action='store_true', help='列出用例、套件和启动需求')
-    selection.add_argument('--only', action='append', choices=CASES, help='精确选例，可重复，保留输入顺序')
+    selection.add_argument('--only', action='append', choices=CASES,
+                           help='精确选例，可重复；按首次出现去重，同组保序，跨组按启动键串行')
     selection.add_argument('--suite', choices=SUITES, help='按任务选跑；assets 为 Wiki 截图与配方素材')
     parser.add_argument('--language', choices=('en_us', 'zh_cn'), action='append',
                         help='素材客户端语言，可重复，每种语言使用独立会话')
@@ -260,7 +274,8 @@ def main(argv=None):
     if preview:
         print(json.dumps([session.describe() for session in plan], ensure_ascii=False, indent=2))
         return 0
-    record = dict(selection=source, selected=selected, sessions=[], cases=[], phase='validate', cleanupErrors=[])
+    record = dict(selection=source, selected=selected, unselected=[name for name in CASES if name not in selected],
+                  sessions=[], cases=[], phase='validate', cleanupErrors=[])
     exit_code = 0
     owns_directory = False
     metrics = Metrics()
@@ -286,10 +301,14 @@ def main(argv=None):
         record.update(error=str(error), traceback=traceback.format_exc())
         print(f'[{record["phase"]}] {error}', file=sys.stderr)
         exit_code = 2
+    except BaseException as error:
+        record.update(error=f'{type(error).__name__}: {error}'.rstrip(': '), traceback=traceback.format_exc(),
+                      interrupted=not isinstance(error, Exception))
+        raise
     finally:
         if owns_directory:
             for needs, name in planned_cases[len(record['cases']):]:
-                reason = record.get('error') or '前序工具错误，未执行'
+                reason = record.get('error') or ('前序清理失败，未执行' if record['cleanupErrors'] else '前序工具错误，未执行')
                 skipped = case_record(CASES[name], status='skipped', message=reason, reason=reason, executed=False)
                 if CASES[name].asset:
                     skipped['language'] = needs.language

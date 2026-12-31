@@ -58,24 +58,26 @@ def invocation(case, table, *, kind, root):
         return (snap and 'naturalEnvironment' in snap and snap['status'] not in SCENARIO_IN_FLIGHT
                 and snap['address']['kind'] == kind and snap['address']['root'] == root
                 and snap['address']['table'] == table)
-    return wait_for(lambda: scenario_snapshot(case, table), ready, timeout=45)
+    snapshot = wait_for(lambda: scenario_snapshot(case, table), ready, timeout=45)
+    return {field: snapshot[field] for field in ('address', 'environment', 'naturalEnvironment')}
 
 
-def open_and_take_chest(case, block_pos, player_pos, rotation=(0, 22), screenshot_name=None):
+def open_and_take_chest(case, block_pos, player_pos, rotation=(0, 22), screenshot_name=None, *, prepare_only=False):
     bx, by, bz = block_pos
     move_player(case, player_pos, rotation)
     case.action('server', 'Probe.lootUiGiveJournal()')
     case.action('client', 'Probe.closeScreen()')
-    wait_for(lambda: case.client.evaluate(f'Probe.lootUiBlockTarget({bx},{by},{bz})'), bool, timeout=20)
-    case.action('client', 'Probe.use()')
-    wait_for(lambda: case.client.evaluate('Probe.ready()'),
-             lambda r: r['screen'] is not None and 'ContainerScreen' in r['screen'], timeout=20)
-    stacks = case.client.evaluate('Probe.lootUiChestStacks()')
+    case.expect('客户端准星命中实箱', lambda: case.client.evaluate(f'Probe.lootUiBlockTarget({bx},{by},{bz})'),
+                bool, expected=True, timeout=20)
+    case.action('client', 'Probe.use()', path='client-key')
+    wait_for(lambda: case.client.evaluate('Probe.screenName()'),
+             lambda name: name and name.endswith('ContainerScreen'), timeout=20)
+    stacks = None if prepare_only else case.client.evaluate('Probe.lootUiChestStacks()')
     if screenshot_name:
         case.screenshot(screenshot_name)
-    taken = case.action('client', 'Probe.lootUiQuickTakeOpenChest()')
+    case.action('client', 'Probe.lootUiQuickTakeOpenChest()')
     case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
-    return stacks, taken
+    return stacks
 
 
 def active_control(layout, names):

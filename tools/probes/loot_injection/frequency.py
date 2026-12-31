@@ -27,7 +27,7 @@ def draw_counts(control, table, origin, actor, targets, seed):
             raise AssertionError(f'开奖数量不符 {table}: {len(draws)}/{len(batch)}')
         for draw in draws:
             for name, items in targets.items():
-                hits[name] += any(item in items or item.partition(':')[0] + ':*' in items for item in draw)
+                hits[name] += any(item in items for item in draw)
     return hits
 
 
@@ -48,15 +48,17 @@ def compare(name, expected, actual_hits):
         raise AssertionError(f'{name} 的 99% 差值区间超出容差，发布 {predicted:.4f}，实测 {actual:.4f}，半宽 {margin:.4f}')
 
 
-def measure(case, table, assumptions, record, excluded=()):
-    record['request'] = case.action('server', expression('lootFrequencyInput', table, assumptions, excluded, True))
+def measure(case, table, record):
+    request = case.action('server', expression('lootFrequencyInput', table, True))
     record['requestAction'] = case.last_action
-    outcome = record['request'].get('outcome')
+    outcome = request.get('outcome')
     if outcome not in (None, 'QUEUED', 'CACHE_HIT'):
         raise AssertionError(f'{table} 场景请求失败: {outcome}')
-    record['measured'] = wait_for(
-        lambda: case.server.evaluate(expression('lootFrequencyInput', table, assumptions, excluded, False)), bool, timeout=100)
-    return record['measured']
+    if outcome is not None:
+        request = wait_for(lambda: case.server.evaluate(expression('lootFrequencyInput', table, False)),
+                           bool, timeout=100)
+    record['measured'] = request
+    return request
 
 
 def observe(case, table, spec, record):
@@ -101,8 +103,7 @@ def observe(case, table, spec, record):
         if any(absent.values()) or any(hits[key] == 0 for key in no_actor):
             raise AssertionError(f'{table} 的角色阳性与缺席对照不成立，见 result.json')
 
-    assumptions = spec.get('assumptions', {})
-    measured = measure(case, table, assumptions, record)
+    measured = measure(case, table, record)
     for section, expectation in (('items', 'itemKinds'), ('groups', 'groupKinds')):
         for name, kind in spec.get(expectation, {}).items():
             if measured[section][name]['kind'] != kind:
@@ -111,18 +112,6 @@ def observe(case, table, spec, record):
         section = 'groups' if target.startswith('@') else 'items'
         name = target.removeprefix('@')
         compare(target, measured[section][name], count)
-    if excluded := spec.get('excludedSources'):
-        scope = record['excluded'] = {}
-        filtered = measure(case, table, assumptions, scope, excluded)
-        for source in excluded:
-            members = [item for item in targets if item.startswith(source + ':')]
-            checks = [filtered['groups'][source]] if source in filtered['groups'] else [
-                filtered['items'][item] for item in members if item in filtered['items']]
-            if not checks or any(value['kind'] not in ('Exact', 'Excluded') or value['value'] > 0 for value in checks):
-                raise AssertionError(f'停用 {source} 后该来源应从计算中排除，实际 {checks}')
-        scope['actualHits'] = draw_counts(control, table, position['origin'], True, targets, spec['seed'])
-        if scope['actualHits'] != hits:
-            raise AssertionError(f'{table} 切换笔记计算口径后改变了实际掉落')
     return measured['input']
 
 
@@ -142,10 +131,9 @@ def verify_reload(case, table, spec, record):
             case.commands(*commands)
         generation = catalog_generation(control)
         rebuild_tables(runtime, control, 'reload', {table: {}}, generation)
-        assumptions = spec.get('assumptions', {})
         row = {'variant': variant['name']}
         measurements.append(row)
-        measured = measure(case, table, assumptions, row)
+        measured = measure(case, table, row)
         selected = {name: targets[name] for name in variant.get('compare', [])}
         hits = draw_counts(control, table, record['position']['origin'], True, selected, spec['seed'])
         row['actualHits'] = hits

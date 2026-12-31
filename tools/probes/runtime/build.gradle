@@ -50,6 +50,14 @@ tasks.register('prepareProbeRuntime') {
                 include legacyClasspath, logConfig
                 into output
             }
+            // ModDev 会把独立运行工程的空源集也加入 Java 参数文件；运行时只加载发布 JAR。
+            def localOutputs = sourceSets.main.output.files.collect { it.absolutePath.replace('\\', '\\\\') }
+            def classpath = new File(output, arguments[0])
+            def classpathLines = classpath.readLines('UTF-8').collect { line ->
+                line.split(File.pathSeparator).findAll { it !in localOutputs }.join(File.pathSeparator)
+            }
+            classpath.setText(classpathLines.join('\n') + '\n', 'UTF-8')
+
             def vmArgs = new File(output, arguments[1])
             def properties = ['-DlegacyClassPath.file=': legacyClasspath, '-Dlog4j2.configurationFile=': logConfig]
             def lines = vmArgs.readLines('UTF-8').collect { line ->

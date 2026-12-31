@@ -6,7 +6,9 @@
 
 ## 启动
 
-先按[探针使用指南](../../../docs/guides/probes.md)核对当轮授权。`--plan` 静态展开输入，输出 JSON，不连接环境、创建会话或启动游戏。未指定 `--scenario` 或 `--expect` 时预览全部具名场景。重复指定同名场景在预览和执行前都会被拒绝。
+先确认[当轮授权](../../../docs/guides/probes.md#1-探针硬规范)。未经当轮明确许可，严禁撰写新探针。预览和执行也须分别获得授权。
+
+`--plan` 只展开输入并输出 JSON。省略 `--scenario` 和 `--expect` 可查看全部具名场景。预览和执行都拒绝重复的场景名。
 
 ```powershell
 python tools/probes/run.py loot-injection --plan --scenario semantic-matrix
@@ -19,10 +21,10 @@ python tools/probes/run.py loot-injection --plan --fixture --expect tools/probes
 
 `--scenario` 使用文件中的 `launch` 装配夹具、数据包、收录规则、默认语言和重建选项。`--expect` 读取观察期望，启动材料使用显式参数。预览中的 `requiredMods` 列出需要自行提供的模组，`missingInputs` 提示缺少的参数。模组清单需自行核对版本与依赖。`evolution-ui` 需要用 `--probability-cache` 指定同输入的热缓存。
 
-实机执行前按[环境准备](../../../docs/guides/probes.md#2-环境准备与快速校验)配置本地依赖。以下命令启动双端核对联合概率与 UI。
+实机执行前按[环境准备](../../../docs/guides/probes.md#2-环境准备与快速校验)配置本地依赖。以下示例在同一存档依次核对两个场景。
 
 ```powershell
-python tools/probes/run.py loot-injection --background --scenario joint-input
+python tools/probes/run.py loot-injection --background --scenario joint-input --scenario random-paths
 ```
 
 会话的 `plan.json` 保存源断言摘要、夹具模式、启动包与阶段变化。`inputOrder` 表示输入顺序。模板底表在复制到隔离世界时展开，`pli` 仅补充目录包中缺失的调用入口。`manifest.json` 的 `scenarioInputs` 记录部署文件和配置摘要。普通场景从 `result.json` 的 `snapshot.packs` 和 `activeOrder` 查看实际激活包和 GLM 顺序，兼容专项按阶段记录。分页观测校验目录代次、修订、哈希和启用包，基准日志按代次和表索引。
@@ -35,11 +37,13 @@ python tools/probes/run.py loot-injection --background --scenario joint-input
 
 ### 批次与子场景复核
 
-多个不同 `--scenario` 在同一批次串行运行，共享只读启动材料、桥接和夹具，每项独占进程、世界、模组副本、缓存及结果目录。用 `--run-dir` 指定新目录。`fabric-nodes`、`hosts`、`relics-unified`、`observation` 和 `observation-mods` 通过 `loot-injection <子命令>` 独立运行。
+[场景规划](scenarios.py)的 `plan_worlds` 按输入顺序分组，只合并相邻、启动条件相同且表域互斥的普通场景。重启、重载、独立配置、指定存档或缓存、外部模组及独占采样分别隔离。首项 ID 是组名，`plan.json` 记录组成员与分组原因。`--run-dir` 指定新的批次目录。`hosts`、`observation` 和 `observation-mods` 通过 `loot-injection <子命令>` 独立运行。
 
-[批次运行器](run.py)从初始化起原子更新 `batch.json`。索引记录执行状态、首发判定、清理与发布错误及相对链接，动作、检查和原件来自各场景的 `result.json`。子项退出码为 `2`、执行异常或中断时停止，保留当前项的错误，后续项标为 `skipped` 并保留原因。JUnit 对明确跳过的场景写入 `<skipped>`，对未生成完整终态的场景写入 `<error>`。
+同组共用进程和存档。每项先读解锁基线，再布景、观察并复位；复位失败、进程异常或中断时立即停机。组结束后回收进程，逐项发布 `result.json` 和报告，再更新 [批次索引](run.py)。关闭中断影响整组，子项退出码为 `2` 或发生中断时停止调度。`batch.json` 保留首因、清理错误和未执行项的跳过原因。中断在发布后传播。
 
-从批次根[离线复核](../../../docs/guides/probes.md#4-离线复核与写回)，按场景名进入子目录查原件。缺失、发布失败或与索引不符的子记录列为缺口。`review.childReviews` 列出经校验的子场景 `rejected` 和 `inconclusive` 分项，参与批次判断。批次写回只更新本级判断，保留子记录。
+每项在自己的目录保存计划、原图和观察结果。组内后续项保留同组日志、RPC 与崩溃材料的副本，按 `scenarioLogs` 和步骤区间定位本项。检查的 `actualSection` 指向本项主记录的实测节。
+
+从批次根[离线复核](../../../docs/guides/probes.md#4-离线复核与写回)，逐项对照实际输入、独立预期、实测和原图。缺失、发布失败或与索引不符的子记录列为缺口。批次写回只更新本级判断，子项的拒绝与未决结论参与批次判断。补验只指定未通过或未覆盖的场景。
 
 ### 调用与观测
 
@@ -51,7 +55,7 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 
 `observation-mods` 使用 `--better-archeology` 和多个 `--mod` 指定本地真实模组 JAR。它打开 Better Archeology 宝箱，对照原始剑表、羊角与 Artifacts 生效的废墟规则。宝箱的宿主声明与开箱布景写入隔离世界，模组原始战利品表直接由游戏加载。
 
-加入 `--relics` 和 Relics 的运行依赖时，同一宝箱用于核对 Curios 装备、Greed 指标和原生抽取。`--restore-scenes` 通过笔记提交埋藏宝藏及远古城的场景，在同一次世界重启中验证恢复。
+`--restore-scenes` 通过笔记提交埋藏宝藏及远古城的场景，在同一次世界重启中验证恢复。
 
 两个命令各产生一份 `result.json`、真实客户端 PNG 和服务端日志。`observation` 还生成 `observation-*-server.json`，按首次计算、重载和重启记录诊断。
 
@@ -74,8 +78,6 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 指定 `--structure-facts minecraft:desert_pyramid` 可在全新普通世界定位真实结构，核对已加载部件的命中与缺席，并用隔离引用验证缺失起始区块时的返回值和加载状态。
 
 `python tools/probes/run.py loot-injection hosts --lootr $lootrJar` 启动双端，右键打开 Lootr 箱子并快捷取物。对照取前签名余量、取后空库存、同一玩家的库存身份和服务端背包新增金锭，再按来源日志核对实得与笔记解锁。容器和笔记分别留帧。
-
-`python tools/probes/run.py loot-injection relics-unified --background --artifact build/probes/artifact.json --language zh_cn --mod <relics/curios/octolib/architectury>` 在隔离双端会话聚焦验收村庄制图师箱真实开箱解锁、互斥群系单选与伪造输入拒收、跨维度硬约束置灰禁用、关闭模组与取消玩家触发退场，以及非常规群系 `/fillbiome` 同步回退。
 
 ## 性能
 

@@ -11,7 +11,7 @@ from .autojs import ProbeError
 from .cases import Case
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from .fixtures import FILE_SCAN, FILE_SCAN_ENTRY, JOURNAL_CATALOG, JOURNAL_SCAN, PACK, fixture_files, write_graph_fixtures
-from .journal_scenes import CATALOG_FIXTURE, SCAN_TABLE, prepare_table_selection, scan_and_take
+from .journal_scenes import CATALOG_FIXTURE, SCAN_TABLE, ensure_scanned_table, prepare_table_selection
 from .runtime import digest
 from .verdicts import wait_for
 
@@ -78,7 +78,7 @@ def rebuild(case):
 
 
 def journal_simulation(case):
-    scan_and_take(case)
+    ensure_scanned_table(case)
     query = catalog_query(case)
     log = case.runtime.directory / 'server/logs/latest.log'
 
@@ -128,7 +128,7 @@ def milestone(started, query, accept):
 
 
 def journal_visible(case):
-    scan_and_take(case)
+    ensure_scanned_table(case)
     query = catalog_query(case)
     client = lambda: case.client.evaluate(f'Probe.catalogView({json.dumps(SCAN_TABLE)})')
     click = (f'(function(){{var view=Probe.catalogView({json.dumps(SCAN_TABLE)});'
