@@ -2,11 +2,13 @@ package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,6 +47,22 @@ public record SyncReaderScanResultPayload(boolean highlightResults,
     @Override
     public @NotNull Type<SyncReaderScanResultPayload> type() {
         return TYPE;
+    }
+
+    /** 仅更新接收玩家当前扫描批次中的一个空目标，不重置批次寿命。 */
+    public record Emptied(ResourceLocation dimension, BlockPos pos) implements CustomPacketPayload {
+        public static final Type<Emptied> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "reader_scan_emptied"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Emptied> STREAM_CODEC = StreamCodec.composite(
+                ResourceLocation.STREAM_CODEC, Emptied::dimension,
+                BlockPos.STREAM_CODEC, Emptied::pos,
+                Emptied::new
+        );
+
+        @Override
+        public @NotNull Type<Emptied> type() {
+            return TYPE;
+        }
     }
 
     private static void encode(RegistryFriendlyByteBuf buf, SyncReaderScanResultPayload payload) {
@@ -142,6 +160,13 @@ public record SyncReaderScanResultPayload(boolean highlightResults,
         public ScanEntry {
             displayName = displayName.copy();
             crafterName = crafterName == null ? "" : crafterName;
+        }
+
+        /** 首次扫描和内容变化共用同一套空物品与展示名规则。 */
+        public ScanEntry(BlockPos pos, ItemStack stack, boolean alreadyScanned, boolean sealedByPlayer, String crafterName) {
+            this(pos, stack.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(stack.getItem()),
+                    stack.getCount(), stack.isEmpty() ? Component.empty() : stack.getHoverName(),
+                    alreadyScanned, sealedByPlayer, crafterName);
         }
 
         // 空物品使用 null id 表示

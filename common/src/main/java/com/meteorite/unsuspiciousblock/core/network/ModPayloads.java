@@ -63,7 +63,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  */
 public final class ModPayloads {
     /** 公共下行声明和请求格式使用的网络协议版本。 */
-    public static final String PROTOCOL_VERSION = "4.69";
+    public static final String PROTOCOL_VERSION = "4.70";
 
     private ModPayloads() {
     }
@@ -145,6 +145,8 @@ public final class ModPayloads {
             new S2C<>(SyncCatFavorPayload.TYPE, SyncCatFavorPayload.STREAM_CODEC);
     public static final S2C<SyncReaderScanResultPayload> SYNC_READER_SCAN_RESULT =
             new S2C<>(SyncReaderScanResultPayload.TYPE, SyncReaderScanResultPayload.STREAM_CODEC);
+    public static final S2C<SyncReaderScanResultPayload.Emptied> READER_SCAN_EMPTIED =
+            new S2C<>(SyncReaderScanResultPayload.Emptied.TYPE, SyncReaderScanResultPayload.Emptied.STREAM_CODEC);
     public static final S2C<SyncEnchantmentRevealListPayload> SYNC_ENCHANTMENT_REVEAL_LIST =
             new S2C<>(SyncEnchantmentRevealListPayload.TYPE, SyncEnchantmentRevealListPayload.STREAM_CODEC);
     public static final S2C<SyncAnvilCostsPayload> SYNC_ANVIL_COSTS =
@@ -176,6 +178,7 @@ public final class ModPayloads {
             JOURNAL_LOG_EDIT_RESULT,
             SYNC_CAT_FAVOR,
             SYNC_READER_SCAN_RESULT,
+            READER_SCAN_EMPTIED,
             SYNC_ENCHANTMENT_REVEAL_LIST,
             SYNC_ANVIL_COSTS,
             NOTIFY_TABLE_COMPLETION_REWARD,

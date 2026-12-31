@@ -15,9 +15,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -465,11 +463,6 @@ public class SuspiciousReaderItem extends Item {
 
     private SyncReaderScanResultPayload.ScanEntry createScanEntry(BlockPos pos, ScanResult result,
                                                                   boolean alreadyScanned) {
-        ItemStack lootItem = result.lootItem();
-        ResourceLocation itemId = lootItem.isEmpty()
-                ? null
-                : BuiltInRegistries.ITEM.getKey(lootItem.getItem());
-        Component displayName = lootItem.isEmpty() ? Component.empty() : lootItem.getHoverName();
         String crafterName = "";
         if (result.crafter() != null) {
             crafterName = result.crafter().name().isBlank()
@@ -477,8 +470,7 @@ public class SuspiciousReaderItem extends Item {
                     : result.crafter().name();
         }
         return new SyncReaderScanResultPayload.ScanEntry(
-                pos, itemId, lootItem.getCount(), displayName, alreadyScanned,
-                result.sealedByPlayer(), crafterName);
+                pos, result.lootItem(), alreadyScanned, result.sealedByPlayer(), crafterName);
     }
 
     private void logScanResult(BlockPos pos, ScanResult result) {

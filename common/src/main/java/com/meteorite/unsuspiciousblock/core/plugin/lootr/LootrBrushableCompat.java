@@ -6,7 +6,10 @@ import com.meteorite.unsuspiciousblock.core.blockentity.BrushableLootDropHelper;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableLootDropHelper.BrushStroke;
 import com.meteorite.unsuspiciousblock.core.blockentity.SuspiciousBlockTargets.ExternalAdapter;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.InventoryLootTracking;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload;
 import com.meteorite.unsuspiciousblock.core.plugin.lootr.LootrTrackingSavedData.BrushableScanRecord;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -83,7 +86,7 @@ public final class LootrBrushableCompat implements ExternalAdapter {
         ItemStack item = valid.inventory().removeItemNoUpdate(LOOT_SLOT);
         UUID infoUuid = provider.getInfoUUID();
         if (item.isEmpty()) {
-            data.clearBrushableScan(infoUuid, player.getUUID());
+            finishExtraction(data, infoUuid, player, blockEntity.getBlockPos());
             return Extraction.EMPTY;
         }
 
@@ -93,7 +96,7 @@ public final class LootrBrushableCompat implements ExternalAdapter {
                 valid.tracking().acquireBrushLoot(player, LOOT_SLOT, original, delivered.getCount());
             }
             markOpened(provider, player);
-            data.clearBrushableScan(infoUuid, player.getUUID());
+            finishExtraction(data, infoUuid, player, blockEntity.getBlockPos());
         });
     }
 
@@ -151,7 +154,17 @@ public final class LootrBrushableCompat implements ExternalAdapter {
                     ? spawnedMain.getCount() : 0;
             tracking.acquireBrushLoot(player, LOOT_SLOT, original, mainCount + extraSameItemCount);
         }
+        finishExtraction(data, infoUuid, player, provider.asBlockEntity().getBlockPos());
+    }
+
+    private static void finishExtraction(LootrTrackingSavedData data, UUID infoUuid, ServerPlayer player, BlockPos pos) {
+        if (data.scanRecord(infoUuid, player.getUUID()) == null) {
+            return;
+        }
         data.clearBrushableScan(infoUuid, player.getUUID());
+        // Lootr 的方块实体只同步刷拭动画，取空的是这名玩家的库存。
+        Services.NETWORK.sendToPlayer(player, new SyncReaderScanResultPayload.Emptied(
+                player.level().dimension().location(), pos));
     }
 
     private static @Nullable ILootrBlockEntity asLootrBrushable(BlockEntity blockEntity) {

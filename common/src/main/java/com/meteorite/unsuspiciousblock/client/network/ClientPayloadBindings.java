@@ -30,6 +30,7 @@ public final class ClientPayloadBindings {
             bind(ModPayloads.JOURNAL_LOG_EDIT_RESULT, JournalClientConnection::receiveEditResult),
             bind(ModPayloads.SYNC_CAT_FAVOR, HandOfCatClientState::receive),
             bind(ModPayloads.SYNC_READER_SCAN_RESULT, ReaderScanHudState::receive),
+            bind(ModPayloads.READER_SCAN_EMPTIED, ReaderScanHudState::receiveEmptied),
             bind(ModPayloads.SYNC_ENCHANTMENT_REVEAL_LIST, EnchantmentRevealClientState::receive),
             bind(ModPayloads.SYNC_ANVIL_COSTS, AnvilBreakdownCalculator::receiveCosts),
             bind(ModPayloads.NOTIFY_TABLE_COMPLETION_REWARD, ArchaeologyJournalClientState::receiveTableCompletionReward),

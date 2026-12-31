@@ -1,8 +1,9 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
+import com.meteorite.unsuspiciousblock.client.keybind.ModKeyBindings;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
 import com.meteorite.unsuspiciousblock.core.blockentity.SuspiciousBlockTargets;
-import com.meteorite.unsuspiciousblock.client.keybind.ModKeyBindings;
+import com.meteorite.unsuspiciousblock.core.blockentity.UnsuspiciousBlockEntity;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload.ScanEntry;
@@ -20,9 +21,11 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 整批扫描结果、地下目标选择和世界描边共用的客户端状态。 */
 public final class ReaderScanHudState {
@@ -38,6 +41,7 @@ public final class ReaderScanHudState {
     // 仅客户端 Render 线程读写（tick 与渲染同线程），无需 volatile。
     private static boolean hudEnabled = true;
     private static ClientLevel scanLevel;
+    private static final Set<BlockPos> pendingEmptyPositions = new HashSet<>();
     private static Target candidate;
     private static long candidateSince;
 
@@ -54,14 +58,21 @@ public final class ReaderScanHudState {
         long time = now();
         List<Target> targets = new ArrayList<>();
         for (ScanEntry entry : payload.results()) {
-            ItemStack icon = entry.isEmpty() ? ItemStack.EMPTY : new ItemStack(BuiltInRegistries.ITEM.get(entry.itemId()));
-            targets.add(new Target(entry.pos(), entry, icon));
+            targets.add(new Target(entry));
         }
         for (BlockPos pos : payload.lootContainers()) targets.add(new Target(pos, null, ItemStack.EMPTY));
         scanLevel = Minecraft.getInstance().level;
+        pendingEmptyPositions.clear();
         current = makeSnapshot(targets, payload.highlightResults(), time, time + DISPLAY_MS);
         focused = null;
         candidate = null;
+    }
+
+    /** 与同一 tick 的方块更新合并处理；后到的整批扫描覆盖旧通知。 */
+    public static void receiveEmptied(SyncReaderScanResultPayload.Emptied payload) {
+        if (scanLevel != null && scanLevel.dimension().location().equals(payload.dimension())) {
+            pendingEmptyPositions.add(payload.pos());
+        }
     }
 
     // 只在结果变化时分组并缓存图标，不在每个渲染帧重复分配。
@@ -99,15 +110,32 @@ public final class ReaderScanHudState {
             clearResults();
             return;
         }
-        // 仅访问已加载区块，移除挖走或卸载的目标，不请求加载新区块。
         List<Target> valid = new ArrayList<>();
+        boolean changed = false;
         for (Target target : snapshot.blocks()) {
-            if (isValid(mc, target)) valid.add(target);
+            Target updated = refreshBlock(mc, target);
+            if (updated != target) {
+                changed = true;
+                if (focused == target) {
+                    focused = updated;
+                }
+                if (candidate == target) {
+                    candidate = updated;
+                }
+            }
+            if (updated != null) {
+                valid.add(updated);
+            }
         }
+        pendingEmptyPositions.clear();
         for (Target target : snapshot.containers()) {
-            if (isValid(mc, target)) valid.add(target);
+            if (loadedEntity(mc, target.pos()) != null) {
+                valid.add(target);
+            } else {
+                changed = true;
+            }
         }
-        if (valid.size() != snapshot.blocks().size() + snapshot.containers().size()) {
+        if (changed) {
             snapshot = makeSnapshot(valid, snapshot.range(), snapshot.born(), snapshot.expires());
             current = snapshot;
         }
@@ -138,17 +166,35 @@ public final class ReaderScanHudState {
         }
     }
 
-    private static boolean isValid(Minecraft mc, Target target) {
-        if (mc.level == null || !mc.level.hasChunk(SectionPos.blockToSectionCoord(target.pos().getX()),
-                SectionPos.blockToSectionCoord(target.pos().getZ()))) return false;
-        BlockEntity entity = mc.level.getBlockEntity(target.pos());
-        if (target.entry() == null) return entity != null;
-        if (!SuspiciousBlockTargets.isSuspicious(entity)) return false;
-        if (entity instanceof BrushableBlockEntityScanState scanState) {
-            // 取空战利品或授权转移后服务端会清除扫描授权，客户端同步后据此移除旧目标。
-            return mc.player != null && scanState.unsuspiciousblock$isScanner(mc.player.getUUID());
+    private static @Nullable BlockEntity loadedEntity(Minecraft mc, BlockPos pos) {
+        if (mc.level == null || !mc.level.hasChunk(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getZ()))) {
+            return null;
         }
-        return true;
+        return mc.level.getBlockEntity(pos);
+    }
+
+    private static @Nullable Target refreshBlock(Minecraft mc, Target target) {
+        BlockEntity entity = loadedEntity(mc, target.pos());
+        if (SuspiciousBlockTargets.isExternal(entity)) {
+            return pendingEmptyPositions.contains(target.pos()) ? target.withItem(ItemStack.EMPTY) : target;
+        }
+        if (!(entity instanceof BrushableBlockEntityScanState state) || mc.player == null) {
+            return null;
+        }
+        if (state.unsuspiciousblock$isScanned() && !state.unsuspiciousblock$isScanner(mc.player.getUUID())) {
+            return null;
+        }
+        // 封存内容不随方块实体同步，取出时方块本身会被移除。
+        if (entity instanceof UnsuspiciousBlockEntity) {
+            return target.entry().sealedByPlayer() ? target : null;
+        }
+        // 考古铲取出原版方块的物品时也会清除授权，空态仍属于本批扫描。
+        ItemStack item = state.unsuspiciousblock$getItem();
+        if (!state.unsuspiciousblock$isScanned() && !item.isEmpty()) {
+            return null;
+        }
+        return target.withItem(item);
     }
 
     // 仅对已扫描方块做射线检测，穿过表层沙子，沿视线取最近目标。
@@ -195,6 +241,7 @@ public final class ReaderScanHudState {
 
     private static void clearResults() {
         current = EMPTY;
+        pendingEmptyPositions.clear();
         focused = null;
         candidate = null;
         scanLevel = null;
@@ -224,6 +271,18 @@ public final class ReaderScanHudState {
 
     /** 可疑方块持有解析结果，容器只持有位置，不推测其内容。 */
     public record Target(BlockPos pos, ScanEntry entry, ItemStack icon) {
+        private Target(ScanEntry entry) {
+            this(entry.pos(), entry, entry.itemId() == null
+                    ? ItemStack.EMPTY : new ItemStack(BuiltInRegistries.ITEM.get(entry.itemId())));
+        }
+
+        private Target withItem(ItemStack item) {
+            if (icon.getItem() == item.getItem() && entry.count() == item.getCount()) {
+                return this;
+            }
+            return new Target(new ScanEntry(pos, item, entry.alreadyScanned(),
+                    entry.sealedByPlayer(), entry.crafterName()));
+        }
     }
 
     /** 一类展示物品及其总数量。 */
