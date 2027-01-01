@@ -8,7 +8,6 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.Minecraft;
@@ -53,26 +52,6 @@ public final class CatalogClientProbe {
         return JSON.toJson(result);
     }
 
-    /** 读取 JEI 快捷查询所用的直属候选、解锁匹配及索引完成分母。 */
-    public static String indexItemLookup(ResourceLocation itemId) {
-        var tables = new LinkedHashMap<String, Object>();
-        for (var table : ArchaeologyJournalClientState.catalogTables().keySet()) {
-            var matches = ArchaeologyJournalClientState.directItems(table).stream()
-                    .filter(item -> itemId.equals(item.itemId())).toList();
-            if (matches.isEmpty()) continue;
-            boolean unlocked = ArchaeologyJournalClientState.canReadTableDetail(table);
-            var progress = ArchaeologyJournalClientState.projectProgress(table);
-            var completion = ArchaeologyJournalClientState.completionSignatures(table);
-            tables.put(table.toString(), Map.of("unlocked", unlocked, "matchingSignatures", matches.size(),
-                    "unlockedMatchingSignatures", unlocked ? matches.stream()
-                            .filter(item -> progress.isItemUnlocked(item.signature())).count() : 0,
-                    "completionEligible", completion.size(), "completionDiscovered", unlocked ? completion.stream()
-                            .filter(progress::isItemUnlocked).count() : 0));
-        }
-        return JSON.toJson(Map.of("item", itemId.toString(), "searchable",
-                ArchaeologyJournalClientState.hasItemSearchResult(itemId), "tables", tables));
-    }
-
     /** 读取当前表的详情及测量状态，避免为压力表构造完整展示 JSON。 */
     public static String tableDetailState(ResourceLocation id) {
         var session = JournalClientConnection.scenario();
@@ -109,30 +88,12 @@ public final class CatalogClientProbe {
         JournalClientConnection.scenario().resetControls(id);
     }
 
-    /** 为钓鱼夹具选择淘泥附魔并发起正常场景请求。 */
-    public static String requestMudProbability(ResourceLocation id) {
-        var session = JournalClientConnection.scenario();
-        var levels = Map.of(ResourceLocation.fromNamespaceAndPath("unsuspiciousblock", "mud_dredging"), 1);
-        session.select(id, List.of(), new ScenarioParams(0, ResourceLocation.withDefaultNamespace("fishing_rod"), levels));
-        session.request(id, true);
-        return simulationState(id);
-    }
-
     /** 返回当前输入的状态和计算结果，等待调用描述时返回 JSON null。 */
     public static String simulationState(ResourceLocation id) {
-        return JSON.toJson(simulation(JournalClientConnection.scenario(), id, null));
-    }
-
-    /** 返回钓鱼场景的结果范围及指定子表概率。 */
-    public static String mudProbability(ResourceLocation id, ResourceLocation child) {
-        return JSON.toJson(simulation(JournalClientConnection.scenario(), id, child));
-    }
-
-    private static @Nullable Map<String, Object> simulation(ScenarioSession session, ResourceLocation id,
-                                                            @Nullable ResourceLocation child) {
+        var session = JournalClientConnection.scenario();
         var descriptor = session.descriptor(id);
         var input = resolvedInput(session, id);
-        if (descriptor == null || input == null) return null;
+        if (descriptor == null || input == null) return "null";
         var key = input.key();
         var result = session.result(id, key);
         var calculation = session.calculation(id, key);
@@ -147,28 +108,11 @@ public final class CatalogClientProbe {
         state.put("name", detail == null ? null : detail.displayName().getString());
         Map<String, Object> items = new LinkedHashMap<>();
         if (result != null) {
-            result.identities().forEach((item, probability) -> items.put(item.toString(), child == null
-                    ? rangeWithKind(probability) : new double[]{probability.lowerBound(), probability.upperBound()}));
-            if (child != null && result.children().containsKey(child)) {
-                var probability = result.children().get(child).probability();
-                state.put("child", new double[]{probability.lowerBound(), probability.upperBound()});
-            }
+            result.identities().forEach((item, probability) -> items.put(item.toString(), rangeWithKind(probability)));
         }
         state.put("items", items);
         state.put("revision", session.projectionRevision());
-        return state;
-    }
-
-    /** 返回当前表的场景输入与玩家同步状态。 */
-    public static String observationScenario(ResourceLocation id) {
-        var session = JournalClientConnection.scenario();
-        var ref = session.visibleInvocation();
-        if (ref == null || !ref.address().tableId().equals(id)) return "null";
-        var snapshot = session.snapshot(id);
-        if (snapshot == null) return "null";
-        return JSON.toJson(Map.of("hasNotes", !snapshot.notes().isEmpty(),
-                "pending", snapshot.assistPending(), "environment", snapshot.choice().environment().toString(),
-                "status", snapshot.status().toString(), "input", snapshot.inputKey()));
+        return JSON.toJson(state);
     }
 
     /** 返回已同步的索引、按需详情状态与场景展示，索引中没有该表时返回 JSON null。 */

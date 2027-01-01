@@ -9,20 +9,15 @@ from .verdicts import wait_for
 
 def capture_frame(case, path, *, timeout=45):
     client = case.client
-    with case.runtime.metrics.measure('client.screenshot'):
-        case.action('client', f'Probe.capture({json.dumps(str(path))})')
-        result = wait_for(lambda: client.evaluate('Probe.captureResult()'), lambda value: value is not None, timeout)
-        verify_png(path, result)
+    case.action('client', f'Probe.capture({json.dumps(str(path))})')
+    result = wait_for(lambda: client.evaluate('Probe.captureResult()'), lambda value: value is not None, timeout)
+    verify_png(path, result)
     return dict(result, source='ui-kit')
 
 
-def capture_f2(directory, path, *, timeout=180, press=None):
+def capture_f2(directory, path, *, press, timeout):
     previous = set(directory.glob('*.png'))
-    if press is None:
-        print('请在游戏窗口按 F2 截取当前画面。', flush=True)
-        receipt = {}
-    else:
-        receipt = press()
+    receipt = press()
 
     def read_new_png():
         new = set(directory.glob('*.png')) - previous
@@ -51,43 +46,58 @@ def verify_png(path, result):
 
 
 def png_dimensions(path):
-    data = path.read_bytes()
-    if data[:8] != b'\x89PNG\r\n\x1a\n':
-        raise ProbeError(f'PNG 签名无效: {path}')
-    offset, compressed, dimensions, channels, ended = 8, bytearray(), None, 0, False
-    while offset < len(data):
-        if len(data) - offset < 12:
-            raise ProbeError(f'PNG 数据截断: {path}')
-        length = struct.unpack_from('>I', data, offset)[0]
-        if offset + length + 12 > len(data):
-            raise ProbeError(f'PNG 块截断: {path}')
-        kind = data[offset + 4:offset + 8]
-        content = data[offset + 8:offset + 8 + length]
-        crc = struct.unpack_from('>I', data, offset + 8 + length)[0]
-        if zlib.crc32(kind + content) != crc:
-            raise ProbeError(f'PNG CRC 错误: {path}')
-        if kind == b'IHDR':
-            if length != 13:
-                raise ProbeError(f'PNG IHDR 无效: {path}')
-            dimensions = list(struct.unpack_from('>II', content))
-            depth, color, compression, filtering, interlace = content[8:]
-            if depth != 8 or color not in (2, 6) or (compression, filtering, interlace) != (0, 0, 0):
-                raise ProbeError(f'截图需为非交错 RGB/RGBA PNG: {path}')
-            channels = 3 if color == 2 else 4
-        if kind == b'IDAT':
-            compressed.extend(content)
-        offset += length + 12
-        if kind == b'IEND':
-            ended = True
-            break
-    if dimensions is None or min(dimensions) <= 0 or not ended:
-        raise ProbeError(f'PNG 像素无效: {path}')
-    try:
-        pixels = zlib.decompress(compressed)
-    except zlib.error as error:
-        raise ProbeError(f'PNG 像素压缩无效: {path}') from error
-    stride = dimensions[0] * channels + 1
-    if len(pixels) != dimensions[1] * stride or any(pixels[row * stride] > 4 for row in range(dimensions[1])):
-        raise ProbeError(f'PNG 像素行无效: {path}')
-    return dimensions
+    decoder = zlib.decompressobj()
+    block_size = 64 * 1024
+    decoded = 0
+    stride = 0
 
+    with path.open('rb') as stream:
+        def read_exact(size):
+            block = stream.read(size)
+            if len(block) != size:
+                raise ProbeError(f'PNG 块截断: {path}')
+            return block
+
+        if read_exact(8) != b'\x89PNG\r\n\x1a\n':
+            raise ProbeError(f'PNG 签名无效: {path}')
+        while True:
+            length, kind = struct.unpack('>I4s', read_exact(8))
+            crc = zlib.crc32(kind)
+            if kind == b'IHDR':
+                if length != 13:
+                    raise ProbeError(f'PNG IHDR 无效: {path}')
+                header = read_exact(length)
+                width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', header)
+                if depth != 8 or color not in (2, 6) or (compression, filtering, interlace) != (0, 0, 0):
+                    raise ProbeError(f'截图需为非交错 RGB/RGBA PNG: {path}')
+                stride = width * (3 if color == 2 else 4) + 1
+                crc = zlib.crc32(header, crc)
+                length = 0
+
+            while length:
+                block = read_exact(min(length, block_size))
+                length -= len(block)
+                crc = zlib.crc32(block, crc)
+                if kind != b'IDAT':
+                    continue
+                if not stride:
+                    raise ProbeError(f'PNG IHDR 无效: {path}')
+                while block:
+                    try:
+                        pixels = decoder.decompress(block, block_size)
+                    except zlib.error as error:
+                        raise ProbeError(f'PNG 像素压缩无效: {path}') from error
+                    # 行首过滤器可能横跨多个压缩块，按已解压的绝对偏移定位。
+                    if any(code > 4 for code in pixels[-decoded % stride::stride]):
+                        raise ProbeError(f'PNG 像素行无效: {path}')
+                    decoded += len(pixels)
+                    block = decoder.unconsumed_tail
+
+            if crc != struct.unpack('>I', read_exact(4))[0]:
+                raise ProbeError(f'PNG CRC 错误: {path}')
+            if kind == b'IEND':
+                break
+
+    if not stride or not width or not height or not decoder.eof or decoded != height * stride:
+        raise ProbeError(f'PNG 像素无效: {path}')
+    return [width, height]

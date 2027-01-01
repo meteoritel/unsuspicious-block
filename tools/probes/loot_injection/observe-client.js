@@ -51,35 +51,7 @@ Probe.lootVisibleGrid = function () {
     return null;
 };
 
-Probe.lootCellTooltip = function (key) {
-    var page = this.lootUiReadGridPageBatch(false);
-    if (page === null) return null;
-    var slot = page.slots.find(function (cell) { return cell.key === key; });
-    return slot ? this.lootUiMeasureTooltipAt(slot.x, slot.y) : null;
-};
-
-Probe.lootHasItemSearchResult = function (item) {
-    return this.journalBridge().hasItemSearchResult(this.id(item));
-};
-
-Probe.lootItemUnlockToasts = function () {
-    return JSON.parse(String(this.journalBridge().itemUnlockToasts(this.client())));
-};
-
-Probe.lootChatMessages = function () {
-    return JSON.parse(String(this.journalBridge().chatMessages(this.client())));
-};
-
 Probe.lootJournalCommand = function (subcommand) {
     this.client().player.connection.sendCommand('usb journal ' + subcommand);
     return true;
-};
-
-Probe.lootCommandMessage = function (key, args) {
-    var component = this.type('net.minecraft.network.chat.Component');
-    return String((args.length === 0 ? component.translatable(key) : component.translatable(key, args[0])).getString());
-};
-
-Probe.lootIntroItems = function () {
-    return JSON.parse(String(this.type('com.meteorite.tools.probe.client.JournalUiProbe').introItems(this.client())));
 };

@@ -1,5 +1,4 @@
 """统一探针结果、失败分类、原子落盘与进程退出码。"""
-from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import math
@@ -29,19 +28,40 @@ def sanitize_json(value: Any) -> Any:
             return 'Infinity' if value > 0 else '-Infinity'
         return value
     if isinstance(value, dict):
-        return {str(key): sanitize_json(item) for key, item in value.items()}
+        normalized = value
+        for key, item in value.items():
+            clean = sanitize_json(item)
+            if clean is item and isinstance(key, str):
+                continue
+            if normalized is value:
+                normalized = value.copy()
+            if not isinstance(key, str):
+                del normalized[key]
+            normalized[str(key)] = clean
+        return normalized
     if isinstance(value, (list, tuple)):
-        return [sanitize_json(item) for item in value]
+        normalized = value
+        for index, item in enumerate(value):
+            clean = sanitize_json(item)
+            if clean is not item:
+                if normalized is value:
+                    normalized = list(value)
+                normalized[index] = clean
+        return normalized
     return value
 
 
 def write_json(path: Path, value: Any) -> None:
     """使用同目录临时文件原子替换写入 JSON，避免中途失败留下半成品。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(sanitize_json(value), ensure_ascii=False, indent=2, allow_nan=False) + '\n'
     temporary = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
-    temporary.write_text(payload, encoding='utf-8', newline='\n')
-    os.replace(temporary, path)
+    try:
+        with temporary.open('w', encoding='utf-8', newline='\n') as stream:
+            json.dump(sanitize_json(value), stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write('\n')
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _outcome(record: dict, status: str, failure_class: str | None, failure: str, cleanup: list[str],
@@ -61,8 +81,7 @@ def _outcome(record: dict, status: str, failure_class: str | None, failure: str,
         record['failure'] = failure
 
 
-def _publish(directory: Path, filename: str, record: dict, title: str, summary: dict | None,
-             markdown: Callable[[dict], str] | None = None) -> int:
+def _publish(directory: Path, filename: str, record: dict, title: str, summary: dict | None) -> int:
     """进程退出后冻结机器结果和日志；只有此处可写 JUnit。"""
     record.setdefault('runId', directory.name)
     record['acceptable'] = False
@@ -109,8 +128,6 @@ def _publish(directory: Path, filename: str, record: dict, title: str, summary: 
         run.record['review'] = review_state(run, publishing=True)
         record.update(run.record)
         write_json(primary, record)
-        if markdown is not None:
-            primary.with_suffix('.md').write_text(markdown(record), encoding='utf-8', newline='\n')
         render_html(run, record['review'], pending_junit=True)
     except BaseException as error:
         publication_failed(error)
@@ -195,7 +212,6 @@ class ExecutionResult:
     surface: str
     primary_file: str = 'result.json'
     summary: dict | None = None
-    markdown: Callable[[dict], str] | None = None
 
     def finish_session(self, error: BaseException | None, *, case) -> int:
         """独占会话先停机、发布，再传播最早的中断；普通失败仍按退出码返回。"""
@@ -225,8 +241,6 @@ class ExecutionResult:
     def finish(self, error: BaseException | None) -> int:
         record = self.record
         record['surface'] = self.surface
-        if 'elapsedMs' in (record.get('metrics') or {}):
-            record['duration'] = round(record['metrics']['elapsedMs'] / 1000, 3)
         if error is not None:
             status = FAILED if isinstance(error, AssertionError) else ERROR
             category = 'assertion' if status == FAILED else 'tool'
@@ -248,4 +262,4 @@ class ExecutionResult:
             status, category, message = ERROR, 'tool', '专项未生成完整终态'
         publication_errors = [record['reportError']] if 'reportError' in record else []
         _outcome(record, status, category, message, record.get('cleanupErrors', []), publication_errors)
-        return _publish(Path(record['artifactDir']), self.primary_file, record, record['name'], self.summary, self.markdown)
+        return _publish(Path(record['artifactDir']), self.primary_file, record, record['name'], self.summary)

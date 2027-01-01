@@ -12,7 +12,7 @@ import zipfile
 from toolslib.repo import repo_root
 from .autojs import ProbeError
 from .benchmarks import BENCHMARKS, collect
-from .environment import add_session_arguments, open_session
+from .environment import add_session_arguments, open_session, validate_mod_jar
 from .execution import ExecutionResult, write_json
 from .preparation import gradle
 
@@ -115,7 +115,9 @@ def run(args):
         if artifact is None:
             gradle(root, ['build', 'writeProbeArtifact'], directory / 'build.log')
             artifact = root / 'build/probes/artifact.json'
-        runtime.prepare(artifact)
+        spark = runtime.config['sparkJar'].strip() if args.profile == 'true' else ''
+        spark_jar = validate_mod_jar(Path(spark), 'spark') if spark else None
+        runtime.prepare(artifact, extra_mods=(spark_jar,) if spark_jar else ())
         if spec.stage:
             spec.stage(runtime)
         manifest = runtime.manifest
@@ -123,9 +125,9 @@ def run(args):
         record['comparable'].update(fixtures=manifest['fixtures'], minecraft=manifest['launch']['minecraft'],
                                     neoforge=manifest['launch']['neoforge'],
                                     dependencies=[entry['sha256'] for entry in
-                                                  manifest['dependencies'][1:] + manifest['profilingDependencies']])
+                                                  manifest['dependencies'][1:] + manifest['extraMods']])
         runtime.start('server')
-        collect(runtime, spec, args, record)
+        collect(runtime, spec, args, record, spark_jar)
         record['status'] = 'sampled'
         metric_values(record)
     except BaseException as error:

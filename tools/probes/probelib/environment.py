@@ -146,10 +146,8 @@ def load_environment(
             if not isinstance(config.get(key), str):
                 raise ProbeError(f'配置项 {key} 须为字符串')
 
-    spark = config.get('sparkJar')
-    if not isinstance(spark, str):
+    if not isinstance(config['sparkJar'], str):
         raise ProbeError('配置项 sparkJar 须为字符串')
-    config['sparkJar'] = str(validate_mod_jar(Path(spark), 'spark')) if spark.strip() else ''
 
     if require_eula and config['acceptEula'] is not True:
         raise ProbeError('首次运行需接受 Minecraft EULA，并在本地配置显式设置 acceptEula=true')
@@ -177,7 +175,6 @@ def runtime_gradle_args(
     neoforge_version: str,
     launch_dir: Path,
     *,
-    recipe_cards: bool = False,
     offline: bool = False,
 ) -> list[str]:
     """构建独立运行时准备工程的 Gradle 参数。"""
@@ -187,8 +184,6 @@ def runtime_gradle_args(
         f'-Pprobe_neoforge_version={neoforge_version}',
         f'-Pprobe_launch_dir={launch_dir}',
     ]
-    if recipe_cards:
-        args.append('-Pinclude_recipe_cards=true')
     if offline:
         args.append('--offline')
     args.append('prepareProbeRuntime')
@@ -219,7 +214,6 @@ def bridge_gradle_args(
 def fixture_gradle_args(
     fixture_dir: Path,
     neoforge_version: str,
-    host_jar: Path,
     build_dir: Path,
     *,
     offline: bool = False,
@@ -228,7 +222,6 @@ def fixture_gradle_args(
     """构建战利品注入夹具工程的 Gradle 参数。"""
     args = [
         '-p', str(fixture_dir),
-        f'-Pprobe_host_jar={host_jar}',
         f'-Pprobe_neoforge_version={neoforge_version}',
         f'-Pprobe_build_dir={build_dir}',
         'jar',

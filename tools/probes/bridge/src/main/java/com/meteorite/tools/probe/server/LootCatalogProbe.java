@@ -15,8 +15,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool.Builder;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
@@ -45,7 +43,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeSet;
 
 /** 在服务端主线程采集目录和战利品的诊断数据。 */
@@ -54,41 +51,8 @@ public final class LootCatalogProbe {
 
     private LootCatalogProbe() {}
 
-    /** 以玩家身份解析控制台专用命令，检查权限门槛，不发起导出。 */
-    public static boolean canExport(ServerPlayer player) {
-        var dispatcher = player.serverLevel().getServer().getCommands().getDispatcher();
-        var parse = dispatcher.parse("usb journal catalog conditions report", player.createCommandSourceStack().withPermission(4));
-        return !parse.getReader().canRead() && parse.getContext().getCommand() != null;
-    }
-
-    /** 专服主线程只读统计指定表已登记的运行期见证签名数，不触发存储的读取、淘汰或失效。 */
-    public static String observationDraws(MinecraftServer server, ResourceLocation table) throws ReflectiveOperationException {
-        var field = LootRuntimeObservationStore.class.getDeclaredField("entries");
-        field.setAccessible(true);
-        var entries = (Map<?, ?>) field.get(LootRuntimeObservationStore.get(server));
-        int observed = 0;
-        for (var entry : entries.entrySet()) {
-            if (!(entry.getKey() instanceof List<?> route) || route.isEmpty() || !table.equals(route.getLast())) {
-                continue;
-            }
-            var signatures = entry.getValue().getClass().getDeclaredMethod("signatures");
-            signatures.setAccessible(true);
-            observed += ((Set<?>) signatures.invoke(entry.getValue())).size();
-        }
-        return JSON.toJson(Map.of("observed", observed));
-    }
-
-    /** 恢复代用相同地址及覆盖代票据提交场景，返回正式入口的受理决定。 */
-    public static String staleRequest(ServerPlayer player, ResourceLocation id, String generation) {
-        var context = requireInvocation(player, id);
-        var old = LootInvocationRef.forGeneration(Long.parseLong(generation), context.ref().address());
-        var input = context.constraints().baselineInput();
-        return ArchaeologyJournalServerCatalog.requestSimulation(player, old, input.enabledConditions(),
-                input.disabledMods(), input.params(), input.environment(), new SimulationTicket(2, old)).outcome().name();
-    }
-
-    /** 专服主线程只读检查发布版本、包序与夹具玩家状态。未解锁的表保留 false。 */
-    public static String compatibilityState(ServerPlayer player, List<ResourceLocation> ids) {
+    /** 分页读回按同代目录和包序核对；同档场景另需核对玩家解锁进度。 */
+    public static String catalogState(ServerPlayer player, List<ResourceLocation> ids) {
         var identity = ArchaeologyJournalServerCatalog.readSnapshot().identity();
         var unlocked = new LinkedHashMap<String, Boolean>();
         for (var id : ids) unlocked.put(id.toString(), unlocked(player, id));
@@ -96,8 +60,7 @@ public final class LootCatalogProbe {
         return JSON.toJson(Map.of("generation", Long.toString(identity.generation()),
                 "revision", Long.toString(identity.revision()), "hash", String.valueOf(identity.hash()),
                 "packs", server.getPackRepository().getSelectedIds(), "unlocked", unlocked,
-                "busy", simulationBusy(), "ready", ArchaeologyJournalServerCatalog.canExecute(server),
-                "health", player.getHealth(), "hand", player.getMainHandItem().toString()));
+                "busy", simulationBusy(), "ready", ArchaeologyJournalServerCatalog.canExecute(server)));
     }
 
     /** 读取当前冻结索引的身份及同代目录成员，详情摘要由客户端提交的索引提供。 */

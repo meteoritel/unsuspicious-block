@@ -28,19 +28,6 @@ class Finding:
         return asdict(self)
 
 
-@dataclass(frozen=True)
-class Artifact:
-    """用例附属产物，报告统一按此结构渲染链接。"""
-
-    kind: str
-    label: str
-    path: str
-    meta: dict = field(default_factory=dict)
-
-    def as_dict(self) -> dict:
-        return asdict(self)
-
-
 def read_object(path: Path) -> dict:
     record = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(record, dict):
@@ -121,28 +108,20 @@ def _case_view(directory: Path, case: dict, links: tuple[str, ...] = ()) -> dict
         if not all(isinstance(raw[key], str) for key in ('id', 'label', 'purpose')):
             raise ValueError('步骤缺少标识、标签或用途')
         step = dict(raw, actions=raw.get('actions', []), checks=raw.get('checks', []))
-        for field in ('notifications', 'rpc', 'logs'):
+        for field in ('rpc', 'logs'):
             step[field] = locations(raw.get(field, ()))
         for field in ('frames', 'requiredFrames'):
             step[field] = [resolve(path) for path in raw.get(field, ())]
         steps.append(step)
 
-    samples = {}
-    for locale in case.get('locales', ()):
-        for sample in locale['samples']:
-            samples[sample['sampleId']] = {key: sample[key] for key in ('lines', 'hasTooltipImage')}
-    checks = _observations(case, 'checks', resolve)
-    for check in checks:
-        if check['id'] in samples:
-            check['sample'] = samples[check['id']]
     view = dict(
         case, session=session, links=links, status=case.get('status', 'unpublished'),
         message=case.get('message') or case.get('failure') or case.get('reason', ''),
         actions=actions, steps=steps, screenshots=shots,
         scenarioLogs=locations(case.get('scenarioLogs', ())),
-        checks=checks, assertions=_observations(case, 'assertions', resolve),
+        checks=_observations(case, 'checks', resolve),
+        assertions=_observations(case, 'assertions', resolve),
         findings=[dict(item, case=name) for item in case.get('findings', ())],
-        artifacts=[dict(item, path=resolve(item['path'])) for item in case.get('artifacts', ())],
     )
     for step in steps:
         refs = step['observations'] = []
@@ -187,15 +166,13 @@ def log_files(logs: dict) -> set[str]:
 
 def _validate_log_paths(directory: Path, logs: dict) -> None:
     """发布后目录内的路径仍可能被替换，离线重开时也要限制原文与报告链接。"""
-    rpc = logs['rpc']
     files = log_files(logs)
     for copy, original in logs.get('copies', {}).items():
         if original not in files:
-            raise ValueError(f'副本缺少进程原件: {copy} → {original}')
+            raise ValueError(f'同档证据缺少进程原件: {copy} → {original}')
     files.update(logs.get('copies', ()))
-    for group in (logs['ticksBehind'], rpc['errors'], rpc['slowCalls']):
-        files.update(row['file'] for row in group)
-    for group in (logs['unknownIssues'], logs['expectedFixtureWarnings'], logs['knownEnvNoise']):
+    files.update(row['file'] for row in logs['rpc']['errors'])
+    for group in (logs['unknownIssues'], logs['expectedFixtureWarnings']):
         for cluster in group:
             files.update(row['file'] for row in (cluster['first'], cluster['last'], *cluster['locations']))
     for path in files:
@@ -289,7 +266,7 @@ class RunEvidence:
         registered = {shot['relative'] for shot in self.screenshots}
         if len(registered) != len(self.screenshots):
             self.gaps.append('同一原图被重复登记')
-        patterns = ('*.png', 'screenshots/**/*.png', 'client*/screenshots/*.png', 'recipe-cards/*.png')
+        patterns = ('*.png', 'screenshots/**/*.png', 'client*/screenshots/*.png')
         for base in (self.directory, *self.bases):
             for pattern in patterns:
                 for path in sorted(base.glob(pattern)):
@@ -363,10 +340,9 @@ class RunEvidence:
         info = dict(name=name, manifest=manifest, build=build, worldGroup=session.get('worldGroup', name),
                     worldReason=session.get('worldReason') or session.get('ownWorldReason'),
                     cleanupErrors=session.get('cleanupErrors', metadata.get('cleanupErrors', [])),
-                    tailLogs=locations(session.get('tailLogs', ())),
-                    sessionNotifications=locations(metadata.get('sessionNotifications', ())))
+                    tailLogs=locations(session.get('tailLogs', ())))
         if 'worldGroup' in session:
-            # PID 可复用，进程日志文件名含启动时间；副本沿用同一份进程清单。
+            # PID 可复用，进程日志文件名含启动时间；同档场景沿用同一份进程清单。
             self._processes = tuple((proc['side'], proc['pid'], proc['log']) for proc in processes if proc['pid'])
             members = session['worldMembers']
             if session['name'] not in members or members[0] != session['worldGroup']:
@@ -395,13 +371,12 @@ class RunEvidence:
         owner = self._process_owners.setdefault(child._processes, name) if child._processes else name
         if owner != session['worldGroup']:
             self.gaps.append(f'{name}: 同档组与实际进程归属 {owner} 不符')
-        for key in ('tailLogs', 'sessionNotifications'):
-            rows = session[key] if owner == name else ()
-            projected[key] = [dict(row, file=evidence_path(self.directory, name, row['file'])) for row in rows]
+        tail = session['tailLogs'] if owner == name else ()
+        projected['tailLogs'] = [dict(row, file=evidence_path(self.directory, name, row['file'])) for row in tail]
         if owner != name:
             projected['copyOf'] = owner
             if log_files(child.logs) != log_files(self.children[owner].logs):
-                self.gaps.append(f'{name}: 同档进程日志、RPC、崩溃报告或线程栈副本不完整')
+                self.gaps.append(f'{name}: 同档进程日志、RPC、崩溃报告或线程栈不完整')
         return projected
 
     def _scenario(self, item: dict) -> dict:

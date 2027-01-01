@@ -8,6 +8,7 @@ import java.util.Map;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerData;
 import me.lucko.spark.proto.SparkSamplerProtos.StackTraceNode;
 
+/** 从本地性能基准样本提取线程热点。 */
 class SparkProfileSummary {
     private static final int PATH_DEPTH = 8;
     private static final int LIMIT = 20;

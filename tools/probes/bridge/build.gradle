@@ -11,7 +11,6 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 repositories {
     mavenCentral()
-    maven { url = 'https://maven.blamejared.com' }
 }
 neoForge { version = probeNeoForge.get() }
 
@@ -37,7 +36,6 @@ def extractKit = tasks.register('extractProbeUiKit') {
 dependencies {
     compileOnly files(hostJar)
     compileOnly files(nestedKit).builtBy(extractKit)
-    compileOnly "mezz.jei:jei-${host.minecraft_version}-neoforge-api:${host.jei_version}"
 }
 
 tasks.named('processResources') {

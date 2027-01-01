@@ -1,10 +1,8 @@
 """核对 NeoForge 战利品规则、真实抽取和考古笔记概率。"""
 import argparse
-from importlib import import_module
 import json
 from pathlib import Path
 import re
-import shutil
 import sys
 
 from loot_injection.catalog_readback import BaselineLog, collect_pages, expression
@@ -168,13 +166,12 @@ def update_configuration(runtime, control, changes, baseline):
 
 
 def rebuild_tables(runtime, control, command, tables, previous):
-    with runtime.metrics.measure('catalog.' + ('reload' if command == 'reload' else 'rebuild')):
-        runtime.console.command(command)
-        generation = wait_for(lambda: catalog_generation(control), lambda value: value > previous, timeout=150)
-        if command == 'reload':
-            runtime.reinstall(('server',))
-        control.evaluate(expression('lootInjectionUnlock', list(tables)))
-        return observe(control, tables, generation=generation)
+    runtime.console.command(command)
+    generation = wait_for(lambda: catalog_generation(control), lambda value: value > previous, timeout=150)
+    if command == 'reload':
+        runtime.reinstall(('server',))
+    control.evaluate(expression('lootInjectionUnlock', list(tables)))
+    return observe(control, tables, generation=generation)
 
 
 def discover_client_tables(case, expected):
@@ -237,28 +234,47 @@ def observe_client(case, scenario):
 
 
 def reveal_removal(case, table, item):
-    from loot_injection.blackbox_fixture import (
-        assert_grid_reveal, capture_toast_baseline, find_grid_cell, journal_command, wait_reveal,
-    )
+    def grid_slot(matches):
+        def grid():
+            return case.client.evaluate('Probe.lootVisibleGrid()')
+
+        state = wait_for(grid, lambda page: page and page['slots'])
+        while state['page'] > 0:
+            previous = state['page'] - 1
+            case.action('client', expression('lootUiTurnGridPage', 1))
+            state = wait_for(grid, lambda page: page and page['page'] == previous)
+        while True:
+            for slot in state['slots']:
+                if matches(slot['key']):
+                    return slot
+            following = state['page'] + 1
+            if following == state['pageCount']:
+                raise AssertionError(f'活动网格中没有目标格位 {item}，最后一页为 {state}')
+            case.action('client', expression('lootUiTurnGridPage', -1))
+            state = wait_for(grid, lambda page: page and page['page'] == following)
 
     def badges():
         return [row['key'] for row in case.stable_layout()['nodes']
                 if row['visible'] and row['key'].startswith('removal:')]
 
-    key = find_grid_cell(case, lambda slot: f'|{item}|' in slot['key'])['key']
-    assert_grid_reveal(case, key, False)
+    hidden = grid_slot(lambda slot_key: f'|{item}|' in slot_key)
+    key = hidden['key']
+    case.equal('实际格位的可见性和概率遮罩', (hidden['unlocked'], hidden['renderedProbability']), (False, None))
     case.equal('隐藏条目不暴露移除来源', badges(), [])
-    capture_toast_baseline(case, 'removal-hidden')
+    case.screenshot('removal-hidden')
     case.commands('op UsbProbe')
-    journal_command(case, 'unlock items ' + table)
-    wait_reveal(case, table, unlocked=True, all_items=True)
+    case.action('client', expression('lootJournalCommand', 'unlock items ' + table))
+    case.expect(f'{table} 实际收到表进度', lambda: case.client.evaluate(expression('journal', table)),
+                lambda state: state['unlocked'] and state['allItemsUnlocked'],
+                expected={'unlocked': True, 'allItemsUnlocked': True})
     case.stable_layout()
-    slot = assert_grid_reveal(case, key, True)
+    slot = grid_slot(lambda slot_key: slot_key == key)
+    case.equal('实际格位已解锁', slot['unlocked'], True)
     case.equal('确认移除显示精确零', slot['renderedProbability'], '0%')
     badge = 'removal:' + key.removeprefix('item:')
     case.equal('已解锁时显示唯一可操作移除标记', badges(), [badge])
     case.hover(badge)
-    capture_toast_baseline(case, 'removal-source')
+    case.screenshot('removal-source')
     case.click(badge)
     case.equal('来源定位后退出物品网格', badges(), [])
     case.screenshot('removal-panel')
@@ -348,50 +364,6 @@ def observe_client_tables(case, expected, result, frequency_specs):
         frequency[table] = {}
         observe_frequency(case, table, frequency_specs[table], frequency[table])
 
-
-def profile(runtime, control, tables, seconds):
-    runtime.console.command('forceload add 0 0',
-                            'summon minecraft:armor_stand 0 100 0 {NoGravity:1b,UUID:[I;1,2,3,4]}')
-    before = wait_for(lambda: control.evaluate(expression('lootInjectionTicks')),
-                      lambda state: state['entity'] is not None)
-    directory = runtime.directory / 'server/config/spark'
-    existing = set(directory.glob('*.sparkprofile'))
-    runtime.console.command(f'spark profiler start --timeout {seconds} --save-to-file')
-    runtime.console.wait(lambda line, _: 'profiler is now running' in line.lower() or None,
-                         timeout=20, description='启动 spark profiler')
-    old = max(row['generation'] for row in tables.values())
-    rebuild_tables(runtime, control, 'usb journal catalog rebuild', tables, old)
-    saved = wait_for(lambda: set(directory.glob('*.sparkprofile')) - existing, bool, timeout=seconds + 30)
-    after = control.evaluate(expression('lootInjectionTicks'))
-    runtime.console.command('spark tps')
-    spark_log = []
-    def summary(line, _):
-        if '[spark-worker-pool-' in line and (spark_log or 'TPS from last' in line):
-            spark_log.append(line.split(']: ', 1)[-1])
-            if len(spark_log) == 5:
-                return spark_log
-        return None
-    tps = runtime.console.wait(summary, timeout=20, description='取得 spark TPS 和 MSPT')
-    if after['entity'] is None or after['entity'] <= before['entity'] or after['server'] <= before['server']:
-        raise AssertionError(f'重建过程中服务端或探针实体停滞: {before} -> {after}')
-    server_log = runtime.console.log.read_text(encoding='utf-8', errors='replace')
-    behind = re.findall(r'Running (\d+)ms or (\d+) ticks behind', server_log)
-    return dict(before=before, after=after, tps=tps,
-                behind=[{'ms': int(ms), 'ticks': int(ticks)} for ms, ticks in behind],
-                files=[path.relative_to(runtime.directory).as_posix() for path in sorted(saved)])
-
-
-def save_cold_profile(runtime):
-    existing = set((runtime.directory / 'server/config/spark').glob('*.sparkprofile'))
-    runtime.console.command('spark profiler stop --save-to-file')
-    runtime.console.wait(lambda line, _: line if 'Data has been written to:' in line else None,
-                         timeout=35, description='保存 spark 的启动采样')
-    saved = set((runtime.directory / 'server/config/spark').glob('*.sparkprofile')) - existing
-    if len(saved) != 1:
-        raise ProbeError(f'预期取得一个启动采样文件，实际取得 {len(saved)} 个')
-    return saved.pop().relative_to(runtime.directory).as_posix()
-
-
 def locate_structure(runtime, structure):
     runtime.console.command(f'execute positioned 0 64 0 run locate structure {structure}')
     location = runtime.console.wait(
@@ -456,8 +428,7 @@ def session(args, needs, kind, **options):
 
 
 def parse(argv):
-    parser = argparse.ArgumentParser(prog='run.py loot-injection', description=__doc__,
-                                     epilog='钓鱼与 Lootr 宿主专项：run.py loot-injection hosts --help')
+    parser = argparse.ArgumentParser(prog='run.py loot-injection', description=__doc__)
     add_session_arguments(parser, include_heap=True)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--expect', type=Path)
@@ -475,14 +446,10 @@ def parse(argv):
     parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
     parser.add_argument('--rebuild-tables', action='store_true', help='观察数据包重载与手动重建后的目录')
     parser.add_argument('--installed-server', type=Path)
-    parser.add_argument('--spark-seconds', type=int)
-    parser.add_argument('--spark-cold', action='store_true')
     parser.add_argument('--native-map', type=Path)
     parser.add_argument('--structure-facts', help='对指定结构验证已加载地点事实')
     parser.add_argument('--language')
     args = parser.parse_args(argv)
-    if args.spark_seconds is not None and args.spark_seconds <= 0:
-        parser.error('--spark-seconds 须大于零')
     if args.heap_gib is not None and args.heap_gib <= 0:
         parser.error('--heap-gib 须大于零')
     if args.mods_dir is not None and not args.mods_dir.is_dir():
@@ -501,20 +468,10 @@ def parse(argv):
     return args
 
 
-SESSION_COMMANDS = {
-    'observation': 'observation',
-    'observation-mods': 'observation_mods',
-    'hosts': 'hosts',
-}
-
-
-def session_command(name):
-    return import_module(f'loot_injection.{SESSION_COMMANDS[name]}')
-
-
 def main(argv):
-    if argv and argv[0] in SESSION_COMMANDS:
-        return session_command(argv[0]).main(argv[1:])
+    if argv and argv[0] == 'observation':
+        from loot_injection import observation
+        return observation.main(argv[1:])
     args = parse(argv)
     try:
         validate_scenario_names(args.scenario)
@@ -584,24 +541,9 @@ def run_batch(args, groups, entries):
 
 
 def _observe_scenario(runtime, scenario, result, recovery):
-    server = runtime.directory / 'server'
-    expected = scenario.expected
-    if 'phases' in expected:
-        from loot_injection.compatibility import verify_compatibility
-        verify_compatibility(runtime, server, expected, result, scenario.plan['phasePackages'][0]['enable'])
-        return
-
     case = Case(runtime, result)
     try:
-        if expected.get('blackboxFixture'):
-            from loot_injection.blackbox_fixture import run
-            from loot_injection.observation import enable_observation_diagnostics
-
-            enable_observation_diagnostics(runtime)
-            runtime.start('server', wait_for_tick=True)
-            run(case, server / 'world/datapacks/loot-blackbox', result)
-        else:
-            verify_existing_expectations(case, scenario)
+        verify_existing_expectations(case, scenario)
     except Exception:
         with recovery.step('失败现场采集'):
             case.diagnostic_screenshot()
@@ -611,8 +553,8 @@ def _observe_scenario(runtime, scenario, result, recovery):
             case.cleanup()
 
 
-def _copy_session_evidence(runtime, scenario, directory):
-    # 子记录可独立离线复核；相对日志路径和 RPC 字节区间必须保持原样。
+def _link_session_evidence(runtime, scenario, directory):
+    # 停机后原件不再写入；同档子目录共用文件内容，仍可按各自相对路径独立复核。
     inputs = runtime.manifest['scenarioInputs']
     child_inputs = scenario.manifest_inputs(inputs['packagedFiles'], inputs['configFiles'])
     write_json(directory / 'manifest.json', dict(runtime.manifest, scenarioInputs=child_inputs))
@@ -621,7 +563,7 @@ def _copy_session_evidence(runtime, scenario, directory):
         for source in runtime.directory.glob(pattern):
             target = directory / source.relative_to(runtime.directory)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+            target.hardlink_to(source)
 
 
 def _execute_world(group, entries, batch=None):
@@ -630,7 +572,7 @@ def _execute_world(group, entries, batch=None):
     owner = first.plan['worldGroup']
     surface = 'gui' if 'client' in first.needs.sides else 'server'
     try:
-        runtime = session(args, first.needs, 'loot-injection', loot_profile='true', batch=batch)
+        runtime = session(args, first.needs, 'loot-injection', batch=batch)
     except BaseException as error:
         interrupted = not isinstance(error, Exception)
         message = str(error) or type(error).__name__
@@ -654,16 +596,11 @@ def _execute_world(group, entries, batch=None):
                           worldReason=scenario.plan['worldReason'], worldMembers=scenario.plan['worldMembers'],
                           actions=[], assertions=[], screenshots=[], cleanupErrors=[])
             results.append(result)
-            if excluded := scenario.plan['excludedPhases']:
-                result['excludedPhases'] = excluded
             write_json(directory / 'plan.json', scenario.plan)
             if scenario is first:
-                if 'phases' in scenario.expected:
-                    runtime.config = {**runtime.config, 'sparkJar': ''}
                 runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=first.mods,
                                 offline=args.offline, world=args.world)
-                with runtime.metrics.measure('scenario.install'):
-                    first.install(runtime)
+                first.install(runtime)
             runtime.require_live_processes()
             with runtime.capture_logs(result, 'scenarioLogs'):
                 _observe_scenario(runtime, scenario, result, recovery)
@@ -693,6 +630,8 @@ def _execute_world(group, entries, batch=None):
         if close_interrupted or (last and recovery.interruption is not None):
             result['interrupted'] = True
         try:
+            if scenario is not first and 'logIndex' in results[0]:
+                result['logIndex'] = results[0]['logIndex']
             _publish_scenario(runtime, scenario, result, surface, failure if last else None)
         except BaseException as error:
             if not isinstance(error, Exception) and interruption is None:
@@ -713,7 +652,6 @@ def _execute_world(group, entries, batch=None):
 
 
 def _publish_scenario(runtime, scenario, result, surface, failure):
-    result['metrics'] = runtime.manifest.get('metrics') if runtime.manifest else runtime.metrics.summary()
     result.setdefault('status', PASSED)
     if isinstance(failure, FixtureError):
         result.update(status=ERROR, failureClass='fixture', failure=str(failure))
@@ -722,9 +660,9 @@ def _publish_scenario(runtime, scenario, result, surface, failure):
     directory = Path(result['artifactDir'])
     if directory != runtime.directory:
         try:
-            _copy_session_evidence(runtime, scenario, directory)
+            _link_session_evidence(runtime, scenario, directory)
         except BaseException as error:
-            result['reportError'] = f'复制同档证据失败: {type(error).__name__}: {error}'.rstrip(': ')
+            result['reportError'] = f'关联同档证据失败: {type(error).__name__}: {error}'.rstrip(': ')
             if not isinstance(error, Exception):
                 interruption = error
                 result['interrupted'] = True
@@ -794,17 +732,14 @@ def _observe_server(case, scenario, log):
     with case.step(label='核对生效表与原生抽取') as step:
         control = runtime.controls.get('server') or runtime.start('server', wait_for_tick=True)
         if len(result['worldMembers']) > 1:
-            query = expression('compatibilityState', list(tables))
+            query = expression('lootCatalogState', list(tables))
             before = wait_for(lambda: control.evaluate(query),
                               lambda row: row['ready'] and not row['busy'], timeout=150)
             result['worldBefore'] = before['unlocked']
             if any(before['unlocked'].values()):
                 raise ProbeError(f'同档场景开始前已有解锁记录: {before["unlocked"]}')
         result['activeOrder'] = bind_order_expectations(control, expected)
-        if args.spark_cold:
-            result['sparkCold'] = save_cold_profile(runtime)
-        with runtime.metrics.measure('catalog.beforeUnlock'):
-            result['beforeUnlock'] = collect_pages(control, tables, {}, mode='beforeUnlock')
+        result['beforeUnlock'] = collect_pages(control, tables, {}, before_unlock=True)
         if any(row['busy'] for row in result['beforeUnlock'].values()):
             raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
         if 'scenarios' in expected:
@@ -815,8 +750,7 @@ def _observe_server(case, scenario, log):
         if 'worldDraws' in expected:
             load_area(case, -16, -16, 15, 15)
         case.action('server', expression('lootInjectionUnlock', list(tables)))
-        with runtime.metrics.measure('catalog.collect'):
-            result['tables'] = observe(control, tables, result)
+        result['tables'] = observe(control, tables, result)
         log.collect(tables, result['tables'], samples='sampleCounts' in expected)
         if 'sampleCounts' in expected:
             result['sampleCounts'] = log.samples.copy()
@@ -836,8 +770,7 @@ def _observe_server(case, scenario, log):
             result['draws'] = {table: case.action('server', expression('lootInjectionDraw', table)) for table in draw_tables}
         if 'drawSamples' in expected:
             result['drawSamples'] = {}
-            with runtime.metrics.measure('catalog.drawSamples'):
-                draw_samples(control, expected['drawSamples'], result['drawSamples'])
+            draw_samples(control, expected['drawSamples'], result['drawSamples'])
         if 'worldDraws' in expected:
             result['worldDraws'] = {}
             build_scene(case, 'function usb_loot_probe:loot_injection/setup')
@@ -870,8 +803,7 @@ def verify_existing_expectations(case, scenario):
     if result['cleanupErrors']:
         return
     if 'client' in expected:
-        with runtime.metrics.measure('client.observe'):
-            observe_client(case, scenario)
+        observe_client(case, scenario)
 
     control = case.server
     tables = expected['tables']
@@ -888,13 +820,8 @@ def verify_existing_expectations(case, scenario):
     if 'configuration' in expected:
         with case.step(label='核对配置生效后的概率') as step:
             result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
-            if result['configuration']:
-                current = result['configuration'][-1]['tables']
             wanted = [change['expect'] for change in expected['configuration']]
             _check_section(result, step, args.expect, 'configuration', wanted, phase='configuration')
-    if args.spark_seconds:
-        with case.step(label='采样服务端性能'):
-            result['spark'] = profile(runtime, control, current, args.spark_seconds)
     if args.native_map:
         with case.step(label='核对探索地图'):
             result['nativeMap'] = native_map(runtime, control, args.native_map_data)

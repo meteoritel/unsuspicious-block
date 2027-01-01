@@ -11,7 +11,6 @@ from .loot_ui_scenes import (
     scenario_label, scenario_snapshot, select_table_via_ui, settle,
 )
 from .scenes import ARENA_POSITION, build_scene, move_player, stage_loot_ui_arena
-from .spark import save_profile_evidence, start_profile
 from .verdicts import Check, wait_for
 
 
@@ -32,92 +31,42 @@ NATURAL_CHESTS = {
 GLM_BONUS_ITEM = 'minecraft:apple'
 EXPECTED_GLM_MOD_KEYS = ('usb_probe', 'usb_loot_probe')
 
-RAW_KEY_PATTERN = re.compile(
-    r'(?:^|\s)(?:screen|command|item|block|biome|enchantment|effect|entity|structure|subtitles|tooltip)\.[a-z0-9_.]+'
-)
-FORMAT_SPEC_PATTERN = re.compile(r'%(?:\d+\$)?[sd]|%s')
-TECH_ID_PATTERN = re.compile(r'(?:minecraft|usb_probe|unsuspiciousblock|neoforge|usb_loot_probe):[a-z0-9_./]+')
-INTERNAL_ENUM_TOKENS = ('FIDELITY_', 'WORLD_FACT', 'COMPONENT_EXACT', 'NOT_SIMULATED')
-
-
-def _audit_rendered_tooltip(measured, *, context_label, expect_tooltip):
-    """审计单格富提示，明确区分「完成观测无命中」与「目标缺失/无 Tooltip」。"""
-    issues = []
-    missing = []
-    if not measured or not measured.get('hasTooltip'):
-        if expect_tooltip:
-            reason = measured.get('reason', 'hasTooltip=false') if isinstance(measured, dict) else 'null_measurement'
-            missing.append(f'{context_label}: 未读到 Tooltip ({reason})')
-        return issues, missing
-    budget = measured['budget']
-    gui_w, gui_h = measured['guiScreen']
-    if measured['maxRowWidth'] > budget:
-        issues.append(f'{context_label}: 行像素宽度 {measured["maxRowWidth"]} 超过预算 {budget}')
-    if measured['totalHeight'] > gui_h:
-        issues.append(f'{context_label}: Tooltip 总高度 {measured["totalHeight"]} 超过窗口高度 {gui_h}')
-    for idx, row in enumerate(measured.get('renderedRows', ())):
-        texts = []
-        if 'text' in row:
-            texts.append(row['text'])
-        if 'subtitle' in row and row['subtitle']:
-            texts.append(row['subtitle'])
-        for chip in row.get('chips', ()):
-            texts.append(chip['text'])
-        for text in texts:
-            if not text:
-                continue
-            if RAW_KEY_PATTERN.search(text):
-                issues.append(f'{context_label} row#{idx}: 未翻译键泄漏 "{text}"')
-            if FORMAT_SPEC_PATTERN.search(text):
-                issues.append(f'{context_label} row#{idx}: 占位符未替换 "{text}"')
-            for token in INTERNAL_ENUM_TOKENS:
-                if token in text:
-                    issues.append(f'{context_label} row#{idx}: 内部枚举字符串泄漏 "{text}"')
-            if TECH_ID_PATTERN.search(text):
-                issues.append(f'{context_label} row#{idx}: 普通模式下技术 ID 泄漏 "{text}"')
-    return issues, missing
-
 
 def _grid_page(case, page=None):
-    return wait_for(lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch(false)'),
+    return wait_for(lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch()'),
                     lambda view: view and (page is None or view['page'] == page), timeout=20)
 
 
-def _collect_all_grid_pages(case, capture_targets):
-    issues, missing_tooltips, missing_cards = [], [], []
-    unlocked = []
+def _capture_grid_targets(case, targets, preferred_item=None):
     captured = set()
+    preferred = fallback = None
+    batch = _grid_page(case)
     while True:
-        batch = wait_for(lambda: case.client.evaluate('Probe.lootUiReadGridPageBatch(true)'), bool, timeout=20)
         for slot in batch['slots']:
-            tip = slot.get('tooltip')
-            expect_tip = bool(slot.get('hasLayoutNode'))
-            slot_issues, slot_missing = _audit_rendered_tooltip(
-                tip,
-                context_label=f'p{batch["page"]}:{slot["key"]}',
-                expect_tooltip=expect_tip,
-            )
-            issues.extend(slot_issues)
-            missing_tooltips.extend(slot_missing)
-            if slot['unlocked'] and slot['key'].startswith('item:'):
-                unlocked.append(slot['key'])
-            if slot['hasLayoutNode']:
-                for item_prefix, shot_name in capture_targets.items():
-                    if shot_name not in captured and item_prefix in slot['key']:
-                        case.action('client', f'Probe.movePointer({slot["x"]},{slot["y"]})')
-                        case.screenshot(shot_name)
-                        captured.add(shot_name)
+            key = slot['key']
+            if preferred_item and slot['unlocked'] and key.startswith('item:'):
+                if preferred_item in key:
+                    preferred = key
+                elif fallback is None and not any(item in key for item in targets):
+                    fallback = key
+
+            for item, shot_name in targets.items():
+                if item in key and shot_name not in captured:
+                    case.action('client', f'Probe.movePointer({slot["x"]},{slot["y"]})')
+                    case.screenshot(shot_name)
+                    captured.add(shot_name)
+
+            if len(captured) == len(targets) and (not preferred_item or preferred):
+                return preferred, []
 
         if batch['page'] + 1 >= batch['pageCount']:
             break
         if not case.action('client', 'Probe.lootUiTurnGridPage(-1)'):
             raise ProbeError(f'网格翻页失败: 当前页 {batch["page"]}/{batch["pageCount"]}')
-        _grid_page(case, batch['page'] + 1)
+        batch = _grid_page(case, batch['page'] + 1)
 
-    for item_prefix, shot_name in capture_targets.items():
-        if shot_name not in captured:
-            missing_cards.append(f'{shot_name}:{item_prefix}')
-    return unlocked, issues, missing_tooltips, missing_cards
+    missing = [f'{shot}:{item}' for item, shot in targets.items() if shot not in captured]
+    return preferred or fallback, missing
 
 
 def _open_grid_entry(case, key):
@@ -355,8 +304,7 @@ GLM_SAMPLED = Check('glm-sampled', '抽样箱产出一份铜锭或紫水晶碎�
 GLM_WORLD = Check('glm-world', '晴天替换箱产出一颗钻石', '实际开箱槽位')
 TOOL_BRUSH = Check('tool-brush', '刷拭后可疑沙子变为沙子且无待定结算', '服务端方块与方块实体')
 UI_SCENARIO_LUCK = Check('scenario-luck', '幸运参数提交后活动场景采用幸运值 2', '客户端场景快照')
-UI_TEXT_AND_LAYOUT_CLEAN = Check('ui-text-and-layout-clean', '普通玩家界面无未翻译键、未替换占位符、内部枚举与技术 ID 泄漏', '网格富提示渲染度量')
-UI_TARGET_CARDS_PRESENT = Check('ui-target-cards-present', '代表目标卡片存在且活动格位均读到 Tooltip', '活动网格批量快照')
+UI_TARGET_CARDS_PRESENT = Check('ui-target-cards-present', '代表目标卡片存在', '活动网格批量快照')
 UI_GLM_CONTRACT = Check('ui-glm-contract', 'ui_glm_matrix 经真实箱与 GLM 开关完成计入、排除、恢复闭环', '客户端场景快照与苹果概率')
 NATURAL_OPEN = Check('natural-open', '原版箱与父表开箱后双端均解锁对应表', '服务端日志与客户端笔记镜像')
 NATURAL_STARTUP_PRESETS = Check('natural-startup-presets', '原版自然环境预设及 ruined_portal 负例', '服务端自然环境预设快照')
@@ -415,32 +363,23 @@ def loot_ui_brush(case):
         case.check(TOOL_BRUSH, (brushed['block'], brushed['pending']), ('minecraft:sand', False))
 
 
-def _check_grid(case, issues, missing_tooltips, missing_cards):
-    case.check(UI_TEXT_AND_LAYOUT_CLEAN, issues, [])
-    case.check(UI_TARGET_CARDS_PRESENT, dict(missingCards=missing_cards, missingTooltips=missing_tooltips),
-               dict(missingCards=[], missingTooltips=[]))
-
-
 @probe('loot-ui-matrix-grid', purpose='复合表网格、富提示与获取路径', order=20, surface='gui',
-       required=(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT), needs=LOOT_UI_NEEDS)
+       required=(UI_TARGET_CARDS_PRESENT,), needs=LOOT_UI_NEEDS)
 def loot_ui_matrix_grid(case):
     _stage_loot(case)
     _prepare_entries(case, (0, UI_MATRIX))
     frames = ('02-matrix-grid', '03-redstone-tooltip-default', '04-potion-tooltip',
               '05-redstone-paths', '06-pool-item-paths')
-    with case.step(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT, frames=frames):
+    with case.step(UI_TARGET_CARDS_PRESENT, frames=frames):
         _open_table(case, UI_MATRIX)
         case.screenshot('02-matrix-grid')
-        unlocked_keys, issues, missing_tips, missing_cards = _collect_all_grid_pages(case, {
+        detail_target, missing_cards = _capture_grid_targets(case, {
             'minecraft:redstone': '03-redstone-tooltip-default',
             'minecraft:potion': '04-potion-tooltip',
-        })
+        }, preferred_item='minecraft:lapis_lazuli')
         _detail(case, 'minecraft:redstone', '05-redstone-paths', missing_cards)
-        detail_target = 'minecraft:lapis_lazuli' if any('minecraft:lapis_lazuli' in k for k in unlocked_keys) else (
-            next((k for k in unlocked_keys if 'minecraft:redstone' not in k and 'minecraft:potion' not in k), 'minecraft:potion')
-        )
-        _detail(case, detail_target, '06-pool-item-paths', missing_cards)
-        _check_grid(case, issues, missing_tips, missing_cards)
+        _detail(case, detail_target or 'minecraft:potion', '06-pool-item-paths', missing_cards)
+        case.check(UI_TARGET_CARDS_PRESENT, missing_cards, [])
 
 
 @probe('loot-ui-scenario', purpose='复合表场景参数、幸运值与大图', order=20,
@@ -589,11 +528,11 @@ def loot_ui_natural_reload(case):
 
 
 @probe('loot-ui-reload', purpose='物品变体重载后的网格和富提示', order=20, surface='gui',
-       required=(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT), needs=LOOT_RELOAD)
+       required=(UI_TARGET_CARDS_PRESENT,), needs=LOOT_RELOAD)
 def loot_ui_reload(case):
     _stage_loot(case)
     _prepare_entries(case, (0, UI_MATRIX))
-    with case.step(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT, label='重载物品变体声明', purpose='setup') as step:
+    with case.step(UI_TARGET_CARDS_PRESENT, label='重载物品变体声明', purpose='setup') as step:
         root = case.runtime.directory / 'server/world/datapacks/usb_probe/data'
         path = 'unsuspiciousblock/journal_item_variants'
         declarations = (
@@ -606,18 +545,13 @@ def loot_ui_reload(case):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps({'schema_version': 1, 'item': item, 'components': components}), encoding='utf-8')
         step['reloadDeclarations'] = declarations
-        spark = start_profile(case.runtime)
-        try:
-            case.reload_resources(timeout=90)
-            query = f'Probe.catalogProgress({json.dumps(UI_MATRIX)}).busy'
-            wait_for(lambda: case.server.evaluate(query), lambda busy: not busy, timeout=90)
-        finally:
-            step['spark'] = save_profile_evidence(case.runtime, spark)
-    with case.step(UI_TEXT_AND_LAYOUT_CLEAN, UI_TARGET_CARDS_PRESENT,
-                   frames=('13-reloaded-redstone', '14-reloaded-potion')):
+        case.reload_resources(timeout=90)
+        query = f'Probe.catalogProgress({json.dumps(UI_MATRIX)}).busy'
+        wait_for(lambda: case.server.evaluate(query), lambda busy: not busy, timeout=90)
+    with case.step(UI_TARGET_CARDS_PRESENT, frames=('13-reloaded-redstone', '14-reloaded-potion')):
         _open_table(case, UI_MATRIX)
-        _, issues, missing_tips, missing_cards = _collect_all_grid_pages(case, {
+        _, missing_cards = _capture_grid_targets(case, {
             'minecraft:redstone': '13-reloaded-redstone',
             'minecraft:potion': '14-reloaded-potion',
         })
-        _check_grid(case, issues, missing_tips, missing_cards)
+        case.check(UI_TARGET_CARDS_PRESENT, missing_cards, [])

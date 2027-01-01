@@ -21,24 +21,19 @@ def is_js_integer(value) -> bool:
 
 
 class AutoJS:
-    def __init__(self, port: int, side: str, trace, pid: int, metrics, manifest):
+    def __init__(self, port: int, side: str, trace, pid: int, manifest):
         self.url = f'http://127.0.0.1:{port}/mcp'
         self.side = side
         self.trace = trace
         self.pid = pid
         self.script_generation = 0
-        self.notification_cursor = 0
-        self.notification_gap = False
-        self.metrics = metrics
         self.manifest = manifest
         self.sequence = 0
-        self.last_rpc = None
 
     def rpc(self, method: str, params: dict, *, meta: dict | None = None):
         self.sequence += 1
         payload = dict(jsonrpc='2.0', id=self.sequence, method=method, params=params)
         request = Request(self.url, json.dumps(payload).encode(), {'Content-Type': 'application/json'})
-        started = time.monotonic()
         exchange = dict(id=self.sequence, side=self.side, pid=self.pid, method=method,
                         scriptGeneration=self.script_generation, submittedAt=time.time(), purpose='setup')
         if meta:
@@ -55,27 +50,21 @@ class AutoJS:
                         purpose=exchange['purpose'], path='bridge')
         if step is not None:
             step['rpc'].append(location)
-        raw = b''
         try:
             with urlopen(request, timeout=8) as response:
-                exchange.update(status=response.status, headers=list(response.headers.items()))
-                raw = response.read()
-                body = raw.decode('utf-8', errors='replace')
+                exchange.update(status=response.status)
+                body = response.read().decode('utf-8', errors='replace')
                 exchange['body'] = body
                 envelope = json.loads(body)
         except HTTPError as error:
             with error:
-                raw = error.read()
-                body = raw.decode('utf-8', errors='replace')
-                exchange.update(status=error.code, headers=list(error.headers.items()), body=body)
+                body = error.read().decode('utf-8', errors='replace')
+                exchange.update(status=error.code, body=body)
             raise ProbeError(f'{self.side} HTTP {error.code}: {body}') from error
         except (OSError, HTTPException, ValueError) as error:
             exchange['error'] = str(error)
             raise ProbeError(f'{self.side} HTTP/JSON: {error}') from error
         finally:
-            exchange['elapsedMs'] = round((time.monotonic() - started) * 1000, 3)
-            exchange.update(requestBytes=len(request.data), responseBytes=len(raw))
-            self.metrics.record_rpc(self.side, len(request.data), len(raw), exchange['elapsedMs'])
             try:
                 line = (json.dumps(exchange, ensure_ascii=False) + '\n').encode('utf-8')
                 with self.trace.open('ab') as stream:
@@ -86,7 +75,6 @@ class AutoJS:
                 # 轨迹写入失败不能覆盖调用本身的错误，尤其不能触发副作用重试。
                 owner = step if step is not None else self.manifest
                 owner.setdefault('evidenceGaps', []).append(f'{self.trace.name} RPC {self.sequence}: {error}')
-            self.last_rpc = location
         if not isinstance(envelope, dict) or envelope.get('jsonrpc') != '2.0' or envelope.get('id') != self.sequence or 'error' in envelope or 'result' not in envelope:
             raise ProbeError(f'{self.side} JSON-RPC: {envelope}')
         return envelope['result']
@@ -103,9 +91,6 @@ class AutoJS:
             raise ProbeError(f'{self.side} MCP 结果格式: {result}') from error
         if not isinstance(value, dict):
             raise ProbeError(f'{self.side} MCP 内层需要对象: {value}')
-        if diagnostics := value.get('diagnostics'):
-            owner = active_case.get() or self.manifest
-            owner.setdefault('diagnostics', {}).setdefault(self.side, []).extend(diagnostics)
         if result.get('isError') or value.get('ok') is False or name == 'eval_js' and value.get('ok') is not True:
             raise ProbeError(f'{self.side} {name}: {value}')
         return value

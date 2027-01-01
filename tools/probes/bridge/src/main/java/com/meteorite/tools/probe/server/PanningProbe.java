@@ -128,23 +128,6 @@ public final class PanningProbe {
         return JournalSnapshot.json(result);
     }
 
-    /** 登记自然淘洗点的短期条目，返回供到期轮询使用的标识和计数。 */
-    public static String ledgerDeadline(ServerLevel level) {
-        var ledger = ShimmerLedger.of(level);
-        var variant = ShimmerVariants.WATER_ID;
-        var uuid = UUID.randomUUID();
-        int baseline = ledger.countNatural(variant);
-        ledger.register(uuid, new BlockPos(100, 100, 100), Source.NATURAL, variant, level.getGameTime() + 4);
-        return JournalSnapshot.json(Map.of("id", uuid.toString(), "baseline", baseline,
-                "registered", ledger.countNatural(variant) == baseline + 1));
-    }
-
-    /** 查询到期条目与自然淘洗点计数是否已恢复。 */
-    public static boolean ledgerExpired(ServerLevel level, String id, int baseline) {
-        var ledger = ShimmerLedger.of(level);
-        return ledger.isExpired(UUID.fromString(id)) && ledger.countNatural(ShimmerVariants.WATER_ID) == baseline;
-    }
-
     /** 读回旧存档迁移后的淘洗点到期时间。 */
     public static String legacyState(ServerLevel level, String shimmerId) {
         return JournalSnapshot.json(Map.of("shimmerDeadline", ShimmerLedger.of(level).expirationOf(UUID.fromString(shimmerId), -1),

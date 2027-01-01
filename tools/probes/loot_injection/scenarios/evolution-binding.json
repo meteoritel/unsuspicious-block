@@ -49,7 +49,6 @@
     "usb_loot_probe:archaeology/evolution_binding": [
       "minecraft:stone:1",
       "minecraft:bone:1",
-      "minecraft:lapis_lazuli:1",
       "minecraft:apple:1",
       "minecraft:quartz:1"
     ]
@@ -61,10 +60,6 @@
           "builtin": "selected",
           "overlay": "applied",
           "standalone": "higher_tier"
-        },
-        "usb_loot_probe:binding_spi": {
-          "spi": "selected",
-          "overlay": "applied"
         },
         "usb_loot_probe:binding_template": {
           "template": "selected",

@@ -1,9 +1,0 @@
-{
-  "$schema": "../scenario.schema.json",
-  "launch": {"fixture": true},
-  "blackboxFixture": true,
-  "tables": {
-    "minecraft:chests/buried_treasure": {},
-    "usb_loot_probe:chests/guarded_trials": {}
-  }
-}

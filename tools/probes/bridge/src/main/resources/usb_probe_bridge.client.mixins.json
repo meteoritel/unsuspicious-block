@@ -7,12 +7,7 @@
     "KeyMappingAccessor",
     "MinecraftAccessor",
     "UseKeyMixin",
-    "BlockUseMixin",
-    "ChatMixin",
-    "OverlayMixin",
-    "ToastMixin",
-    "ToastTextMixin",
-    "JournalToastMixin"
+    "BlockUseMixin"
   ],
   "injectors": {
     "defaultRequire": 1

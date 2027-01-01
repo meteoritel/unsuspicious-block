@@ -1,22 +1,5 @@
-Probe.observationScenario = function (id) {
-    return JSON.parse(String(this.catalogClientBridge().observationScenario(this.id(id))));
-};
-
-Probe.observationResetControls = function (id) {
-    this.catalogClientBridge().resetControls(this.id(id));
-};
-
 Probe.observationPage = function () {
-    var state = JSON.parse(String(this.scenarioBridge().observation()));
-    if (state !== null) state.screen = this.screenName();
-    return state;
-};
-
-Probe.observationChestTarget = function (x, y, z) {
-    var hit = this.client().hitResult;
-    var type = this.type('net.minecraft.world.phys.BlockHitResult');
-    var pos = this.type('net.minecraft.core.BlockPos');
-    return this.client().screen === null && hit instanceof type && hit.getBlockPos().equals(new pos(x, y, z));
+    return JSON.parse(String(this.scenarioBridge().observation()));
 };
 
 Probe.observationEditNumber = function (label, value, actionLabel) {

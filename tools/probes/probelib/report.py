@@ -17,12 +17,7 @@ _SESSION_PATTERNS = (
     'junit.xml',
     '*.log',
     '*.jsonl',
-    'probe-contracts.json',
-    'spark-summary.txt',
-    'spark-metrics.json',
     'server-shutdown-jstack*.txt',
-    '*.sparkprofile',
-    'conditions-*.json',
     '*.png',
 )
 
@@ -30,8 +25,6 @@ _ROOT_EXTRA_PATTERNS = (
     'batch.json',
     'benchmark.json',
     'tooltip-report.json',
-    'tooltip-report.md',
-    'observation-*-server.json',
 )
 
 
@@ -54,6 +47,10 @@ def _collect_files(directory: Path, bases: list[Path]) -> list[str]:
     for pattern in (*_SESSION_PATTERNS, *_ROOT_EXTRA_PATTERNS):
         for path in sorted(directory.glob(pattern)):
             add(path, directory)
+    if (directory / 'benchmark.json').is_file():
+        for pattern in ('spark-summary.txt', 'spark-metrics.json', 'server/config/spark/**/*.sparkprofile'):
+            for path in sorted(directory.glob(pattern)):
+                add(path, directory)
     screenshots_dir = directory / 'screenshots'
     if screenshots_dir.resolve().is_relative_to(directory.resolve()) and screenshots_dir.is_dir():
         for path in sorted(screenshots_dir.rglob('*.png')):
@@ -70,10 +67,6 @@ def _collect_files(directory: Path, bases: list[Path]) -> list[str]:
             if crash_dir.resolve().is_relative_to(base.resolve()) and crash_dir.is_dir():
                 for path in sorted(crash_dir.glob('crash-*.txt')):
                     add(path, base)
-        spark_dir = base / 'server/config/spark'
-        if spark_dir.resolve().is_relative_to(base.resolve()) and spark_dir.is_dir():
-            for path in sorted(spark_dir.glob('*.sparkprofile')):
-                add(path, base)
     return collected
 
 
@@ -89,15 +82,8 @@ def _render_observation(item: dict, anchors: dict[str, str], anchor: str) -> str
     fields = {'phase': '阶段', 'generation': '代次', 'table': '表', 'basis': '依据', 'source': '来源', 'reason': '原因'}
     details = [f'{label}: {html.escape(str(item[key]))}' for key, label in fields.items() if item.get(key) not in (None, '')]
     meta = f' ({"; ".join(details)})' if details else ''
-    diff = (
-        f'<br><small>预期: <code>{html.escape(_dump_json(item.get("expected")))}</code> · '
-        f'实测: <code>{html.escape(_dump_json(item.get("actual")))}</code></small>'
-    )
-    for field, label in (('observation', '实际读回'), ('sample', '样本输出')):
-        if field in item:
-            diff += f'<details><summary>{label}</summary><pre>{html.escape(_dump_json(item[field]))}</pre></details>'
     badge = html.escape(item['status'].upper())
-    return f'<li id="{anchor}"><strong>[{badge}]</strong> {html.escape(item["id"])}{meta}{refs}{diff}</li>'
+    return f'<li id="{anchor}"><strong>[{badge}]</strong> {html.escape(item["id"])}{meta}{refs}</li>'
 
 
 def _render_log_cluster(cluster: dict) -> str:
@@ -119,9 +105,6 @@ def _render_log_cluster(cluster: dict) -> str:
 
 def _render_logs_section(log_scan: dict) -> str:
     parts = ['<section id="logs"><h2>2. 日志异常</h2>']
-    if log_scan.get('copies'):
-        rows = ''.join(f'<li>{_link(copy)} → {_link(source)}</li>' for copy, source in log_scan['copies'].items())
-        parts.append(f'<details><summary>同档副本与进程原件</summary><ul>{rows}</ul></details>')
     if log_scan['shutdownJstacks']:
         parts.append('<p>停机线程栈：' + ' · '.join(map(_link, log_scan['shutdownJstacks'])) + '</p>')
     if log_scan['crashes']:
@@ -139,20 +122,12 @@ def _render_logs_section(log_scan: dict) -> str:
     if log_scan['expectedFixtureWarnings']:
         rows = ''.join(_render_log_cluster(c) for c in log_scan['expectedFixtureWarnings'])
         parts.append(f'<details><summary>预期夹具告警（可核查原文）</summary><ul>{rows}</ul></details>')
-    if log_scan['knownEnvNoise']:
-        rows = ''.join(_render_log_cluster(c) for c in log_scan['knownEnvNoise'])
-        parts.append(f'<details><summary>已知环境噪音（已折叠，未删除）</summary><ul>{rows}</ul></details>')
 
-    rpc = log_scan['rpc']
-    if rpc['errors'] or rpc['slowCalls']:
+    errors = log_scan['rpc']['errors']
+    if errors:
         parts.append(
-            f'<details><summary>RPC 异常与慢调用（错误 {len(rpc["errors"])} / 慢调用 {len(rpc["slowCalls"])}）</summary>'
-            f'<pre>{html.escape(_dump_json(dict(errors=rpc["errors"], slowCalls=rpc["slowCalls"])))}</pre></details>'
-        )
-    if log_scan['ticksBehind']:
-        parts.append(
-            f'<details><summary>服务端落后 Tick 告警（{len(log_scan["ticksBehind"])} 次）</summary>'
-            f'<pre>{html.escape(_dump_json(log_scan["ticksBehind"][:20]))}</pre></details>'
+            f'<details><summary>RPC 异常（{len(errors)}）</summary>'
+            f'<pre>{html.escape(_dump_json(errors))}</pre></details>'
         )
     parts.append('</section>')
     return ''.join(parts)
@@ -164,8 +139,6 @@ def _render_ui_section(run: RunEvidence) -> str:
     for case in run.cases:
         case_name = case['name']
         findings = case['findings']
-        if case.get('framePolicy') == 'text-only':
-            parts.append('<p>仅采集 Tooltip 文本，未审画面。</p>')
         if findings:
             parts.append(f'<h3>{html.escape(case_name)}</h3>')
             rows = []
@@ -268,16 +241,17 @@ def render_html(run: RunEvidence, review: dict, *, pending_junit=False):
         name = '/'.join(filter(None, scope))
         status, message = case['status'], case['message']
         paths = [shot['relative'] for shot in case['screenshots'] if shot['available']]
-        paths.extend(item['path'] for item in case['artifacts'])
         paths.extend(case.get('links', ()))
         links = ''.join(f'<li>{_link(path)}</li>' for path in dict.fromkeys(paths))
         actions = case['actions'].values()
         anchors = {action['id']: f'action-{len(sections)}-{index}' for index, action in enumerate(actions)}
-        action_rows = ''.join(
-            f'<details id="{anchors[action["id"]]}"><summary>{html.escape(action["id"])}</summary>'
-            f'<pre>{html.escape(_dump_json(action))}</pre></details>'
-            for action in actions
-        )
+        action_rows = []
+        for action in actions:
+            identifier = action['id']
+            error = html.escape(action.get('error', ''))
+            action_rows.append(
+                f'<li id="{anchors[identifier]}">{html.escape(identifier)} · {html.escape(action["status"])} {error}</li>'
+            )
         rows = []
         refs = {}
         for index, (ref, item) in enumerate(observations(case)):
@@ -293,14 +267,11 @@ def render_html(run: RunEvidence, review: dict, *, pending_junit=False):
             related = [f'<a href="#{anchors[action]}">{html.escape(action)}</a>'
                        for action in step['actions'] if action in anchors]
             related.extend(refs[key] for key in step['observations'])
-            details = {key: value for key, value in step.items() if key not in (
-                'id', 'label', 'actions', 'observations', 'checks') and value != []}
-            gaps = [gap for gap in case.get('coverageGaps', ()) if gap.get('stepId') == step['id']]
-            if gaps:
-                details['coverageGaps'] = gaps
+            related.extend(_link(path) for path in step['frames'])
+            error = html.escape(step.get('error', ''))
             extra_meta.append(
                 f'<details><summary>{html.escape(step["id"])} · {html.escape(step["label"])}</summary>'
-                f'{" · ".join(related)}<pre>{html.escape(_dump_json(details))}</pre></details>'
+                f'{" · ".join(related)} {error}</details>'
             )
         if case.get('executed') is False:
             extra_meta.append('<p><strong>未执行 (executed=false)</strong></p>')
@@ -316,7 +287,7 @@ def render_html(run: RunEvidence, review: dict, *, pending_junit=False):
             f'<article><h3>{html.escape(name)}: {html.escape(status)}</h3>'
             f'<p>执行：{html.escape(case.get("execution", "未发布"))} · 机械检查：{html.escape(case.get("mechanical", "未发布"))}</p>'
             f'{phase_line}<p>{html.escape(message)}</p>{"".join(extra_meta)}<ul>{links}</ul>'
-            f'<ul>{"".join(rows)}</ul>{action_rows}</article>'
+            f'<ul>{"".join(rows)}</ul><ul>{"".join(action_rows)}</ul></article>'
         )
 
     logs_html = _render_logs_section(run.logs)
@@ -330,7 +301,7 @@ def render_html(run: RunEvidence, review: dict, *, pending_junit=False):
         f'完整性：{html.escape(review["integrity"])} · 复核：<strong>{html.escape(review["status"])}</strong> · 可验收：{acceptable}</p>'
     )
     banner += f'<details open><summary>复核结论与证据</summary><pre>{html.escape(_dump_json(decisions))}</pre></details>'
-    banner += f'<details><summary>会话、通知与进程尾段</summary><pre>{evidence}</pre></details>'
+    banner += f'<details><summary>会话与进程尾段</summary><pre>{evidence}</pre></details>'
     if record.get('primaryStatus'):
         banner += (f'<p>首发判定：{html.escape(record["primaryStatus"])} · '
                    f'{html.escape(record.get("primaryFailure", ""))}</p>')

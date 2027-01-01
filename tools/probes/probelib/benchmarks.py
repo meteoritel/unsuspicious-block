@@ -13,6 +13,7 @@ from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT
 from .fixtures import FILE_SCAN, FILE_SCAN_ENTRY, JOURNAL_CATALOG, JOURNAL_SCAN, PACK, fixture_files, write_graph_fixtures
 from .journal_scenes import CATALOG_FIXTURE, SCAN_TABLE, ensure_scanned_table, prepare_table_selection
 from .runtime import digest
+from .spark import profile_rounds
 from .verdicts import wait_for
 
 
@@ -204,7 +205,7 @@ BENCHMARKS = {
 }
 
 
-def collect(runtime, spec, options, record):
+def collect(runtime, spec, options, record, spark_jar):
     case = Case(runtime, record)
     try:
         metadata = record['comparable']
@@ -218,11 +219,12 @@ def collect(runtime, spec, options, record):
             raise ProbeError('性能基准需要正常 tick rate')
         sample = spec.prepare(case)
         if 'client' in spec.needs.sides:
-            metadata['client'] = runtime.manifest['clientEnvironments'][0]
+            metadata['client'] = case.client.evaluate('Probe.environment()')
         for _ in range(options.warmup):
             record['warmupSamples'].append(sample())
-        for _ in range(options.rounds):
-            record['samples'].append(sample())
+        with profile_rounds(runtime, spark_jar):
+            for _ in range(options.rounds):
+                record['samples'].append(sample())
         if options.profile == 'true':
             record['peakJobMemoryBytes'] = {side: process.peak_job_memory()
                                             for side, process in runtime.processes.items()

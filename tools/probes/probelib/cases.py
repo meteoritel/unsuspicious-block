@@ -8,8 +8,8 @@ import sys
 import time
 
 from .autojs import ProbeError, active_step
-from .evidence import Artifact, Finding
-from .execution import FAILED, PASSED, write_json
+from .evidence import Finding
+from .execution import FAILED, PASSED
 from .screenshots import capture_f2, capture_frame
 from .verdicts import Check, Verdict, wait_for
 
@@ -47,12 +47,9 @@ class Case:
             try:
                 control = self.runtime.start('client')
                 entry.update(pid=control.pid, scriptGeneration=control.script_generation)
-                with self.runtime.metrics.measure('client.playerReady'):
-                    server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
-                    client = wait_for(lambda: control.evaluate('Probe.ready()'), lambda value: value['player'])
+                server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
+                client = wait_for(lambda: control.evaluate('Probe.ready()'), lambda value: value['player'])
                 self.equal('两端玩家身份', client['uuid'], server['uuid'])
-                self.runtime.manifest.setdefault('clientEnvironments', []).append(control.evaluate('Probe.environment()'))
-                write_json(self.runtime.directory / 'manifest.json', self.runtime.manifest)
             except Exception as error:
                 entry.update(status='error', error=str(error), completedAt=time.time())
                 raise
@@ -187,8 +184,11 @@ class Case:
 
     def _assertion(self, label, actual, expected, passed):
         self.record['phase'] = 'assert'
+        step = active_step.get()
+        if passed and step is not None and step['purpose'] == 'setup':
+            return
         observation = dict(id=label, expected=expected, actual=actual, status=PASSED if passed else FAILED)
-        if (step := active_step.get()) is not None:
+        if step is not None:
             observation.update(stepId=step['id'], actionIds=list(step['actions']))
         self.record['assertions'].append(observation)
         if not passed:
@@ -203,9 +203,8 @@ class Case:
         steps = self.record.setdefault('steps', [])
         ids = [check.id for check in checks]
         step = dict(id=f'{self.case_id}/step-{len(steps) + 1}', label=label or ', '.join(ids),
-                    purpose=purpose, checks=ids, actions=[], rpc=[], frames=[], notifications=[],
+                    purpose=purpose, checks=ids, actions=[], rpc=[], frames=[],
                     requiredFrames=[f'{self.record["name"]}-{name}.png' for name in frames])
-        self.runtime.collect_notifications()
         steps.append(step)
         token = active_step.set(step)
         self._active_checks = tuple(dict.fromkeys((*previous, *checks)))
@@ -222,7 +221,6 @@ class Case:
                         self._capture_failure(step)
                     raise
                 finally:
-                    self.runtime.collect_notifications()
                     step['completedAt'] = time.time()
         finally:
             self._active_checks = previous
@@ -283,11 +281,6 @@ class Case:
     def finding(self, identifier, severity, message, data=None):
         entry = Finding(identifier, severity, message, data).as_dict()
         self.record.setdefault('findings', []).append(entry)
-        return entry
-
-    def artifact(self, kind, label, path, **meta):
-        entry = Artifact(kind, label, str(path), meta).as_dict()
-        self.record.setdefault('artifacts', []).append(entry)
         return entry
 
     @property
@@ -364,18 +357,20 @@ class Case:
                 and all(abs(math.remainder(current - original, 360)) < 0.1
                         for current, original in zip(actual['rotation'], expected['rotation'])))
 
-    def stable_layout(self):
+    def stable_layout(self, expression='Probe.layout()'):
         previous = None
         def stable(value):
             nonlocal previous
             same = value == previous
             previous = value
-            return same
-        return wait_for(lambda: self.client.evaluate('Probe.layout()'), stable)
+            return same and value is not None
+
+        return wait_for(lambda: self.client.evaluate(expression), stable)
 
     def click(self, key):
-        self.stable_layout()
-        return self.action('client', f'Probe.click({json.dumps(key)})', path='screen-event')
+        selector = json.dumps(key)
+        self.stable_layout(f'Probe.pointOf({selector})')
+        return self.action('client', f'Probe.click({selector})', path='screen-event')
 
     def resize(self, width, height):
         self.action('client', f'Probe.resize({width},{height})')
@@ -383,9 +378,10 @@ class Case:
                         lambda layout: layout['window'] == [width, height])
 
     def hover(self, key):
-        self.stable_layout()
-        self.action('client', f'Probe.hover({json.dumps(key)})')
-        wait_for(lambda: self.client.evaluate(f'Probe.hovered({json.dumps(key)})'), bool)
+        selector = json.dumps(key)
+        self.stable_layout(f'Probe.pointOf({selector})')
+        self.action('client', f'Probe.hover({selector})')
+        wait_for(lambda: self.client.evaluate(f'Probe.hovered({selector})'), bool)
 
     def screenshot(self, name):
         path = self.artifact_dir / f'{self.record["name"]}-{name}.png'

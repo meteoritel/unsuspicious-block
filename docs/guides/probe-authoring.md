@@ -78,7 +78,7 @@ with case.step(SCAN_FIRST, SCAN_FIRST_HUD, label='首次右键', frames=('first-
 1. **装配脚本。** 在 `LaunchNeeds.modules` 中用 `ScriptModule` 声明端和文件。`Runtime` 在启动、重启和 `case.reload_resources()` 后按清单安装脚本。大型逻辑放入 `scripts/`，由 Python 传 JSON 参数。脚本通过 `Probe` 调用探针桥接的公开静态操作；宿主接口变化时适配桥接，禁止脚本直接加载生产类型。
 2. **批量读回。** 由桥接在同一代次读取整页槽位和活动布局，如 `JournalUiProbe#gridPageBatch`。直接使用活动节点坐标，避免逐格 RPC 和复制生产排版公式。
 3. **登记恢复。** 改动场景前调用 `case.own_scene()`，额外恢复动作交给 `case.defer(side, expression)` 逆序执行。重置笔记表用 `case.reset_table(table, reset_after=True)`，等待客户端自然同步；需要同一会话后续用例复用真实记录时显式传 `reset_after=False`。
-4. **保留现场。** 核心用例在清理前尝试拍摄失败现场并保存检查点。诊断帧单列，截图、通知、日志或检查点采证中断记入 `evidenceGaps`，保留首发错误。
+4. **保留现场。** 核心用例在清理前尝试拍摄失败现场并保存检查点。诊断帧单列，截图、日志或检查点采证中断记入 `evidenceGaps`，保留首发错误。
 5. **恢复与停机。** 共享会话每例用 `case.cleanup()` 恢复现场。独占会话的专项在 `finally` 调用 `case.close_session()`。场景恢复失败时停止后续调度。`Runtime.close()` 独立回收各端和隔离桌面，记录 `cleanupErrors` 后再传播中断。
 6. **发布机器记录。** 用 [workspace.py](../../tools/probes/probelib/workspace.py) 解析目录。专项在回收后用 `ExecutionResult.finish(error)`，核心与批次用 `finalize_run`。[发布器](../../tools/probes/probelib/execution.py)保留首发错误，清理或发布失败单独报告，业务判断由停机后的证据复核给出。
 

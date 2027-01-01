@@ -41,9 +41,6 @@ Probe.scanInteraction = function(actionId) {
 Probe.scanView = function() {
     return JSON.parse(String(this.useBridge().scanView()));
 };
-Probe.notifications = function(afterSeq) {
-    return JSON.parse(String(this.type('com.meteorite.tools.probe.client.NotificationProbe').notifications(afterSeq)));
-};
 Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.client.JournalClientProbe'); };
 Probe.entityInput = function() {
     var client = this.client(), hit = client.hitResult;

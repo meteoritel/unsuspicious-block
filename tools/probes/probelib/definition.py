@@ -36,7 +36,6 @@ class ScriptModule:
 class LaunchNeeds:
     sides: tuple[str, ...] = ('server',)
     fixtures: tuple[str, ...] = ()
-    recipe_cards: bool = False
     own_world: bool = False
     autojs: tuple[str, ...] | None = None
     language: str = 'en_us'
@@ -57,8 +56,6 @@ class LaunchNeeds:
             raise ProbeError(f'AutoJS 端 {self.script_sides} 超出启动端 {self.sides}')
         if self.own_world and not self.own_world_reason.strip():
             raise ProbeError('独立世界需要声明 own_world_reason')
-        if self.recipe_cards and 'client' not in self.script_sides:
-            raise ProbeError('配方卡片需要客户端 AutoJS')
         for module in self.modules:
             if not self.script_sides or module.side not in (*self.script_sides, 'both'):
                 raise ProbeError(f'{module.path} 需要 {module.side} 端 AutoJS，当前启用 {self.script_sides}')
@@ -75,19 +72,18 @@ class LaunchNeeds:
             paths = ['scripts/shared.js', f'scripts/{side}.js']
             if side == 'client':
                 paths.append('scripts/ui.js')
-                if self.recipe_cards:
-                    paths.append('scripts/recipe_cards.js')
             paths.extend(module.path for module in self.modules if module.side in (side, 'both'))
             files[side] = tuple(dict.fromkeys(paths))
         return files
 
     def session_key(self):
-        """共享会话合并脚本，保留其余启动材料的隔离语义。"""
-        return replace(self, modules=())
+        """按目录和资源隔离；显式调用的布景函数与脚本可同档装配。"""
+        resources = tuple(path for path in self.fixtures if not path.endswith('.mcfunction'))
+        return replace(self, fixtures=resources, modules=())
 
     def describe(self):
         return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
-                    recipeCards=self.recipe_cards, ownWorld=self.own_world,
+                    ownWorld=self.own_world,
                     ownWorldReason=self.own_world_reason, language=self.language,
                     lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert,
                     lootFixtureDatapackGlms=self.loot_fixture_datapack_glms,
@@ -108,7 +104,6 @@ class ProbeSpec:
     needs: LaunchNeeds
     surface: str
     suites: tuple[str, ...]
-    manual: bool
     asset: bool
     order: int | None
 
@@ -122,10 +117,10 @@ class ProbeSpec:
 
 
 def probe(id: str, *, purpose: str, required: tuple[Check, ...], needs: LaunchNeeds = SERVER,
-          surface: str = 'server', suites: tuple[str, ...] = (), manual: bool = False,
+          surface: str = 'server', suites: tuple[str, ...] = (),
           asset: bool = False, order: int | None = None):
     """将执行函数与声明绑定为用例，发现模块时统一收集。"""
     def declare(execute):
-        return ProbeSpec(id, execute, purpose, required, needs, surface, suites, manual, asset, order)
+        return ProbeSpec(id, execute, purpose, required, needs, surface, suites, asset, order)
 
     return declare

@@ -1,7 +1,6 @@
 package com.meteorite.tools.lootprobe;
 
 import com.mojang.serialization.Codec;
-import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
@@ -15,9 +14,6 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.config.ModConfig;
-import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.event.LootTableLoadEvent;
@@ -31,10 +27,7 @@ import java.util.List;
 public final class LootProbe {
     static final String ID = "usb_loot_probe";
 
-    public LootProbe(IEventBus bus, ModContainer container) {
-        var config = new ModConfigSpec.Builder();
-        config.defineInRange("compatChance", 0.25, 0.0, 1.0);
-        container.registerConfig(ModConfig.Type.COMMON, config.build());
+    public LootProbe(IEventBus bus) {
         var components = DeferredRegister.create(Registries.DATA_COMPONENT_TYPE, ID);
         components.register("field_mark", () -> DataComponentType.<String>builder()
                 .persistent(Codec.STRING)
@@ -65,8 +58,6 @@ public final class LootProbe {
         modifiers.register("deep_paths", () -> DeepPaths.CODEC);
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
         modifiers.register("fallback_draws", () -> FallbackDraws.CODEC);
-        modifiers.register("spi_append", () -> SpiAppend.CODEC);
-        LootSemanticsRegistry.registerModifier(new SpiAppend.Provider());
         modifiers.register("evolution", () -> EvolutionModifier.CODEC);
         modifiers.register(bus);
         for (var namespace : List.of(ID, "second_probe")) {
@@ -77,15 +68,6 @@ public final class LootProbe {
             entries.register(bus);
             functions.register(bus);
         }
-        var conditions = DeferredRegister.create(Registries.LOOT_CONDITION_TYPE, ID);
-        conditions.register("guarded_trial", () -> GuardedTrialCondition.TYPE);
-        CompatibilityCondition.register(conditions);
-        conditions.register(bus);
-        var opaque = DeferredRegister.<MapCodec<? extends IGlobalLootModifier>>create(
-                NeoForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, OpaqueDraw.ID);
-        opaque.register("draw", () -> OpaqueDraw.CODEC);
-        opaque.register(bus);
-        NeoForge.EVENT_BUS.addListener(OpaqueDraw::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(this::loaded);
     }
 

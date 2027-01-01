@@ -9,7 +9,7 @@ from pathlib import Path
 from random import Random
 import xml.etree.ElementTree as ET
 
-from diagnostics.loot_simulation_profile import CACHE_SUMMARY, COMPLETION, MEASUREMENT_CACHE
+from diagnostics.loot_simulation_profile import COMPLETION, MEASUREMENT_CACHE
 from loot_injection.observation_fixture import (
     BRUSH, CHILD, ENCHANTED_BOOK, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, STEW_ITEM, VARIANT_ITEM,
     install, put_instrument_tag, swap_parent_modifiers, table_file,
@@ -53,7 +53,7 @@ def discover_via_gameplay(case):
                     f'setblock 0 100 1 minecraft:chest{{LootTable:"{CHILD}",LootTableSeed:{int(seed)}L}}')
         move_player(case, ARENA_POSITION, ARENA_ROTATION)
         case.action('client', 'Probe.closeScreen()')
-        wait_for(lambda: case.client.evaluate('Probe.observationChestTarget(0, 100, 1)'), bool)
+        wait_for(lambda: case.client.evaluate('Probe.observationBlockTarget(0, 100, 1)'), bool)
         case.action('client', 'Probe.use()')
         wait_for(lambda: case.client.evaluate('Probe.ready()'),
                  lambda state: (state['screen'] or '').endswith('ContainerScreen'))
@@ -79,17 +79,7 @@ def discover_via_gameplay(case):
                  lambda value: value['unlocked'], timeout=30)
 
 
-def catalog_input(case, tables=TABLES):
-    """为指定表写入档案输入，避免依赖夹具专属的真实发现流程。"""
-    case.commands('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
-    for table in tables:
-        case.commands(f'execute as UsbProbe run usb journal unlock tables {table}',
-                      f'execute as UsbProbe run usb journal unlock items {table}')
-    wait_for(lambda: case.client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
-             lambda item: 'archaeology_journal' in item, timeout=60)
-
-
-def open_table(case, table, *, search='@' + NAMESPACE):
+def open_table(case, table):
     def journal_open(state):
         return (state['screen'] or '').endswith('ArchaeologyJournalScreen')
 
@@ -100,7 +90,7 @@ def open_table(case, table, *, search='@' + NAMESPACE):
     if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
         case.click('journal/search-toggle')
     case.click('journal/search')
-    case.action('client', expression('replaceText', search))
+    case.action('client', expression('replaceText', '@' + NAMESPACE))
     wait_for(lambda: case.client.evaluate('Probe.layout()'),
              lambda result: any(node['key'] == f'table/{table}' and node['visible'] for node in result['nodes']))
     case.click(f'table/{table}')
@@ -124,32 +114,30 @@ def read_selected(case, table, mode, *, position=None, luck=None, after=None):
                        timeout=75)
 
 
-def open_chest(case, table=PARENT, *, seed=SEED, capture='actual-chest', take=True):
+def open_chest(case):
     case.own_scene()
     load_area(case, -2, -3, 2, 2)
     build_scene(case, 'fill -2 99 -3 2 99 2 minecraft:stone',
                 'fill -2 100 -3 2 102 2 minecraft:air',
-                f'setblock 0 100 1 minecraft:chest{{LootTable:"{table}",LootTableSeed:{seed}L}}')
+                f'setblock 0 100 1 minecraft:chest{{LootTable:"{PARENT}",LootTableSeed:{SEED}L}}')
     move_player(case, ARENA_POSITION, ARENA_ROTATION)
     case.action('client', 'Probe.closeScreen()')
     chest = lambda: case.server.evaluate('Probe.observationChest(0, 100, 1)')
     before = chest()
-    case.equal('原版宝箱待首次开奖', before['pending'], table)
-    wait_for(lambda: case.client.evaluate('Probe.observationChestTarget(0, 100, 1)'), bool)
+    case.equal('原版宝箱待首次开奖', before['pending'], PARENT)
+    wait_for(lambda: case.client.evaluate('Probe.observationBlockTarget(0, 100, 1)'), bool)
     case.action('client', 'Probe.use()')
     wait_for(lambda: case.client.evaluate('Probe.ready()'),
              lambda state: (state['screen'] or '').endswith('ContainerScreen'))
     opened = case.expect('右键开箱消耗原生战利品表', chest,
                          lambda value: value is not None and value['pending'] is None, expected='LootTable cleared')
-    if capture:
-        path = case.runtime.directory / f'loot-observation-{capture}.png'
-        frame = capture_frame(case, path)
-        case.record['screenshots'].append(frame | dict(relative=path.name, purpose='acceptance', actionId=case.last_action))
-        case.equal('截图显示原版容器', frame['screen'].endswith('ContainerScreen'), True)
-    if take:
-        case.action('client', 'Probe.observationQuickTakeChest()')
-        case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
-        move_player(case, ARENA_POSITION, (180, 0))
+    path = case.runtime.directory / 'loot-observation-actual-chest.png'
+    frame = capture_frame(case, path)
+    case.record['screenshots'].append(frame | dict(relative=path.name, purpose='acceptance', actionId=case.last_action))
+    case.equal('截图显示原版容器', frame['screen'].endswith('ContainerScreen'), True)
+    case.action('client', 'Probe.observationQuickTakeChest()')
+    case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
+    move_player(case, ARENA_POSITION, (180, 0))
     return {'before': before, 'opened': opened}
 
 
@@ -320,22 +308,7 @@ def reload_fixture(case, pack, before):
     case.runtime.reinstall()
 
 
-def sync_actor(case, table, *, environment=None):
-    label = 'screen.unsuspiciousblock.archaeology_journal.simulation.'
-    query = lambda: case.client.evaluate(expression('observationScenario', table))
-    case.click('journal/tab/scenario')
-    button = case.client.evaluate(expression('label', label + 'probe.button'))
-    case.click({'name': button})
-    current = wait_for(query, lambda value: value and not value['pending']
-                       and (value['hasNotes'] if environment is None else value['environment'] == environment)
-                       and value['status'] in ('UNCOMPUTED', 'PENDING', 'CACHED'), timeout=45)
-    if current['status'] == 'UNCOMPUTED':
-        button = case.client.evaluate(expression('label', label + 'calculate'))
-        case.click({'text': button})
-    return read_selected(case, table, 'FULL')
-
-
-def commit_scenario(case, luck, *, table=CHILD, capture='committed-scenario'):
+def commit_scenario(case, luck):
     def label(key):
         return case.client.evaluate(expression('label', f'screen.unsuspiciousblock.archaeology_journal.simulation.{key}'))
 
@@ -347,29 +320,9 @@ def commit_scenario(case, luck, *, table=CHILD, capture='committed-scenario'):
                case.action('client', expression('observationEditNumber', label('params.luck'), str(luck), apply_label)),
                str(luck))
     case.click({'name': apply_label})
-    result = read_selected(case, table, 'FULL', luck=luck)
-    case.screenshot(capture)
+    result = read_selected(case, CHILD, 'FULL', luck=luck)
+    case.screenshot('committed-scenario')
     return result
-
-
-def cache_logs(case, phase, *, tables=(), after=None):
-    directory = case.runtime.directory / 'server' / 'logs'
-    names = ('latest.log', 'debug.log')
-    matches = ['Loot simulation details: table=', 'Loot simulation completed: table=',
-               'Loot simulation result discarded: table=', 'Loot measurement cache: table=']
-    watched = tuple(f'table={table}{separator}' for table in tables for separator in (' ', ',')) if tables else (NAMESPACE + ':',)
-    rows = {}
-    for name in names:
-        path = directory / name
-        if path.is_file():
-            related = [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
-                       if CACHE_SUMMARY.search(line)
-                       or (any(table in line for table in watched) and any(match in line for match in matches))]
-            previous_count = len(after.get(name, ())) if after is not None else 0
-            rows[name] = related[previous_count:]
-    path = case.runtime.directory / f'observation-{phase}-server.json'
-    write_json(path, rows)
-    return rows
 
 
 def enable_observation_diagnostics(runtime):
@@ -389,11 +342,17 @@ def enable_observation_diagnostics(runtime):
         runtime.launch['server'].insert(0, f'-Dlog4j2.configurationFile={path.resolve()}')
 
 
-def restored_scenario_logs(path, generation, input_key):
-    return [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
-            if (hit := MEASUREMENT_CACHE.search(line)) and hit['table'] == CHILD
-            and hit['status'] == 'hit' and hit['baseline'] == 'false'
-            and int(hit['generation']) == generation and hit['input'] == input_key]
+def restart_cache_state(path, generation, input_key):
+    hit = completed = False
+    with path.open(encoding='utf-8', errors='replace') as log:
+        for line in log:
+            if f'Loot simulation completed: table={CHILD} ' in line and f' input={input_key} ' in line:
+                completed = True
+            match = MEASUREMENT_CACHE.search(line)
+            if (match and match['table'] == CHILD and match['status'] == 'hit' and match['baseline'] == 'false'
+                    and int(match['generation']) == generation and match['input'] == input_key):
+                hit = True
+    return {'measurementHit': hit, 'workerCompleted': completed}
 
 
 def run(case, pack, record):
@@ -404,7 +363,10 @@ def run(case, pack, record):
     draws = record['draws'] = draw_counts(case, parent=(PARENT, False), nativeChild=(CHILD, True), standalone=(CHILD, False))
     record['comparisons'] = compare_pages(case, pack, pages, draws)
     record['variants'] = compare_variants(case, pages['brush'], draws['nativeChild'])
-    record['initialLogs'] = cache_logs(case, 'initial')
+    log_path = case.runtime.directory / 'server/logs/latest.log'
+    with log_path.open(encoding='utf-8', errors='replace') as log:
+        evaluated = any(NAMESPACE + ':' in line and COMPLETION.search(line) for line in log)
+
     order_query = expression('observationActiveOrder', [f'{NAMESPACE}:{name}' for name in MODIFIER_ORDER[1:]])
     initial_order = record['initialModifierOrder'] = case.server.evaluate(order_query)
     reload_fixture(case, pack, pages['parent']['generation'])
@@ -432,7 +394,10 @@ def run(case, pack, record):
     record['scenarioComparison'] = compare_draws(case, '已提交幸运值下的铁剑与原生抽取相容',
                                                  record['committedScenario']['items'][VARIANT_ITEM],
                                                  draws['scenario']['hits'][VARIANT_ITEM])
-    record['reloadLogs'] = cache_logs(case, 'reload', after=record['initialLogs'])
+    with log_path.open(encoding='utf-8', errors='replace') as log:
+        missed = any((match := MEASUREMENT_CACHE.search(line)) and match['status'] == 'miss'
+                     and match['table'] == CHILD and int(match['generation']) == record['reloaded']['generation']
+                     for line in log)
 
     case.restart_server()
     open_table(case, CHILD)
@@ -441,32 +406,13 @@ def run(case, pack, record):
     for key in ('items', 'children', 'input'):
         case.equal(f'同世界重启恢复已提交场景的 {key}', record['restarted'][key], record['committedScenario'][key])
     case.screenshot('restarted')
-    log_path = case.runtime.directory / 'server' / 'logs' / 'latest.log'
-    input_key = record['restarted']['input']
-    measurement_hits = case.expect(
-        '同世界重启命中测量磁盘缓存日志',
-        lambda: restored_scenario_logs(log_path, record['restarted']['generation'], input_key),
-        bool,
-        expected='measurement cache hit',
-    )
-    record['restartLogs'] = cache_logs(case, 'restart')
-    restarted_logs = record['restartLogs']['latest.log']
-    worker_completions = [line for line in restarted_logs if f'Loot simulation completed: table={CHILD} ' in line
-                          and f' input={input_key} ' in line]
-    record['cache'] = {
-        'initialEvaluations': sum(bool(COMPLETION.search(line)) for line in record['initialLogs']['latest.log']),
-        'reloadMeasurementMisses': [
-            line for line in record['reloadLogs']['latest.log']
-            if (miss := MEASUREMENT_CACHE.search(line)) and miss['status'] == 'miss'
-            and miss['table'] == CHILD and int(miss['generation']) == record['reloaded']['generation']
-        ],
-        'restartScenarioMeasurementHits': measurement_hits,
-        'restartScenarioWorkerCompletions': worker_completions,
-    }
-    case.equal('首次打开完成场景求值', record['cache']['initialEvaluations'] > 0, True)
-    case.equal('音色标签变更后原场景测量失配', bool(record['cache']['reloadMeasurementMisses']), True)
-    case.equal('同世界重启从磁盘恢复已提交场景', bool(measurement_hits), True)
-    case.equal('同输入恢复跳过后台模拟作业', worker_completions, [])
+    restarted = record['restarted']
+    cache = case.expect('同世界重启命中测量磁盘缓存日志',
+                        lambda: restart_cache_state(log_path, restarted['generation'], restarted['input']),
+                        lambda state: state['measurementHit'], expected={'measurementHit': True})
+    case.equal('首次打开完成场景求值', evaluated, True)
+    case.equal('音色标签变更后原场景测量失配', missed, True)
+    case.equal('同输入恢复跳过后台模拟作业', cache['workerCompleted'], False)
 
 
 def main(argv=None):

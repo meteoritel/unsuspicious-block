@@ -43,8 +43,8 @@ Probe.lootInjectionChestSeeds = function (tableId, seeds) {
     return lootBestChestSeeds(tableId, this.player(), [0.5, 100.5, 1.5], seeds, true);
 };
 
-Probe.lootInjectionUnlock = function (tableIds, player, deferWarm) {
-    if (player === undefined) player = lootProbePlayer();
+Probe.lootInjectionUnlock = function (tableIds) {
+    var player = lootProbePlayer();
     var catalog = Probe.lootCatalogBridge();
     var level = Probe.server().overworld();
     var pos = new (Probe.type('net.minecraft.core.BlockPos'))(0, 100, 0);
@@ -66,7 +66,7 @@ Probe.lootInjectionUnlock = function (tableIds, player, deferWarm) {
         }
         if (catalog.unlocked(player, id)) tables.add(id);
     });
-    if (!deferWarm) catalog.registerPrewarm(player, tables);
+    catalog.registerPrewarm(player, tables);
 };
 
 Probe.lootInjectionScenario = function (tableId, luck, request) {
@@ -83,21 +83,20 @@ Probe.lootToolBindings = function (tableId) {
     return JSON.parse(String(this.lootCatalogBridge().toolBindings(lootProbePlayer(), this.id(tableId))));
 };
 
-Probe.compatibilityState = function (tables) {
+Probe.lootCatalogState = function (tables) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tables.forEach(function (table) { ids.add(Probe.id(table)); });
-    return JSON.parse(String(this.lootCatalogBridge().compatibilityState(lootProbePlayer(), ids)));
+    return JSON.parse(String(this.lootCatalogBridge().catalogState(lootProbePlayer(), ids)));
 };
 
 // 每次只读一小页。解锁前必须立即返回 busy，常规断言允许未收录表。
-Probe.lootInjectionPage = function (tables, bindings, mode) {
-    var started = Date.now(), state = this.compatibilityState([]);
-    var strict = mode === 'compatibility', immediate = mode === 'beforeUnlock';
-    if (!immediate && (state.busy || (strict && !state.ready))) return null;
+Probe.lootInjectionPage = function (tables, bindings, beforeUnlock) {
+    var started = Date.now(), state = this.lootCatalogState([]);
+    if (!beforeUnlock && state.busy) return null;
     var page = {state: state, rows: {}}, used = JSON.stringify(page).length;
     for (var i = 0; i < tables.length; i++) {
         var table = tables[i], row = this.lootInjection(table);
-        if (!immediate && (row.busy || row.status === 'PENDING' || (strict && row.status === null))) continue;
+        if (!beforeUnlock && (row.busy || row.status === 'PENDING')) continue;
         if (bindings.indexOf(table) >= 0) row.toolBindings = this.lootToolBindings(table);
         used += JSON.stringify(row).length + table.length + 4;
         if (used > 99000) {
@@ -127,26 +126,6 @@ function activeLootModifier(modifierId) {
     return Probe.lootModifierBridge().active().get(Probe.id(modifierId));
 }
 
-Probe.lootOpaqueCalls = function (ids) {
-    var result = {};
-    ids.forEach(function (id) {
-        var row = activeLootModifier('usb_probe_blackbox:' + id).observation();
-        result[id] = {trials: Number(row.get('trials')), realDraws: Number(row.get('realDraws')), ticks: Number(row.get('ticks')),
-            unsafe: Number(row.get('unsafe')), origins: Array.from(row.get('origins'), String),
-            biomes: Array.from(row.get('biomes'), String).sort()};
-    });
-    return result;
-};
-
-Probe.lootWatchOpaqueChunks = function (start) {
-    var fixture = this.type('com.meteorite.tools.lootprobe.OpaqueDraw');
-    if (start) {
-        fixture.watchChunks();
-        return true;
-    }
-    return Array.from(fixture.finishWatchingChunks(), String).sort();
-};
-
 Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tableIds.forEach(function (id) { ids.add(Probe.id(id)); });
@@ -156,12 +135,6 @@ Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
 
 Probe.lootInjectionActiveOrder = function () {
     return this.lootModifierBridge().activeOrder().toArray().map(String);
-};
-
-Probe.lootInjectionTicks = function () {
-    var server = Probe.server(), id = Probe.type('java.util.UUID').fromString('00000001-0000-0002-0000-000300000004');
-    var entity = server.overworld().getEntity(id);
-    return {server: Number(server.getTickCount()), entity: entity === null ? null : Number(entity.tickCount)};
 };
 
 Probe.lootLocationFacts = function (structureId, x, z) {

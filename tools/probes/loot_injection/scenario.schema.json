@@ -15,7 +15,6 @@
         "pack": {"type": "string", "description": "loot_injection 下的数据包目录"},
         "rebuild": {"type": "boolean", "description": "重载并重建目录"},
         "track": {"type": "string", "description": "额外收录的表 ID"},
-        "mods": {"type": "array", "items": {"type": "string"}, "description": "外部模组及依赖"},
         "language": {"type": "string", "description": "客户端语言"},
         "warm": {"type": "boolean", "description": "要求提供已有概率缓存"}
       }
@@ -50,12 +49,6 @@
     "loaderOrderedRules": {"type": "boolean"},
     "loaderOrderedDraws": {"type": "object"},
     "sampleCounts": {"type": "object"},
-    "fixtureDatapackGlms": {"type": "boolean"},
-    "blackboxFixture": {"type": "boolean"},
-    "phases": {"type": "array", "items": {"type": "string"}},
-    "include": {"type": "array", "items": {"type": "string"}},
-    "overlay": {"type": "string"},
-    "estimatedTrial": {"type": "object"},
-    "trust": {"type": "object"}
+    "fixtureDatapackGlms": {"type": "boolean"}
   }
 }

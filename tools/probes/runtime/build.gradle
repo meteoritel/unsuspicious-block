@@ -8,17 +8,9 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(host.java_version as int
 
 repositories {
     mavenCentral()
-    maven { url = 'https://maven.blamejared.com' }
 }
 
-def includeRecipeCards = providers.gradleProperty('include_recipe_cards').orElse('false').get().toBoolean()
 def probeNeoForge = providers.gradleProperty('probe_neoforge_version').orElse(host.neoforge_version).get()
-def probeJei
-if (includeRecipeCards) {
-    probeJei = configurations.detachedConfiguration(
-            dependencies.create("mezz.jei:jei-${host.minecraft_version}-neoforge:${host.jei_version}"))
-    probeJei.transitive = false
-}
 neoForge {
     version = probeNeoForge
     runs {
@@ -37,9 +29,7 @@ tasks.register('prepareProbeRuntime') {
         def launcher = javaToolchains.launcherFor(java.toolchain).get().executablePath.asFile
         def directory = layout.buildDirectory.dir('moddev').get().asFile
         def output = probeLaunchDir.isPresent() ? file(probeLaunchDir.get()) : layout.buildDirectory.get().asFile
-        def result = [java: launcher.absolutePath, minecraft: host.minecraft_version,
-                      neoforge: probeNeoForge, jei: includeRecipeCards ? host.jei_version : null]
-        if (probeJei != null) result.jeiJar = probeJei.singleFile.absolutePath
+        def result = [java: launcher.absolutePath, minecraft: host.minecraft_version, neoforge: probeNeoForge]
         probeSides.each { side ->
             def arguments = ['Classpath', 'VmArgs', 'ProgramArgs'].collect { "${side}Run${it}.txt".toString() }
             def legacyClasspath = "${side}LegacyClasspath.txt"

@@ -1,6 +1,6 @@
 {
   "$schema": "../scenario.schema.json",
-  "launch": {"fixture": true, "mods": ["Archaion", "AAA Particles"]},
+  "launch": {"fixture": true},
   "tables": {
     "usb_loot_probe:archaeology/luck_distribution": {
       "status": "COMPLETE",
@@ -21,9 +21,6 @@
     "minecraft:chests/ancient_city": {
       "items": {
         "minecraft:silence_armor_trim_smithing_template": [0.0125, 0.0125]
-      },
-      "evidence": {
-        "minecraft:filled_map": {"kind": "Interval"}
       }
     }
   },

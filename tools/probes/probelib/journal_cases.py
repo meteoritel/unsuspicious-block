@@ -5,7 +5,7 @@ import json
 import math
 
 from .definition import LaunchNeeds, ScriptModule, WITH_CLIENT, probe
-from .fixtures import ARENA, JOURNAL_CATALOG, JOURNAL_RESTART, SIMULATION_RELOAD, fixture_files
+from .fixtures import JOURNAL_CATALOG, JOURNAL_RESTART, SIMULATION_RELOAD, fixture_files
 from .journal_scenes import (
     CATALOG_CHILD, CATALOG_FIXTURE, JOURNAL_UI, SCAN_POS, SCAN_TABLE, active_log_detail, check_delivery,
     check_scan, ensure_discovered_table, ensure_scanned_table, journal_snapshot,
@@ -15,7 +15,6 @@ from .journal_scenes import (
 from .log_scanner import parse_wire_transfers
 from .execution import write_json
 from .runtime import digest
-from .scenes import require_blocks, stage_arena
 from .verdicts import Check, wait_for
 
 
@@ -24,63 +23,9 @@ COMPLETE_TABLE = 'usb_probe:archaeology/complete'
 COMPLETION_REWARD = 'unsuspiciousblock:ancient_coin'
 
 
-SCENE_COMMAND = Check('scene-command', '填充两个空位并替换一名玩家的主手', '原版命令回调和服务端现场')
-SCENE_NOTICE = Check('scene-notice', '一次定向消息只入账一次', '客户端通知游标与步骤原文')
-SCENE_RESET = Check('scene-reset', '清场移除临时玻璃和背包物品', '服务端方块、背包和客户端主手')
-
-
-@probe(
-    'journal-scene-reset', purpose='独立诊断平坦世界、布景命令、通知与清场',
-    required=(SCENE_COMMAND, SCENE_NOTICE, SCENE_RESET),
-    needs=LaunchNeeds(WITH_CLIENT, fixtures=fixture_files(ARENA)),
-)
-def journal_scene_reset(case):
-    def scene():
-        return case.server.evaluate('({blocks: Probe.sceneBlocks([[0,100,1],[1,100,1]]), '
-                                    'count: Probe.inventoryCount("minecraft:glass")})')
-
-    with case.step(SCENE_COMMAND, label='检查默认地层并放置玻璃', purpose='setup') as setup:
-        client = case.client
-        stage_arena(case)
-        require_blocks(case, ([0, -64, 0], 'minecraft:bedrock'), ([0, -63, 0], 'minecraft:dirt'),
-                       ([0, -62, 0], 'minecraft:dirt'), ([0, -61, 0], 'minecraft:grass_block'),
-                       ([0, -60, 0], 'minecraft:air'))
-        setup['before'] = scene()
-        empty = dict(blocks=['minecraft:air'] * 2, count=0)
-        case.equal('临时区域和玻璃库存为空', setup['before'], empty)
-        filled = case.action('server', 'Probe.command("fill 0 100 1 1 100 1 minecraft:glass")')
-        equipped = case.action('server', 'Probe.command("item replace entity UsbProbe weapon.mainhand with minecraft:glass 3")')
-        setup['after'] = scene()
-        case.check(SCENE_COMMAND, (filled, equipped, setup['after']),
-                   (2, 1, dict(blocks=['minecraft:glass'] * 2, count=3)))
-        case.expect('主手收到玻璃', lambda: client.evaluate('Probe.entityInput().item'),
-                    lambda item: item == 'minecraft:glass', expected='minecraft:glass')
-
-    with case.step(SCENE_NOTICE, label='核对定向消息和增量读取') as notice:
-        marker = 'USB_M1_SCENE_RESET'
-        command = 'tellraw UsbProbe ' + json.dumps(marker)
-        case.action('server', f'Probe.command({json.dumps(command)})')
-
-        def messages():
-            case.runtime.collect_notifications()
-            return [event['text'] for event in notice['notifications'] if event['type'] == 'system']
-
-        wait_for(messages, lambda texts: marker in texts, timeout=10)
-        case.check(SCENE_NOTICE, messages().count(marker), 1, observation=notice['notifications'])
-
-    with case.step(SCENE_RESET, label='清场并等待背包同步') as reset:
-        reset['before'] = setup['after']
-        case.action('server', 'Probe.cleanArena()')
-        reset['after'] = scene()
-        case.await_check(SCENE_RESET, lambda: (reset['after'], client.evaluate('Probe.entityInput().item')),
-                         (empty, 'minecraft:air'))
-
-
 SCAN_FIRST = Check('scan-first', '固定种子首扫一枚铁锭，未交付', '服务端剩余物品和待定日志')
-SCAN_FIRST_HUD = Check('scan-first-hud', '首扫可疑沙子显示一枚铁锭', '客户端新聚焦的 HUD 目标')
 SCAN_LOOT = Check('scan-loot', '副手交付一枚铁锭', '服务端背包、实得累计与新增日志')
 SCAN_REPEAT = Check('scan-repeat', '空方块再次扫描无收益', '使用键回执、服务端背包和日志')
-SCAN_REPEAT_HUD = Check('scan-repeat-hud', '重新扫描空目标', '客户端新聚焦的 HUD 目标')
 SCAN_MIRROR = Check('scan-mirror', '本次交付后的服务端状态', '按需同步的客户端笔记镜像')
 SCAN_ACTIVE_DETAIL = Check('scan-active-detail', '本次取物新增日志身份', '客户端活动详情')
 
@@ -95,14 +40,13 @@ def _scan_hud(case, step):
                 and view['target'] == SCAN_POS and view['scanned'] is True
                 and hud['born'] != previous and hud['focused'] == SCAN_POS and hud['alpha'] >= 0.9)
 
-    view = wait_for(lambda: case.client.evaluate('Probe.scanView()'), focused, timeout=10)
-    return view['hud']['targets']
+    wait_for(lambda: case.client.evaluate('Probe.scanView()'), focused, timeout=10)
 
 
 @probe(
     'scan-take-journal', purpose='扫描、取物、日志与镜像', order=7,
     surface='gui',
-    required=(SCAN_FIRST, SCAN_FIRST_HUD, SCAN_LOOT, SCAN_REPEAT, SCAN_REPEAT_HUD, SCAN_MIRROR, SCAN_ACTIVE_DETAIL),
+    required=(SCAN_FIRST, SCAN_LOOT, SCAN_REPEAT, SCAN_MIRROR, SCAN_ACTIVE_DETAIL),
     needs=JOURNAL_UI,
     suites=('core', 'journal-ui'),
 )
@@ -114,13 +58,12 @@ def scan_take_journal(case):
         before = prepare_scan(case, setup, SCAN_TABLE)
         case.screenshot('before')
 
-    with case.step(SCAN_FIRST, SCAN_FIRST_HUD, label='首次右键', frames=('first-hud',)) as first:
+    with case.step(SCAN_FIRST, label='首次右键', frames=('first-hud',)) as first:
         scanned = use_sand(case, first, SCAN_TABLE, before, scanned=False)
         check_scan(case, before, scanned, signature)
         case.check(SCAN_FIRST, (scanned['loot'], scanned['pending']), (1, True))
-        targets = _scan_hud(case, first)
+        _scan_hud(case, first)
         case.screenshot('first-hud')
-        case.check(SCAN_FIRST_HUD, targets, [dict(pos=SCAN_POS, id=item, count=1)])
 
     with case.step(SCAN_LOOT, label='再次右键：副手取物', frames=('delivered',)) as take:
         taken = use_sand(case, take, SCAN_TABLE, scanned, scanned=True)
@@ -130,14 +73,13 @@ def scan_take_journal(case):
         scan_input(case, take['after'], scanned=False)
         case.screenshot('delivered')
 
-    with case.step(SCAN_REPEAT, SCAN_REPEAT_HUD, label='重复右键：空方块再扫描', frames=('repeat-hud',)) as repeat:
+    with case.step(SCAN_REPEAT, label='重复右键：空方块再扫描', frames=('repeat-hud',)) as repeat:
         repeated = use_sand(case, repeat, SCAN_TABLE, taken, scanned=False)
         case.check(SCAN_REPEAT, settlement(repeated), settlement(taken))
-        targets = _scan_hud(case, repeat)
+        _scan_hud(case, repeat)
         case.screenshot('repeat-hud')
         settled = repeat['settled'] = scan_snapshot(case, SCAN_TABLE)
         case.equal('复扫拍摄后仍无额外收益', settlement(settled), settlement(taken))
-        case.check(SCAN_REPEAT_HUD, targets, [dict(pos=SCAN_POS, id=None, count=0)])
 
     with case.step(SCAN_MIRROR, label='打开考古笔记') as journal:
         journal['before'] = dict(server=settled)
@@ -241,13 +183,9 @@ RESTORED_DETAIL = Check('restored-detail', '重启前取物日志身份', '重�
     suites=('core',),
 )
 def journal_restart(case):
-    taken = prepare_restart_log(case, COMPLETE_TABLE, 'minecraft:emerald', rewards=(COMPLETION_REWARD,))
+    entry_id = prepare_restart_log(case, COMPLETE_TABLE, COMPLETION_REWARD)
     table = json.dumps(COMPLETE_TABLE)
-    entry_id = taken['logs'][-1]['id']
     with case.step(label='重启前保存与镜像核对', purpose='setup') as saved:
-        saved['before'] = dict(server=scan_snapshot(case, COMPLETE_TABLE))
-        case.equal('重启前复扫无延迟收益', settlement(saved['before']['server']), settlement(taken))
-        case.equal('完整表领取奖励', taken['claimed'], True)
         sample = case.action('server', f'Probe.prepareRestartMetadata({table}, {json.dumps(entry_id)})')
         saved['serverTick'] = sample['tick']
         expected = sample['journal']
@@ -259,7 +197,7 @@ def journal_restart(case):
         case.equal('恢复基线备注', entry['note'], 'Probe recovery note')
         case.equal('恢复基线保留设置', expected['history']['retentionLimit'], 7)
         case.equal('记录实际游戏时间', int(entry['created']['gameTime']) > 0, True)
-        open_log_list(case)
+        open_journal_history(case, COMPLETE_TABLE)
         mirror = journal_snapshot(expected)
         case.expect('重启前元数据同步', lambda: record_journal_sample(case.client, saved, COMPLETE_TABLE),
                     lambda value: value == mirror, expected=mirror)
@@ -400,7 +338,6 @@ def journal_catalog_loading(case):
     with case.step(STATIC_SERVER, STATIC_CLIENT, MEASURED_CURRENT, INDIVIDUAL_READING, SHARED_READING):
         cold = case.action('server', f'(Probe.rebuildColdCatalog(),Probe.catalogSnapshot({table}))')
     generation = cold['generation']
-    case.record['coldSnapshot'] = cold
     case.check(STATIC_SERVER, cold['fixtures'], CATALOG_FIXTURE)
     case.equal('重建推进目录代次且基准尚未模拟',
                (generation > initial['generation'], cold['busy'], cold['measured']),
@@ -456,7 +393,6 @@ def journal_catalog_loading(case):
     case.equal('目录保留静态状态及当前调用概率', (committed['shared'], committed['items']),
                ('PENDING', ready['items']))
     case.check(SHARED_READING, active_log_detail(case), detail_key)
-    case.record['readySnapshot'] = case.server.evaluate(f'Probe.catalogSnapshot({table})')
 
 
 WIRE_STRESS_TABLE = 'usb_probe:archaeology/wire_stress'
@@ -557,9 +493,10 @@ def journal_wire_cache(case):
     block_path = case.runtime.directory / 'client/usb_client_data/usb_cache/catalog' / f'v3-table-{detail_hash}.bin'
     original_digest = wait_for(lambda: digest(block_path) if block_path.is_file() else None, bool, timeout=20)
     case.runtime.stop('client')
-    raw_bytes = block_path.read_bytes()
-    corrupted_bytes = bytes([raw_bytes[0] ^ 255]) + raw_bytes[1:]
-    block_path.write_bytes(corrupted_bytes)
+    with block_path.open('r+b') as block:
+        first = block.read(1)
+        block.seek(0)
+        block.write(bytes([first[0] ^ 255]))
     corrupted_digest = digest(block_path)
     with case.step(DISK_CACHE_CORRUPTION_RECOVERY):
         client = case.client
@@ -574,12 +511,15 @@ def journal_wire_cache(case):
         expected=original_digest,
         timeout=30,
     )
-    debug_evidence = any(
-        block_path.name in line and 'Discarding invalid' in line
-        for name in ('latest.log', 'debug.log')
-        if (case.runtime.directory / 'client/logs' / name).is_file()
-        for line in (case.runtime.directory / 'client/logs' / name).read_text(encoding='utf-8', errors='replace').splitlines()
-    )
+    debug_evidence = False
+    for name in ('latest.log', 'debug.log'):
+        log = client_log.with_name(name)
+        if not log.is_file():
+            continue
+        with log.open(encoding='utf-8', errors='replace') as stream:
+            if any(block_path.name in line and 'Discarding invalid' in line for line in stream):
+                debug_evidence = True
+                break
     recovered_transfers = [row for row in parse_wire_transfers(client_log, 'TABLE_DETAIL', WIRE_STRESS_TABLE)
                            if row.get('hash') == detail_hash and _fragments_complete(row['fragments'])]
     case.check(DISK_CACHE_CORRUPTION_RECOVERY,

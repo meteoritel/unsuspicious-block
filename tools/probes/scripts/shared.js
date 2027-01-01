@@ -2,6 +2,8 @@ var Probe = {
     actions: {},
     action: function(id, execute) {
         if (Object.prototype.hasOwnProperty.call(this.actions, id)) return this.actions[id];
+        // 同一端串行派发；下一个动作开始后，旧动作不会再被查询。
+        this.actions = {};
         this.actions[id] = {state: 'running'};
         try {
             var value = execute(id);

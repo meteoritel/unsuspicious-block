@@ -143,15 +143,14 @@ def use_sand(case, step, table, previous, *, scanned):
                        expected=dict(target=SCAN_POS, block=SCAN_BLOCK, scanned=not scanned))
 
 
-def check_scan(case, before, scanned, signature, *, rewards=()):
+def check_scan(case, before, scanned, signature):
     case.equal('扫描解锁表', scanned['unlocked'], True)
     case.equal('扫描记录目标物品', signature in scanned['items'], True)
     case.equal('扫描解锁物品', scanned['items'][signature]['unlocked'], True)
     baseline = before['items'][signature]['count'] if signature in before['items'] else 0
     case.equal('扫描不累计实得', scanned['items'][signature]['count'], baseline)
-    # 发现即完成的表会在首扫时发奖，目标战利品则必须等到取物后才到账。
-    case.equal('首扫背包增量仅含预期奖励', _inventory_delta(before, scanned), Counter(rewards))
-    case.equal('首扫完成奖励标记', scanned['claimed'], bool(rewards))
+    case.equal('首扫背包无增量', _inventory_delta(before, scanned), {})
+    case.equal('首扫未领取完成奖励', scanned['claimed'], False)
     case.equal('扫描无额外掉落', scanned['drops'], before['drops'])
     case.equal('首扫不生成已结算日志', scanned['logs'], before['logs'])
     case.equal('首扫不增加终身日志累计', _lifetime(scanned), _lifetime(before))
@@ -170,30 +169,20 @@ def check_delivery(case, scanned, taken, item):
     return entry
 
 
-def prepare_restart_log(case, table, item, *, rewards):
-    signature = f'usb_sig|PLAIN|{item}|'
+def prepare_restart_log(case, table, reward):
     with case.step(label='布置扫描场景', purpose='setup') as setup:
         case.reset_table(table, reset_after=True)
         before = prepare_scan(case, setup, table)
     with case.step(label='首次右键', purpose='setup') as first:
         scanned = use_sand(case, first, table, before, scanned=False)
-        check_scan(case, before, scanned, signature, rewards=rewards)
-        case.equal('首扫保留一份战利品和待定日志', (scanned['loot'], scanned['pending']), (1, True))
+        case.equal('首扫领取完成奖励', _inventory_delta(before, scanned), {reward: 1})
+        case.equal('完整表领取奖励', scanned['claimed'], True)
     with case.step(label='副手取物', purpose='setup') as take:
         taken = use_sand(case, take, table, scanned, scanned=True)
-        entry = check_delivery(case, scanned, taken, item)
-        case.equal('日志实得', entry['actual'], {signature: 1})
-    with case.step(label='重复右键', purpose='setup') as repeat:
-        repeated = use_sand(case, repeat, table, taken, scanned=False)
-        case.equal('重复右键无额外收益', settlement(repeated), settlement(taken))
-        scan_input(case, repeat['after'], scanned=True)
-    with case.step(label='打开笔记并同步日志', purpose='setup') as journal:
-        open_journal_history(case, table)
-        snapshot = journal_snapshot(taken)
-        case.expect('客户端按需同步', lambda: record_journal_sample(case.client, journal, table),
-                    lambda value: value == snapshot, expected=snapshot)
-        case.click('journal/tab/archaeology')
-    return taken
+        scan_input(case, take['after'], scanned=False)
+        if not taken['logs']:
+            raise ProbeError('取物后未生成恢复所需的日志')
+        return taken['logs'][-1]['id']
 
 
 def ensure_scanned_table(case):

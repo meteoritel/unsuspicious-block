@@ -85,7 +85,6 @@ public final class UseClientProbe {
     public static String scanView() {
         var client = Minecraft.getInstance();
         var player = client.player;
-        var window = client.getWindow();
         var state = new LinkedHashMap<String, Object>();
         var target = client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                 ? hit.getBlockPos() : null;
@@ -95,18 +94,14 @@ public final class UseClientProbe {
         state.put("scanned", entity instanceof BrushableBlockEntityScanState scan
                 ? scan.unsuspiciousblock$isScanner(player.getUUID()) : null);
         state.put("tick", player.tickCount);
-        state.put("position", List.of(player.getX(), player.getY(), player.getZ()));
         state.put("mainHand", BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()).toString());
         state.put("offHand", BuiltInRegistries.ITEM.getKey(player.getOffhandItem().getItem()).toString());
         state.put("rightClickDelay", ((MinecraftAccessor) client).usbProbe$getRightClickDelay());
         state.put("screen", client.screen == null ? null : client.screen.getClass().getName());
         state.put("loading", client.getOverlay() != null);
-        state.put("window", List.of(window.getWidth(), window.getHeight()));
-        state.put("guiScale", window.getGuiScale());
-        state.put("language", client.getLanguageManager().getSelected());
         state.put("hideGui", client.options.hideGui);
         state.put("hudEnabled", ReaderScanHudState.isHudEnabled());
-        state.put("hud", WikiClientProbe.readerSnapshot());
+        state.put("hud", WikiClientProbe.readerSnapshot(ReaderScanHudState.snapshot()));
         return JournalSnapshot.json(state);
     }
 

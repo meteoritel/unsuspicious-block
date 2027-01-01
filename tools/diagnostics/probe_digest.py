@@ -46,7 +46,7 @@ def _extract_outcomes(run: RunEvidence) -> dict:
         items.append(entry)
     return dict(
         runId=primary.get('runId', run.directory.name), primaryFile=run.filename,
-        selected=primary.get('selected'), unselected=primary.get('unselected'),
+        selected=primary.get('selected'),
         execution=primary.get('execution'), mechanical=primary.get('mechanical'),
         primaryStatus=primary.get('primaryStatus'), primaryFailure=primary.get('primaryFailure'),
         review=review, status=primary.get('status'), exitCode=primary.get('exitCode'),
@@ -55,7 +55,7 @@ def _extract_outcomes(run: RunEvidence) -> dict:
     )
 
 
-def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any]:
+def build_digest(run_dir: Path) -> dict[str, Any]:
     """生成当前证据摘要，机器状态和日志索引保持发布时口径。"""
     run = RunEvidence.open(run_dir)
     logs = run.logs
@@ -94,20 +94,14 @@ def build_digest(run_dir: Path, *, include_noise: bool = False) -> dict[str, Any
         missingLogs=logs['missingLogs'],
         crashes=logs['crashes'],
         shutdownJstacks=logs['shutdownJstacks'],
-        ticksBehindCount=len(logs['ticksBehind']),
         unknownIssues=logs['unknownIssues'],
         expectedFixtureWarnings=logs['expectedFixtureWarnings'],
-        knownEnvNoiseCount=sum(item['count'] for item in logs['knownEnvNoise']),
         rpc=dict(
             files=logs['rpc']['files'],
-            totalCalls=logs['rpc']['totalCalls'],
             errorCount=len(logs['rpc']['errors']),
             errors=logs['rpc']['errors'][:10],
-            slowCalls=logs['rpc']['slowCalls'][:10],
         ),
     )
-    if include_noise:
-        log_summary['knownEnvNoise'] = logs['knownEnvNoise']
     if 'copies' in logs:
         log_summary['copies'] = logs['copies']
 
@@ -166,14 +160,12 @@ def format_markdown(digest: dict) -> str:
         lines.append(line)
         if item.get('reportError'):
             lines.append(f'  - 报告发布失败：{item["reportError"]}')
-        if item.get('framePolicy') == 'text-only':
-            lines.append('  - 仅采集 Tooltip 文本，未审画面。')
         if 'worldGroup' in item:
             lines.append(f'  - 同档组 `{item["worldGroup"]}` · {item["worldReason"]}')
         if 'scenarioLogs' in item:
             lines.append(f'  - 场景日志：{_windows(item["scenarioLogs"])}')
         for action in item['actions']:
-            lines.append(f'  - 动作 `{json.dumps(action, ensure_ascii=False)}`')
+            lines.append(f'  - 动作 `{action["id"]}`：{action["status"]} {action.get("error", "")}')
         for step in item['steps']:
             lines.append(f'  - `{step["id"]}` {step["label"]} · {step["purpose"]}')
             for field, label in (('observations', '检查与断言'), ('frames', '原图')):
@@ -191,9 +183,6 @@ def format_markdown(digest: dict) -> str:
         for ref, row in observations(item):
             lines.append(f'  - `{ref}` [{row["status"]}] {row.get("reason", "")} '
                          f'预期 `{row.get("expected")!r}` · 实测 `{row.get("actual")!r}`')
-            for field, label in (('observation', '实际读回'), ('sample', '样本输出')):
-                if field in row:
-                    lines.append(f'    - {label}：`{json.dumps(row[field], ensure_ascii=False)}`')
 
     lines.extend(['', '## 2. 日志异常'])
     for source in logs['scannedFiles']:
@@ -203,8 +192,6 @@ def format_markdown(digest: dict) -> str:
         lines.append(f'- RPC `{path}`')
     for path in logs['shutdownJstacks']:
         lines.append(f'- 停机线程栈 `{path}`')
-    for copy, original in logs.get('copies', {}).items():
-        lines.append(f'- 同档副本 `{copy}` → `{original}`')
     for session in outcomes['sessions']:
         if 'plan' in session:
             lines.append(f'- 场景计划 `{session["plan"]}`')
@@ -213,8 +200,6 @@ def format_markdown(digest: dict) -> str:
                 lines.append(f'- 会话 `{session["name"]}` 清理失败：{error}')
         for row in session['tailLogs']:
             lines.append(f'- 尾段 PID {row["pid"]} `{row["file"]}:{row["byteOffset"]}+{row["byteLength"]}`')
-        for event in session['sessionNotifications']:
-            lines.append(f'- 会话通知：`{json.dumps(event, ensure_ascii=False)}`')
     if logs['crashes']:
         lines.append(f'- **崩溃报告**：{", ".join(logs["crashes"])}')
     if logs['unknownIssues']:
@@ -228,9 +213,8 @@ def format_markdown(digest: dict) -> str:
             lines.append(f'  - 样本：`{cluster["sample"].splitlines()[0][:180]}`')
     else:
         lines.append('- 未发现未知 WARN/ERROR。')
-    lines.append(f'- 已折叠已知环境噪音累计：`{logs["knownEnvNoiseCount"]}` 条（传 `--include-noise` 展开）。')
-    if logs['rpc']['errorCount'] or logs['rpc']['slowCalls']:
-        lines.append(f'- RPC 异常 `{logs["rpc"]["errorCount"]}` 条，慢调用 `{len(logs["rpc"]["slowCalls"])}` 条。')
+    if logs['rpc']['errorCount']:
+        lines.append(f'- RPC 异常 `{logs["rpc"]["errorCount"]}` 条。')
 
     lines.extend(['', '## 3. 玩家界面'])
     if ui['screenshots']:
@@ -258,7 +242,7 @@ def format_markdown(digest: dict) -> str:
 
 
 def cmd_summary(args) -> int:
-    digest = build_digest(args.run_dir, include_noise=args.include_noise)
+    digest = build_digest(args.run_dir)
     if args.format == 'json':
         print(json.dumps(digest, ensure_ascii=False, indent=2))
     else:
@@ -267,7 +251,7 @@ def cmd_summary(args) -> int:
 
 
 def cmd_triage(args) -> int:
-    digest = build_digest(args.run_dir, include_noise=False)
+    digest = build_digest(args.run_dir)
     alerts = digest['triageAlerts']
     payload = dict(
         runDir=digest['runDir'],
@@ -288,7 +272,7 @@ def cmd_slice(args) -> int:
         return 0
     if args.cluster:
         logs = run.logs
-        pool = [*logs['unknownIssues'], *logs['expectedFixtureWarnings'], *logs['knownEnvNoise']]
+        pool = [*logs['unknownIssues'], *logs['expectedFixtureWarnings']]
         cluster = next((item for item in pool if item['clusterId'] == args.cluster), None)
         if cluster is None:
             print(f'未找到聚类 ID: {args.cluster}', file=sys.stderr)
@@ -346,7 +330,6 @@ def main(argv=None) -> int:
     p_sum = sub.add_parser('summary', help='输出运行目录的实机证据索引')
     p_sum.add_argument('run_dir', type=Path, help='探针运行目录')
     p_sum.add_argument('--format', choices=('md', 'json'), default='md')
-    p_sum.add_argument('--include-noise', action='store_true', help='同时展开已知环境噪音聚类')
 
     p_tri = sub.add_parser('triage', help='快筛假绿灯与隐性异常（发现告警返回 1，无告警返回 0）')
     p_tri.add_argument('run_dir', type=Path, help='探针运行目录')

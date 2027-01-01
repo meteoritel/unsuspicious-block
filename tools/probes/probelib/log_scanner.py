@@ -24,39 +24,29 @@ _RELOAD_MARKER = re.compile(r'(?:^|: )Reloading(?:!$| ResourceManager:)')
 _CATALOG_GEN = re.compile(r'Server catalog published:\s+generation=(\d+)')
 _STOPPING_MARKER = re.compile(r'Stopping the server|Minecraft\]: Stopping!')
 
-# 统一收编的协议线缆日志正则（包含 rejected 事件）。
-WIRE_LINE = re.compile(r'\[usb-journal-wire\] (request|fragment|cancel|measurement|rejected) (.+)')
+WIRE_LINE = re.compile(r'\[usb-journal-wire\] (request|fragment) (.+)')
 WIRE_KV = re.compile(r'(\w+)=(\S+)')
-TICKS_BEHIND = re.compile(r'Running (\d+)ms or (\d+) ticks behind')
 
-# 已知环境基线噪音（可折叠但不删除，完整保留字节区间供复核）。
-_KNOWN_ENV_NOISE: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ('log4j_terminal', re.compile(r'Advanced terminal features are not available in this environment')),
-    ('mixin_refmap', re.compile(r"Reference map '[^']+' for [^\s]+ could not be read")),
-    ('oshi_perfmon', re.compile(r'Invalid registry value type detected for PerfOS counters')),
-    ('vanilla_command_ambiguity', re.compile(r'Ambiguity between arguments \[')),
-    ('vanilla_assets_schema', re.compile(r"Assets URL 'union:/.*' uses unexpected schema")),
-    ('offline_mode', re.compile(r'SERVER IS RUNNING IN OFFLINE/INSECURE MODE|while this makes the game possible|To change this, set "online-mode"|The server will make no attempt to authenticate', re.IGNORECASE)),
-    ('autojs_no_token', re.compile(r'No token configured: anything that can open 127\.0\.0\.1:\d+ can run JavaScript')),
-    ('vanilla_goat_horn_sound', re.compile(r'Missing sound for event: minecraft:(?:item\.goat_horn|entity\.goat\.screaming)')),
-    ('shader_optional_uniform', re.compile(r'Shader [^\s]+ could not find (?:sampler|uniform) named ')),
-    ('optional_compat_mixin', re.compile(r'ClassNotFoundException: .*(?:lithium|sophisticatedbackpacks|sodium)', re.IGNORECASE)),
-    ('fabric_dev_tag_warning', re.compile(r'Dev warning - Untranslated Item Tags detected|TranslationConventionLogWarnings')),
-    ('yggdrasil_offline_timeout', re.compile(r'Failed to request yggdrasil public key|Ignoring chat session from .+ due to missing Services public key')),
+# 原始日志保留在各端，仅索引需要复核的告警。
+_KNOWN_ENV_NOISE = (
+    re.compile(r'Advanced terminal features are not available in this environment'),
+    re.compile(r"Reference map '[^']+' for [^\s]+ could not be read"),
+    re.compile(r'Invalid registry value type detected for PerfOS counters'),
+    re.compile(r'Ambiguity between arguments \['),
+    re.compile(r"Assets URL 'union:/.*' uses unexpected schema"),
+    re.compile(r'SERVER IS RUNNING IN OFFLINE/INSECURE MODE|while this makes the game possible|To change this, set "online-mode"|The server will make no attempt to authenticate', re.IGNORECASE),
+    re.compile(r'No token configured: anything that can open 127\.0\.0\.1:\d+ can run JavaScript'),
+    re.compile(r'Missing sound for event: minecraft:(?:item\.goat_horn|entity\.goat\.screaming)'),
+    re.compile(r'Shader [^\s]+ could not find (?:sampler|uniform) named '),
+    re.compile(r'Dev warning - Untranslated Item Tags detected|TranslationConventionLogWarnings'),
+    re.compile(r'Failed to request yggdrasil public key|Ignoring chat session from .+ due to missing Services public key'),
 )
 
-_CONDITION_PATH = 'usb_loot_probe:unsuspiciousblock/loot_condition_descriptions/'
-_OVERLAY_WARNINGS = {
-    f'[unsuspiciousblock] Failed to read declaration {_CONDITION_PATH}bad_version.json: Unsupported schema_version',
-    f'[unsuspiciousblock] conflicting declarations [{_CONDITION_PATH}conflict_a.json, '
-    f'{_CONDITION_PATH}conflict_b.json] for usb_loot_probe:compat_invalid',
-}
 _DRIFT_WARNING = '[unsuspiciousblock] Loot node contract function usb_loot_probe:drift: MissingField'
 
 _NUMBER_NORM = re.compile(r'\b\d+(?:\.\d+)?\b')
 _UUID_NORM = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 _HEX_NORM = re.compile(r'0x[0-9a-fA-F]+')
-_SLOW_RPC_MS = 1500.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,22 +59,17 @@ class _LogSource:
     packages: frozenset[str] = frozenset()
 
 
-def _classify_entry(source: _LogSource, phase: str, level: str, logger: str, message: str) -> tuple[str, str]:
+def _classify_entry(source: _LogSource, phase: str, level: str, logger: str, message: str) -> tuple[str, str] | None:
     if level != 'WARN':
         return 'unknown_issue', 'unclassified'
     if source.side == 'server' and source.kind == 'stdout' and logger.removesuffix('/') == 'unsuspiciousblock':
-        # 条件夹具首次重载启用覆盖包；恢复阶段已撤掉无效声明。
-        if (source.scenario == 'condition-compat' and 'file/condition-compat' in source.packages
-                and phase == 'reload#1' and message in _OVERLAY_WARNINGS):
-            return 'expected_fixture', 'compat_fixture_expected'
         if (source.scenario in ('evolution', 'evolution-ui') and 'file/evolution' in source.packages
                 and phase in ('startup', 'ready') and message == _DRIFT_WARNING):
             return 'expected_fixture', 'drift_contract_fixture'
 
     combined = f'{logger} {message}'.strip()
-    for rule_id, pattern in _KNOWN_ENV_NOISE:
-        if pattern.search(combined):
-            return 'known_env_noise', rule_id
+    if any(pattern.search(combined) for pattern in _KNOWN_ENV_NOISE):
+        return None
     return 'unknown_issue', 'unclassified'
 
 
@@ -185,7 +170,6 @@ def _scan_single_log(
     directory: Path,
     source: _LogSource,
     clusters: dict[str, dict[str, Any]],
-    ticks_behind: list[dict[str, Any]],
 ) -> dict[str, Any]:
     side, path, kind = source.side, source.path, source.kind
     rel = path.relative_to(directory).as_posix()
@@ -239,12 +223,6 @@ def _scan_single_log(
                     phase = 'ready'
             if phase not in seen_phases:
                 seen_phases.append(phase)
-            if (behind := TICKS_BEHIND.search(text)) is not None:
-                ticks_behind.append(dict(
-                    file=rel, line=line_no, byteOffset=line_offset, byteLength=line_len,
-                    ms=int(behind.group(1)), ticks=int(behind.group(2)), phase=phase,
-                ))
-
             matched = _LOG_LINE.match(text) or _STATUS_WARN.match(text)
             if matched is None and active_entry and (_STACK_CONT.match(text) or _EXCEPTION_LINE.match(text)):
                 active_entry['location']['lineEnd'] = line_no
@@ -264,7 +242,10 @@ def _scan_single_log(
                 fields = matched.groupdict()
                 logger = (fields.get('neo_logger') or fields.get('fab_logger') or fields.get('logger') or '').strip()
                 message = matched['message'].strip()
-                classification, rule = _classify_entry(source, phase, level, logger, message)
+                issue = _classify_entry(source, phase, level, logger, message)
+                if issue is None:
+                    continue
+                classification, rule = issue
             elif _EXCEPTION_LINE.match(text):
                 level, logger, message = 'ERROR', 'exception', text
                 classification, rule = 'unknown_issue', 'unclassified'
@@ -333,7 +314,7 @@ def decode_rpc_line(raw_line: str) -> dict[str, Any]:
 
 
 def scan_rpc_files(directory: Path, bases: list[Path]) -> dict[str, Any]:
-    """顺序扫描全部 *-rpc-*.jsonl，仅保留错误、慢调用与精简统计，避免整份 JSONL 撑爆上下文。"""
+    """原始 RPC 留在分端轨迹中，仅索引协议与动作错误。"""
     search_roots = list(dict.fromkeys([directory, *(base for base in bases if base.is_dir())]))
     files: list[Path] = []
     seen: set[Path] = set()
@@ -344,9 +325,7 @@ def scan_rpc_files(directory: Path, bases: list[Path]) -> dict[str, Any]:
                 seen.add(resolved)
                 files.append(candidate)
 
-    total_calls = 0
     errors: list[dict[str, Any]] = []
-    slow_calls: list[dict[str, Any]] = []
     for path in files:
         rel = path.relative_to(directory).as_posix()
         offset = 0
@@ -358,13 +337,11 @@ def scan_rpc_files(directory: Path, bases: list[Path]) -> dict[str, Any]:
                 text = raw_line.decode('utf-8', errors='replace').strip()
                 if not text:
                     continue
-                total_calls += 1
                 try:
                     row = decode_rpc_line(text)
                     status = row.get('status')
                     if status is not None and not isinstance(status, int):
                         raise ValueError('HTTP 状态码需要整数')
-                    elapsed = float(row.get('elapsedMs', 0) or 0)
                 except (ValueError, TypeError) as err:
                     errors.append(dict(file=rel, line=line_no, byteOffset=line_offset, byteLength=line_len,
                                        error=f'RPC 轨迹解析失败: {err}'))
@@ -373,23 +350,18 @@ def scan_rpc_files(directory: Path, bases: list[Path]) -> dict[str, Any]:
                 error = row.get('error') or row.get('protocolError')
                 if status is not None and status >= 400:
                     error = f'HTTP {status}: {error or str(row.get("body", ""))[:400]}'
-                if (not error or is_startup_retry) and elapsed < _SLOW_RPC_MS:
+                if not error or is_startup_retry:
                     continue
                 location = dict(
                     file=rel, line=line_no, byteOffset=line_offset, byteLength=line_len,
                     stepId=row.get('stepId'), pid=row.get('pid'), scriptGeneration=row.get('scriptGeneration'),
                     id=row.get('id'), side=row.get('side'), method=row.get('method'),
-                    actionId=row.get('actionId'), exprPreview=row.get('exprPreview'), elapsedMs=elapsed,
+                    actionId=row.get('actionId'), exprPreview=row.get('exprPreview'),
                 )
-                if error and not is_startup_retry:
-                    errors.append(dict(location, status=status, error=error))
-                if elapsed >= _SLOW_RPC_MS:
-                    slow_calls.append(dict(location, responseBytes=row.get('responseBytes')))
+                errors.append(dict(location, status=status, error=error))
     return dict(
         files=[path.relative_to(directory).as_posix() for path in files],
-        totalCalls=total_calls,
         errors=errors,
-        slowCalls=slow_calls,
     )
 
 
@@ -398,11 +370,10 @@ def scan_run_logs(directory: Path, bases: list[Path] | None = None) -> dict[str,
     resolved_bases = list(bases or ())
     sources, missing_logs = _discover_log_sources(directory, resolved_bases)
     clusters: dict[str, dict[str, Any]] = {}
-    ticks_behind: list[dict[str, Any]] = []
     scanned_files: list[dict[str, Any]] = []
 
     for source in sources:
-        scanned_files.append(_scan_single_log(directory, source, clusters, ticks_behind))
+        scanned_files.append(_scan_single_log(directory, source, clusters))
 
     crashes: list[str] = []
     jstack_files: list[str] = []
@@ -427,7 +398,7 @@ def scan_run_logs(directory: Path, bases: list[Path] | None = None) -> dict[str,
     ordered = sorted(
         clusters.values(),
         key=lambda item: (
-            0 if item['classification'] == 'unknown_issue' else 1 if item['classification'] == 'expected_fixture' else 2,
+            item['classification'] != 'unknown_issue',
             0 if item['severity'] == 'ERROR' else 1,
             -item['count'],
             item['clusterId'],
@@ -435,7 +406,6 @@ def scan_run_logs(directory: Path, bases: list[Path] | None = None) -> dict[str,
     )
     unknown_issues = [item for item in ordered if item['classification'] == 'unknown_issue']
     expected_fixture = [item for item in ordered if item['classification'] == 'expected_fixture']
-    known_noise = [item for item in ordered if item['classification'] == 'known_env_noise']
     rpc = scan_rpc_files(directory, resolved_bases)
 
     return dict(
@@ -443,10 +413,8 @@ def scan_run_logs(directory: Path, bases: list[Path] | None = None) -> dict[str,
         missingLogs=missing_logs,
         crashes=crashes,
         shutdownJstacks=jstack_files,
-        ticksBehind=ticks_behind,
         unknownIssues=unknown_issues,
         expectedFixtureWarnings=expected_fixture,
-        knownEnvNoise=known_noise,
         rpc=rpc,
     )
 
@@ -475,29 +443,18 @@ def read_byte_slice(directory: Path, relative_path: str, byte_offset: int, byte_
 
 
 def parse_wire_transfers(log_path: Path, kind: str, table: str | None = None) -> list[dict[str, Any]]:
-    """共享的 [usb-journal-wire] 日志解析器，完整保留 request/fragment/cancel/measurement/rejected 事件。"""
-    rows = []
-    for line in log_path.read_text(encoding='utf-8', errors='replace').splitlines():
-        if (match := WIRE_LINE.search(line)) is None:
-            continue
-        row = dict(WIRE_KV.findall(match[2]))
-        row['event'] = match[1]
-        rows.append(row)
-    requests = [
-        row for row in rows
-        if row['event'] == 'request' and row.get('kind') == kind and (table is None or row.get('table') == table)
-    ]
-    return [
-        dict(
-            request,
-            fragments=[
-                row for row in rows
-                if row['event'] == 'fragment' and row.get('kind') == kind and row.get('ticket') == request['ticket']
-            ],
-            rejections=[
-                row for row in rows
-                if row['event'] == 'rejected' and row.get('ticket') == request['ticket']
-            ],
-        )
-        for request in requests
-    ]
+    requests = []
+    fragments = {}
+    with log_path.open(encoding='utf-8', errors='replace') as stream:
+        for line in stream:
+            if (match := WIRE_LINE.search(line)) is None:
+                continue
+            row = dict(WIRE_KV.findall(match[2]))
+            if row.get('kind') != kind:
+                continue
+            if match[1] == 'fragment':
+                fragments.setdefault(row.get('ticket'), []).append(row)
+            elif table is None or row.get('table') == table:
+                requests.append(row)
+
+    return [dict(request, fragments=fragments.get(request['ticket'], [])) for request in requests]

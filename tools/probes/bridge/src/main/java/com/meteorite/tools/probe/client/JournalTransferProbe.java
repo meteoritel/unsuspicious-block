@@ -4,14 +4,10 @@ import com.meteorite.tools.probe.ProbeBridge;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogIdentity;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestRejectedPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatalogHashPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
 import com.mojang.logging.LogUtils;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
@@ -26,8 +22,6 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
-
-import java.nio.ByteBuffer;
 
 /** 在启用战利品性能日志时记录真实连接上的目录信封及票据。 */
 @EventBusSubscriber(modid = ProbeBridge.ID, value = Dist.CLIENT)
@@ -68,10 +62,6 @@ public final class JournalTransferProbe extends ChannelDuplexHandler {
                 case RequestLootInvocationPayload request -> LOG.info(
                         "[usb-journal-wire] request kind=LOOT_INVOCATION ticket={} table={}",
                         request.requestId(), request.ref().address().tableId());
-                case RequestScenarioSimulationPayload request -> LOG.info(
-                        "[usb-journal-wire] request kind=SCENARIO ticket={} table={}",
-                        request.requestId(), request.selection().ref().address().tableId());
-                case Cancel cancel -> LOG.info("[usb-journal-wire] cancel stream={} ticket={}", cancel.stream(), cancel.ticket());
                 default -> {}
             }
         }
@@ -86,28 +76,20 @@ public final class JournalTransferProbe extends ChannelDuplexHandler {
                 case SyncCatalogHashPayload hash -> announcement = hash.identity();
                 case JournalTransferPayload piece -> logFragment(piece);
                 case SyncLootInvocationPayload invocation -> logFragment(invocation.asTransfer());
-                case ScenarioRequestRejectedPayload rejected -> LOG.info(
-                        "[usb-journal-wire] rejected generation={} table={} request={} reason={}",
-                        rejected.currentGeneration(), rejected.ref().address().tableId(), rejected.requestId(), rejected.reason());
-                case SyncScenarioResultPayload result -> LOG.info(
-                        "[usb-journal-wire] measurement generation={} table={} request={} simulation={} input={} wire_bytes={}",
-                        result.ref().generation(), result.ref().address().tableId(), result.requestId(),
-                        result.simulation(), result.inputKey(), result.wire().length);
                 default -> {}
             }
         }
     }
 
     private static void logFragment(JournalTransferPayload piece) {
-        var bytes = piece.bytes();
-        // 压缩信封第一片的编码标识及正文长度来自线路原始字节。
-        boolean hasHeader = switch (piece.kind()) {
-            case CATALOG, TABLE_DETAIL, LOOT_INVOCATION -> piece.offset() == 0 && bytes.length >= Byte.BYTES + Integer.BYTES;
-            default -> false;
-        };
-        int encoding = hasHeader ? Byte.toUnsignedInt(bytes[0]) : -1;
-        int body = hasHeader ? ByteBuffer.wrap(bytes).getInt(Byte.BYTES) : -1;
-        LOG.info("[usb-journal-wire] fragment kind={} ticket={} revision={} total={} offset={} bytes={} encoding={} body={}",
-                piece.kind(), piece.ticket(), piece.revision(), piece.total(), piece.offset(), bytes.length, encoding, body);
+        switch (piece.kind()) {
+            case CATALOG, TABLE_DETAIL, LOOT_INVOCATION -> {
+                var bytes = piece.bytes();
+                boolean hasHeader = piece.offset() == 0 && bytes.length >= Byte.BYTES + Integer.BYTES;
+                int encoding = hasHeader ? Byte.toUnsignedInt(bytes[0]) : -1;
+                LOG.info("[usb-journal-wire] fragment kind={} ticket={} total={} offset={} bytes={} encoding={}",
+                        piece.kind(), piece.ticket(), piece.total(), piece.offset(), bytes.length, encoding);
+            }
+        }
     }
 }

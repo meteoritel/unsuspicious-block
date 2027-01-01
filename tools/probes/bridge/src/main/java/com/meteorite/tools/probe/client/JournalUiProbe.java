@@ -3,25 +3,18 @@ package com.meteorite.tools.probe.client;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
-import com.meteorite.meteosuikit.api.render.UiRichTooltip.RowSnapshot;
 import com.meteorite.tools.probe.journal.JournalSnapshot;
-import com.meteorite.unsuspiciousblock.client.ui.panel.DetailOverlayPanel;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
-import com.meteorite.unsuspiciousblock.client.ui.panel.RightPageContainer;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import net.minecraft.client.Minecraft;
-import net.minecraft.util.FormattedCharSequence;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /** 在客户端主线程从活动布局树与实际命中读取笔记网格与富提示，避免镜像生产排版公式。 */
 public final class JournalUiProbe {
@@ -30,45 +23,26 @@ public final class JournalUiProbe {
     /** 从活动 Screen 的布局节点读取实际网格单元格坐标，未打开笔记或无网格命中时返回 JSON null。 */
     public static String gridCells(Minecraft client) {
         if (!(client.screen instanceof ArchaeologyJournalScreen screen) || !screen.hasCommittedLayout()) return "null";
-        var cells = collectActiveGridCells(screen).stream().map(GridHit::cell).toList();
+        var cells = collectActiveGridCells(screen).values().stream().map(GridHit::cell).toList();
         return JournalSnapshot.json(Map.of("cells", cells));
     }
 
-    /** 按可见槽位关联实际命中坐标，仅在审视整页时度量富提示。 */
-    public static String gridPageBatch(Minecraft client, boolean withTooltips) {
+    /** 按可见槽位关联实际命中坐标与解锁状态。 */
+    public static String gridPageBatch(Minecraft client) {
         if (!(client.screen instanceof ArchaeologyJournalScreen screen) || !screen.hasCommittedLayout()) return "null";
         var activeCells = collectActiveGridCells(screen);
         if (activeCells.isEmpty()) {
             return "null";
         }
-        var byIndex = new LinkedHashMap<Integer, GridHit>();
-        var byKey = new LinkedHashMap<String, GridHit>();
-        for (var active : activeCells) {
-            GridCell cell = active.cell();
-            byIndex.put(cell.index(), active);
-            if (!cell.key().isEmpty()) {
-                byKey.putIfAbsent(cell.key(), active);
-            }
-        }
-        ItemGridPanel grid = activeCells.getFirst().owner();
+        ItemGridPanel grid = activeCells.firstEntry().getValue().owner();
         var snapshots = grid.visibleCellSnapshots();
         var entries = new ArrayList<Map<String, Object>>(snapshots.size());
         for (var slot : snapshots) {
-            var geom = byIndex.getOrDefault(slot.index(), byKey.get(slot.key()));
-            if (geom == null && !withTooltips) continue;
-            var entry = new LinkedHashMap<String, Object>();
-            entry.put("key", slot.key());
-            if (geom != null) {
-                entry.put("x", geom.cell().x());
-                entry.put("y", geom.cell().y());
+            var active = activeCells.get(slot.index());
+            if (active != null) {
+                var cell = active.cell();
+                entries.add(Map.of("key", slot.key(), "unlocked", slot.unlocked(), "x", cell.x(), "y", cell.y()));
             }
-            if (withTooltips) {
-                entry.put("unlocked", slot.unlocked());
-                entry.put("hasLayoutNode", geom != null);
-                entry.put("tooltip", geom == null ? Map.of("hasTooltip", false, "reason", "no_layout_node")
-                        : measureTooltipMap(client, geom.hit()));
-            }
-            entries.add(entry);
         }
         if (entries.isEmpty()) return "null";
         return JournalSnapshot.json(Map.of("page", grid.getPage(), "pageCount", grid.pageCount(), "slots", entries));
@@ -87,35 +61,9 @@ public final class JournalUiProbe {
         return JournalSnapshot.json(state);
     }
 
-    /** 观察活动介绍页的实际条目列表，未显示介绍时返回 JSON null。 */
-    public static String introItems(Minecraft client) throws ReflectiveOperationException {
-        if (!(client.screen instanceof ArchaeologyJournalScreen screen) || !screen.hasCommittedLayout()) {
-            return "null";
-        }
-        var rightPage = (RightPageContainer) readField(ArchaeologyJournalScreen.class, screen, "rightPage");
-        if (rightPage.getActiveTab() != RightPageContainer.Tab.INTRO) {
-            return "null";
-        }
-        var detail = readField(RightPageContainer.class, rightPage, "detailPanel");
-        var entries = (List<?>) readField(DetailOverlayPanel.class, detail, "unlockedItems");
-        var items = new ArrayList<Map<String, Object>>();
-        for (var entry : entries) {
-            var item = (DetailOverlayPanel.IntroItem) readField(entry.getClass(), entry, "item");
-            items.add(Map.of("signature", item.signature().toStoredKey(), "name", item.displayName().getString(),
-                    "count", item.count()));
-        }
-        return JournalSnapshot.json(items);
-    }
-
-    private static Object readField(Class<?> owner, Object instance, String name) throws ReflectiveOperationException {
-        var field = owner.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(instance);
-    }
-
-    /** 根据实际指针命中返回富提示布局与可见文字。 */
-    public static String tooltipAt(Minecraft client, double x, double y) {
-        return JournalSnapshot.json(measureTooltipMap(client, hit(client, x, y)));
+    /** 判断实际指针命中处是否有场景摘要提示。 */
+    public static boolean tooltipAt(Minecraft client, double x, double y) {
+        return JournalRichTooltip.extractSpec(hit(client, x, y)) != null;
     }
 
     /** 根据活动布局实际指针命中返回网格槽位索引，未命中返回 -1。 */
@@ -143,12 +91,12 @@ public final class JournalUiProbe {
 
     private record GridCell(int index, String key, double x, double y, UiRect bounds) { }
 
-    private record GridHit(GridCell cell, ItemGridPanel owner, UiPointerHit hit) { }
+    private record GridHit(GridCell cell, ItemGridPanel owner) { }
 
-    private static List<GridHit> collectActiveGridCells(ArchaeologyJournalScreen screen) {
+    private static TreeMap<Integer, GridHit> collectActiveGridCells(ArchaeologyJournalScreen screen) {
         var nodes = new ArrayList<UiLayoutNode>();
         collectVisibleNodes(screen.layoutNodes(), nodes);
-        var byIndex = new LinkedHashMap<Integer, GridHit>();
+        var byIndex = new TreeMap<Integer, GridHit>();
         for (var node : nodes) {
             var clip = node.visibleRect();
             if (clip.width() <= 0 || clip.height() <= 0) continue;
@@ -160,15 +108,13 @@ public final class JournalUiProbe {
                 if (row.owner() instanceof ItemGridPanel owner) {
                     if (!byIndex.containsKey(row.index())) {
                         var cell = new GridCell(row.index(), node.key(), cx, cy, clip);
-                        byIndex.put(row.index(), new GridHit(cell, owner, hit));
+                        byIndex.put(row.index(), new GridHit(cell, owner));
                     }
                     break;
                 }
             }
         }
-        var sorted = new ArrayList<>(byIndex.values());
-        sorted.sort(Comparator.comparingInt(active -> active.cell().index()));
-        return sorted;
+        return byIndex;
     }
 
     private static void collectVisibleNodes(List<UiLayoutNode> source, List<UiLayoutNode> out) {
@@ -201,80 +147,7 @@ public final class JournalUiProbe {
         return null;
     }
 
-    private static Map<String, Object> measureTooltipMap(Minecraft client, @Nullable UiPointerHit hit) {
-        var spec = JournalRichTooltip.extractSpec(hit);
-        if (spec == null) return Map.of("hasTooltip", false);
-        int width = client.getWindow().getGuiScaledWidth();
-        int height = client.getWindow().getGuiScaledHeight();
-        var layout = JournalRichTooltip.inspect(client.font, spec, width, height);
-        if (layout == null) return Map.of("hasTooltip", false);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("hasTooltip", true);
-        result.put("advancedIds", client.options.advancedItemTooltips);
-        result.put("shiftDown", ClientTooltipBridge.isExpandKeyDown());
-        result.put("guiScreen", new int[]{width, height});
-        result.put("budget", layout.budget());
-        result.put("defaultBudget", layout.defaultBudget());
-        result.put("wideBudget", layout.wideBudget());
-        result.put("widened", layout.widened());
-        result.put("clipped", layout.clipped());
-        result.put("overflowHintKey", JournalRichTooltip.overflowHintKey(spec));
-        result.put("maxRowWidth", layout.rows().stream().mapToInt(RowSnapshot::width).max().orElse(0));
-        result.put("totalHeight", layout.contentHeight());
-        result.put("maxContentHeight", layout.maxContentHeight());
-        result.put("textLines", spec.lines().stream().map(line -> line.getString()).toList());
-        result.put("renderedRows", layout.rows().stream().map(JournalUiProbe::row).toList());
-        return result;
-    }
-
     private static @Nullable UiPointerHit hit(Minecraft client, double x, double y) {
         return client.screen instanceof ArchaeologyJournalScreen screen ? screen.inspectPointerHit(x, y) : null;
-    }
-
-    private static Map<String, Object> row(RowSnapshot row) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("type", switch (row.kind()) {
-            case TEXT -> "TextRow";
-            case ICON -> "IconRow";
-            case CHIP_FLOW -> "ChipFlowRow";
-            case SECTION_HEADER -> "PathHeaderRow";
-            case DIVIDER -> "DividerRow";
-            case BLANK -> "BlankGap";
-            case IMAGE -> "ImageBlock";
-        });
-        result.put("width", row.width());
-        result.put("height", row.height());
-        switch (row.kind()) {
-            case TEXT, ICON -> result.putAll(text(row.sequence()));
-            case CHIP_FLOW -> result.put("chips", row.chips().stream().map(chip -> Map.of(
-                    "text", chip.text(), "pill", chip.pill(), "width", chip.width())).toList());
-            case SECTION_HEADER -> {
-                var subtitle = row.subtitle();
-                result.put("badge", String.valueOf(row.badge()));
-                result.put("subtitle", subtitle == null ? null : subtitle.getString());
-            }
-            default -> {}
-        }
-        return result;
-    }
-
-    private static Map<String, ?> text(FormattedCharSequence sequence) {
-        var text = new StringBuilder();
-        var colors = new LinkedHashSet<String>();
-        var flags = new FontStyle();
-        sequence.accept((position, style, codePoint) -> {
-            text.appendCodePoint(codePoint);
-            var color = style.getColor();
-            if (color != null) colors.add("#" + HexFormat.of().toHexDigits(color.getValue(), 6));
-            flags.italic |= style.isItalic();
-            flags.bold |= style.isBold();
-            return true;
-        });
-        return Map.of("text", text.toString(), "colors", colors, "italic", flags.italic, "bold", flags.bold);
-    }
-
-    private static final class FontStyle {
-        private boolean italic;
-        private boolean bold;
     }
 }

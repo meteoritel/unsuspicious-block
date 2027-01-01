@@ -16,20 +16,19 @@ def expression(name, *args):
     return f'Probe.{name}({arguments})'
 
 
-def collect_pages(control, specs, stage, *, mode='ordinary', generation=None):
+def collect_pages(control, specs, stage, *, before_unlock=False, generation=None):
     rows = {}
     for group in batched(specs, PAGE):
         pending = list(group)
         while pending:
-            bindings = [table for table in pending if mode != 'beforeUnlock' and 'toolBindings' in specs[table]]
-            query = expression('lootInjectionPage', pending, bindings, mode)
-            if mode == 'beforeUnlock':
+            bindings = [table for table in pending if not before_unlock and 'toolBindings' in specs[table]]
+            query = expression('lootInjectionPage', pending, bindings, before_unlock)
+            if before_unlock:
                 batch = control.evaluate(query)
             else:
                 batch = wait_for(lambda: control.evaluate(query), lambda value: value and value['rows'], timeout=150)
             snapshot = batch['state']
-            identity = snapshot if mode == 'compatibility' else {
-                key: snapshot[key] for key in ('generation', 'revision', 'hash', 'packs')}
+            identity = {key: snapshot[key] for key in ('generation', 'revision', 'hash', 'packs')}
             if generation is None:
                 generation = int(snapshot['generation'])
             if int(snapshot['generation']) != generation or stage.setdefault('snapshot', identity) != identity:

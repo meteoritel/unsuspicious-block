@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shutil
 
-from loot_injection.observation_fixture import GUARDED, blackbox_files
 from loot_injection.packages import FIXTURE, GLM, SOURCE, describe_pack, install_pack, invocation_files, pack_files, write_files
 from probelib.autojs import ProbeError
 from probelib.definition import PROBE_ID, LaunchNeeds, ScriptModule, WITH_CLIENT
@@ -22,7 +21,6 @@ class Preset:
     pack: str | None = None
     rebuild: bool = False
     track: str | None = None
-    mods: tuple[str, ...] = ()
     language: str = 'en_us'
     warm: bool = False
 
@@ -124,7 +122,7 @@ def read_scenario(path: Path) -> ScenarioInput:
     expected.pop('$schema', None)
     launch = expected.pop('launch', {})
     _validate_fields(launch, SCHEMA['properties']['launch']['properties'], f'{path}.launch')
-    preset = Preset(mods=tuple(launch.pop('mods', ())), **launch)
+    preset = Preset(**launch)
     if preset.pack is not None and not PROBE_ID.fullmatch(preset.pack):
         raise FixtureError(f'{path}.launch.pack 需要数据包目录名')
     if 'frequency' in expected and 'client' not in expected:
@@ -139,7 +137,7 @@ class Scenario:
     expected: dict
     frequency: dict
     mods: tuple[Path, ...]
-    generated: dict
+    invocations: dict
     plan: dict
 
     def install(self, runtime):
@@ -153,12 +151,7 @@ class Scenario:
             shutil.copytree(args.probability_cache, server / 'world' / LOOT_CACHE_PATH)
         for source in args.datapack:
             install_pack(source, packs / source.name)
-        for name, files in self.generated.items():
-            write_files(packs / name, files)
-        if 'phases' in self.expected:
-            write_json(server / 'config/unsuspiciousblock/condition-trust.json', dict(schema_version=1, allow=[]))
-            write_json(server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json',
-                       dict(schema_version=1, blackbox_probing_enabled=True, blackbox_probing_blacklist=[]))
+        write_files(packs / 'pli', self.invocations)
         packaged = {file.relative_to(packs).as_posix(): digest(file)
                     for file in sorted(packs.rglob('*')) if file.is_file()}
         for pack in self.plan['startupPackages']:
@@ -178,7 +171,6 @@ class Scenario:
     def manifest_inputs(self, packaged, config):
         return dict(
             **self.plan['inputs'], id=self.plan['id'], planFile='plan.json', worldGroup=self.plan['worldGroup'],
-            includedExpectations=self.plan['includedExpectations'], generatedFiles=self.plan['generatedFiles'],
             startupPackages=[dict(id=p['id'], inputOrder=p['inputOrder']) for p in self.plan['startupPackages']],
             assertions=self.plan['expectedFile']['path'],
             assertionsSha256=self.plan['expectedFile']['sha256'], packagedFiles=packaged, configFiles=config)
@@ -200,7 +192,6 @@ def _declared_tables(expected):
 
 def _packages(args, expected, needs, fixture_cache):
     packages = []
-    generated = {}
     occupied = set()
     if needs.loot_fixture:
         mode = needs.loot_fixture_datapack_glms
@@ -240,15 +231,9 @@ def _packages(args, expected, needs, fixture_cache):
     entries = invocation_files(tables, occupied, has_metadata=any(
         pack['id'] == 'file/pli' and 'pack.mcmeta' in pack['files'] for pack in packages))
     if entries:
-        generated['pli'] = entries
-    if expected.get('blackboxFixture'):
-        generated['loot-blackbox'] = blackbox_files()
-    for name, contents in generated.items():
-        description = describe_pack(name, contents, 'generated')
+        description = describe_pack('pli', entries, 'generated')
         existing = next((pack for pack in packages if pack['id'] == description['id']), None)
         if existing:
-            if name != 'pli':
-                raise ProbeError(f'生成包与输入包冲突: {name}')
             existing['files'].update(description['files'])
         else:
             packages.append(description)
@@ -261,24 +246,13 @@ def _packages(args, expected, needs, fixture_cache):
                     raise ProbeError(f'{args.scenario} 缺少目标表: {table}')
     for index, pack in enumerate(packages):
         pack['inputOrder'] = index
-    return packages, generated
+    return packages, entries
 
 
-def script_modules(expected, *, gui, frequency):
+def script_modules(expected, frequency):
     """按场景期望推导随会话安装的脚本模块；运行与静态门禁共用这一入口。"""
     modules = [ScriptModule('server', 'loot_injection/observe.js')]
-    if expected.get('blackboxFixture'):
-        modules.extend((
-            ScriptModule('server', 'loot_injection/observation-game.js'),
-            ScriptModule('server', 'scripts/loot_ui_inspect.js'),
-            ScriptModule('client', 'scripts/catalog_loading.js'),
-            ScriptModule('client', 'scripts/loot_ui_inspect.js'),
-            ScriptModule('client', 'loot_injection/observe-client.js'),
-            ScriptModule('client', 'loot_injection/observation-client.js'),
-        ))
-    elif 'phases' in expected:
-        modules.append(ScriptModule('server', 'loot_injection/compatibility.js'))
-    elif gui:
+    if 'client' in expected:
         modules.extend((
             ScriptModule('client', 'scripts/catalog_loading.js'),
             ScriptModule('client', 'loot_injection/observe-client.js'),
@@ -308,53 +282,28 @@ def assemble(args, fixture_cache=None):
         if preset.track:
             args.include_table.append(preset.track)
     args.language = args.language or preset.language
-    excluded = []
-    phase_packages = []
-    included = []
-    if 'phases' in expected:
-        from loot_injection.compatibility import prepare_compatibility
-        prepare_compatibility(args, expected)
-        overlay = SOURCE / expected['overlay']
-        phase_packages = [dict(phase='overlay', enable=describe_pack(overlay.name, pack_files(overlay), overlay),
-                               priority='above file/condition-compat'),
-                          dict(phase='restore', disable='file/' + overlay.name)]
-        for name in expected['include']:
-            path = SCENARIOS[name]
-            included.append(dict(path=str(path), sha256=digest(path)))
     datapack_glms = expected.pop('fixtureDatapackGlms', False)
     if datapack_glms and (not args.fixture or not any((source / GLM).is_file() for source in args.datapack)):
         raise ProbeError('专项目录需要 --fixture 以及显式声明活跃 GLM 的数据包')
     normal_world = bool(args.native_map or args.structure_facts)
     if normal_world and args.world:
         raise ProbeError('结构夹具使用全新普通世界')
-    if expected.get('blackboxFixture'):
-        if not args.fixture or args.world or normal_world:
-            raise ProbeError('黑箱断言使用 --fixture 和全新超平坦世界')
-        args.include_table.append(GUARDED)
     for path in (args.world, args.server_config, args.installed_server):
         if path and not path.is_dir():
             raise ProbeError(f'缺少输入目录: {path}')
     mods = tuple(args.mod) + (tuple(sorted(args.mods_dir.glob('*.jar'))) if args.mods_dir else ())
-    missing = []
-    if preset.mods and not mods:
-        missing.append('--mod / --mods-dir')
-    if preset.warm and not args.probability_cache:
-        missing.append('--probability-cache')
+    missing = ['--probability-cache'] if preset.warm and not args.probability_cache else []
     if missing and not args.plan:
-        raise ProbeError(f'{args.scenario} 需要提供 {"、".join(missing)}')
-    observations = [key for key in expected if key not in {
-        'phases', 'include', 'overlay', 'trust', 'loaderOrderedRules', 'loaderOrderedDraws', 'orderedTables'
-    }]
+        raise ProbeError(f'{args.scenario} 需要提供 --probability-cache')
+    observations = [key for key in expected if key not in ('loaderOrderedRules', 'loaderOrderedDraws', 'orderedTables')]
     frequency = expected.pop('frequency', {})
-    gui = 'client' in expected or expected.get('blackboxFixture') or 'phases' in expected
-    needs = LaunchNeeds(WITH_CLIENT if gui else ('server',), language=args.language,
-                        modules=script_modules(expected, gui=gui, frequency=frequency),
+    loot_profile = 'sampleCounts' in expected or any('baselineRun' in spec for spec in expected['tables'].values())
+    needs = LaunchNeeds(WITH_CLIENT if 'client' in expected else ('server',), language=args.language,
+                        modules=script_modules(expected, frequency), loot_profile=loot_profile,
                         loot_fixture=args.fixture, loot_fixture_datapack_glms=datapack_glms,
                         normal_world=normal_world, tracked_tables=tuple(dict.fromkeys(args.include_table)))
-    packages, generated = _packages(args, expected, needs, {} if fixture_cache is None else fixture_cache)
-    phases = list(expected.get('phases', ['initial']))
-    if expected.get('blackboxFixture'):
-        phases.extend(['configuration', 'restart', 'reload'])
+    packages, invocations = _packages(args, expected, needs, {} if fixture_cache is None else fixture_cache)
+    phases = ['initial']
     if any(spec.get('reload') for spec in frequency.values()):
         phases.append('frequencyReload')
     if args.rebuild_tables:
@@ -362,19 +311,9 @@ def assemble(args, fixture_cache=None):
     if 'configuration' in expected:
         phases.append('configuration')
     for label, enabled in (('recordDraws', args.record_draws), ('nativeMap', args.native_map),
-                           ('structureFacts', args.structure_facts), ('spark', args.spark_seconds),
-                           ('sparkCold', args.spark_cold)):
+                           ('structureFacts', args.structure_facts)):
         if enabled:
             observations.append(label)
-    lanes = ['server']
-    if gui:
-        lanes.append('ui')
-    if any(phase in phases for phase in ('reload', 'overlay', 'configuration', 'frequencyReload')):
-        lanes.append('reload')
-    if preset.mods or mods:
-        lanes.append('external')
-    if args.spark_seconds or args.spark_cold:
-        lanes.append('performance')
     native_map = args.native_map.read_bytes() if args.native_map else None
     if native_map is not None:
         args.native_map_data = json.loads(native_map)
@@ -384,16 +323,15 @@ def assemble(args, fixture_cache=None):
                   datapacks=[_source(source) for source in args.datapack], nativeMap=_source(args.native_map),
                   nativeMapSha256=hashlib.sha256(native_map).hexdigest() if native_map is not None else None,
                   structureFacts=args.structure_facts, neoforge=args.neoforge, offline=args.offline,
-                  sparkSeconds=args.spark_seconds, mods=[dict(path=_source(mod), sha256=digest(mod)) for mod in mods])
+                  mods=[dict(path=_source(mod), sha256=digest(mod)) for mod in mods])
     plan = dict(id=args.scenario or 'custom', loader='neoforge', needs=needs.describe(),
-                startupPackages=packages, phases=phases, phasePackages=phase_packages, excludedPhases=excluded,
+                startupPackages=packages, phases=phases,
                 fixtureMode='datapack-glms' if datapack_glms else 'shared-glms' if args.fixture else 'none',
                 expectedFile=dict(path=_source(args.expect), sha256=source.sha256),
-                includedExpectations=included, requiredMods=preset.mods, missingInputs=missing,
+                missingInputs=missing,
                 cacheMode='warm' if args.probability_cache else 'warm-required' if preset.warm else 'cold',
-                lanes=lanes, observations=observations, tables=list(expected['tables']), inputs=inputs,
-                generatedFiles={name: list(files) for name, files in generated.items()})
-    return Scenario(args, needs, expected, frequency, mods, generated, plan)
+                observations=observations, tables=list(expected['tables']), inputs=inputs)
+    return Scenario(args, needs, expected, frequency, mods, invocations, plan)
 
 
 def planned_scenarios(args):
@@ -410,20 +348,17 @@ def planned_scenarios(args):
 
 def _isolation_reason(scenario):
     args, plan = scenario.options, scenario.plan
-    if args.spark_seconds or args.spark_cold:
-        return '性能采样独占启动与目录重建窗口'
     if args.world or plan['cacheMode'] != 'cold':
         return '指定存档或概率缓存需要独立副本'
     if plan['phases'] != ['initial']:
         return '阶段改变资源、配置或进程：' + ' / '.join(plan['phases'])
     if args.native_map or args.structure_facts:
         return '结构加载与地图存档需要全新普通世界'
-    if plan['requiredMods'] or scenario.mods or args.server_config:
+    if scenario.mods or args.server_config:
         return '外部模组或配置的全局状态独占世界'
     if args.datapack or args.include_table or plan['fixtureMode'] != 'shared-glms':
         return '独立资源包、收录规则或 GLM 清单'
-    if scenario.frequency or 'sampleCounts' in scenario.expected or any(
-            'baselineRun' in table for table in scenario.expected['tables'].values()):
+    if scenario.frequency or scenario.needs.loot_profile:
         return '频率、采样计数或冷缓存基线需要独立窗口'
     if scenario.expected.keys() - {'tables', 'draws', 'worldDraws', 'client', 'orderedTables'}:
         return '专项观测依赖独立状态'
@@ -460,10 +395,10 @@ def plan_worlds(args):
         if len(group) == 1:
             continue
         tables = {table: {} for s in group for table in _declared_tables(s.expected)}
-        packages, generated = _packages(first.options, {'tables': tables}, first.needs, {})
+        packages, invocations = _packages(first.options, {'tables': tables}, first.needs, {})
         for scenario in group:
-            scenario.generated = generated
-            scenario.plan.update(startupPackages=packages, generatedFiles={k: list(v) for k, v in generated.items()},
+            scenario.invocations = invocations
+            scenario.plan.update(startupPackages=packages,
                                  worldReason='共享 GLM、启动端和脚本相同，合并调用入口，逐项检查未解锁表域')
     return groups
 

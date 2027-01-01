@@ -10,9 +10,7 @@
 
 按[环境准备](../../docs/guides/probes.md#2-环境准备与快速校验)设置本地配置和依赖。可用 `python tools/probes/run.py env --init` 生成配置并用 `--show` 核对最终生效值与来源。可通过 `java` 与 `heapGib` 指定 JVM 路径与最大堆，默认使用独立运行工程的 Java 21 Toolchain 与 `2 GiB` 堆内存。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
 
-配置 `sparkJar` 后，独立会话会在各启动端装入 Spark。专项若显式传入 Spark JAR，运行器优先选用该文件，并将实际来源与 SHA-256 写入 `profilingDependencies`。Spark 辅助函数从服务端控制台采集 TPS 和剖析文件，并使用 `SparkProfileSummary.java` 读取服务端线程热点。
-
-启用 `-Dusb.loot.profile=true` 的客户端桥接会在 `[usb-journal-wire]` 日志记录索引、详情和调用说明的请求与分片，以及撤销、场景请求和测量回包。按连接、流和票据可核对分片偏移、压缩编码及正文大小。
+启用 `-Dusb.loot.profile=true` 的客户端桥接会在 `[usb-journal-wire]` 日志记录索引、详情和调用说明的请求与分片。按连接、流和票据可核对分片偏移、压缩编码。
 
 AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；每端独立进程、端口和 JS 作用域。脚本经 `Probe.type` 封装调用 `Java.loadClass`，仅依赖 Rhino，无需安装 KubeJS。客户端需要可用的桌面与 OpenGL 环境。Windows 使用 `--background` 或本地配置 `background: true` 在独立 desktop 启动客户端；启动器保留原生进程所有权，不切换用户输入 desktop。服务端与 Gradle 隐藏控制台运行。游戏与 MCP 仅监听 loopback，端口须互异且空闲。
 
@@ -21,7 +19,7 @@ AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；�
 ```powershell
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only scan-take-journal --only journal-restart
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite journal-catalog
-python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets --recipe-card-sealing-previews
+python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
 ```
 
@@ -29,28 +27,15 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 
 ## 战利品数据流
 
-`run.py loot-injection` 运行战利品数据流模块，按场景核对加载的战利品表和修改器、真实抽取、服务端概率及客户端笔记显示。模块与回归用例共用 NeoForge 会话运行器。整包、原生宿主和 Spark 采样由该模块按需启动，场景与参数见[战利品数据流探针](loot_injection/README.md)。
+`run.py loot-injection` 在隔离世界中加载数据包与附加模组，用 mcfunction 布景和执行 `/loot`，用 AutoJS 操作客户端。对照生效规则、实际掉落和笔记画面，见[战利品数据流探针](loot_injection/README.md)。
 
 ## 素材与物品提示
 
-- `--suite assets` 为 `en_us`、`zh_cn` 分别生成 JEI 配方卡片、猫之瞳工作台截图、可疑解析仪范围扫描 HUD 截图和考古笔记截图。每个素材用例使用独立会话。可重复指定 `--language` 选择语言和顺序。单个素材用例默认 `en_us`。[JEI 配方卡片](#jei-配方卡片)
+- `--suite assets` 为 `en_us`、`zh_cn` 分别生成猫之瞳工作台截图、可疑解析仪范围扫描 HUD 截图和考古笔记截图。每个素材用例使用独立会话。可重复指定 `--language` 选择语言和顺序。单个素材用例默认 `en_us`。
 - 范围扫描用例在 HUD 聚焦后自动触发原版 F2，可与其余素材一起在 Windows 后台采集。考古笔记用例通过实际扫描和取物生成发掘记录，然后依次采集首页、已解锁及未解锁表、日志详情、场景、模拟装备、宽屏工作台及物品获取详情。
-- 在控制台给出的运行目录打开 `index.html`，按用例和语言打开相应 PNG 或配方清单。截图保存在编号会话目录，JEI 卡片和清单保存在对应会话的 `recipe-cards/`。选定发布素材后复制到文档图片目录。
+- 在运行目录打开 `index.html`，按用例和语言核对编号会话目录中的 PNG。选定发布素材后复制到文档图片目录。
 
-`run.py inspect-tooltips` 在同一双端会话切换语言，保存 `tooltip-report.json`、`tooltip-report.md` 和悬停 PNG。用 `--items` 指定逗号分隔的精确样本 ID，如 `--items specimen_box_filled --lang zh_cn --shift down`。核对[同次悬停读回](scripts/tooltip_inspect.js)的语种、物品、槽位与键态，输入不符登记缺口。`--no-screenshots` 只检查文本、色值和行宽，不覆盖可见布局。
-
-### JEI 配方卡片
-
-`--only recipe-card-export` 由桥接中的 JEI 插件在帧末绘制实际 JEI 布局，Python 串行导出 PNG。可重复传入 `--language en_us --language zh_cn` 分别导出两种语言。
-
-- `--recipe-card-namespace` 默认 `unsuspiciousblock`，传 `"*"` 查询全部。用 `--recipe-card-category` 和 `--recipe-card` 指定 JEI 分类 ID 和配方 ID。同一维度的重复参数取并集，跨维度取交集，匿名配方按分类命名空间匹配。
-- `--recipe-card-scale` 使用整数倍率，默认 `3`。`--recipe-card-variant` 默认选择第一个候选，每个槽位按原候选顺序取模，动态产物随展示输入更新。
-- `--recipe-card-sealing-previews` 补齐符合筛选条件的沙子和沙砾封装示例。工具用实际配方试合成钻石并核对容器内容。
-- `--recipe-card-mekanism <jar>` 将指定的 Mekanism NeoForge JAR 装入导出会话的两端。
-
-导出会话只在客户端装入 JEI 和配方卡脚本，`manifest.json` 的 `probeBridge` 和 `clientDependencies` 记录桥接与 JEI 产物。脚本通过 `Probe.*` 推进和分页读取清单，按原请求 ID 查询导出状态。JEI runtime 重载会使旧清单和待绘制请求失效，已进入写盘阶段的请求继续发布终态。[配方卡脚本](scripts/recipe_cards.js) · [导出用例](probelib/recipe_card_cases.py)
-
-`probe-run.json` 通过 `artifacts` 中的 `recipe-card-manifest` 产物关联 `recipe-cards/recipe-cards.json`。清单保存配方身份、请求 ID、状态、语言、像素尺寸、实际展示槽位与 PNG 摘要。匿名配方位置在当前 JEI 清单内有效。导出中断时可以从清单查看已完成的图片和最后一次记录的请求状态。导出错误日志带 `[usb_probe_bridge]` 标记。
+`run.py inspect-tooltips` 在同一双端会话切换语言，保存 `tooltip-report.json` 和悬停 PNG。用 `--items` 指定逗号分隔的精确样本 ID，如 `--items specimen_box_filled --lang zh_cn --shift down`。核对[同次悬停读回](scripts/tooltip_inspect.js)的语种、物品、槽位与键态，输入不符登记缺口。
 
 ## 运行拓扑与证据
 
@@ -64,11 +49,9 @@ flowchart TD
     Control --> Assert["核心逻辑、真实 tick 与服务器断言"]
     Control --> Client["真实客户端进入世界与正常输入"]
     Client --> PNG["UI Kit 帧末 PNG 或原版 F2"]
-    Client -. "可选 recipe-card-export" .-> Cards["探针桥接接入 JEI，帧末导出 PNG"]
     Assert --> Record["用例、会话清单与原件"]
     Logs --> Record
     PNG --> Record
-    Cards --> Record
     Record --> Publish["进程收尾后扫描日志并发布机器结果"]
     Publish --> Primary["probe-run.json 与日志索引"]
     Publish --> JUnit["JUnit XML"]
@@ -77,19 +60,16 @@ flowchart TD
     Review -->|提交判断| Primary
 ```
 
-[`selection.py`](probelib/selection.py) 先发现并校验全部 `*_cases.py` 声明，`--only` 只筛选执行项。重复 ID 按首次出现去重，按启动键首次出现的顺序逐组串行，组内保留输入顺序并合并脚本。同档场景逐项复位；独立世界、手动用例和素材分别隔离，素材按语言展开。
+[`selection.py`](probelib/selection.py) 先发现并校验全部 `*_cases.py` 声明，`--only` 只筛选执行项。重复 ID 按首次出现去重，按启动键首次出现的顺序逐组串行，组内保留输入顺序并合并脚本。同档场景逐项复位；独立世界和素材分别隔离，素材按语言展开。
 
 例如依次选择 `scan-take-journal`、`journal-restart`、`journal-viewport` 时，扫描取物与视口先共用一档，重启恢复另起一组。补验只列未通过 ID；布景缺少日志时仅生成必要的真实记录。
 
 [`LaunchNeeds.scripts`](probelib/definition.py) 按启用 AutoJS 的端展开基础脚本及用例声明。静态门禁、计划预览和 `Runtime` 使用同一清单。启动、重启和资源重载均按清单顺序安装脚本。
 
-核心回归与战利品批次按输入指纹复用准备材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。`manifest.json` 记录产物、夹具摘要、脚本模块、进程与图形环境。
+核心回归与战利品批次按输入指纹复用准备材料及桥接、夹具 JAR。各会话独立保存模组副本、配置、世界、缓存和日志。`manifest.json` 记录产物、夹具摘要、脚本模块、进程与回收状态。
 
-- [RPC 轨迹](probelib/autojs.py)：每端进程独占 `{side}-rpc-{pid}.jsonl`，保留请求参数、响应 `body` 和耗时，脚本安装记录代次和长度。步骤内调用带 `stepId`，关联动作时带 `actionId`。连接阶段代次为 0，首次安装为 1，重装递增。
-- [通知](bridge/src/main/java/com/meteorite/tools/probe/client/NotificationProbe.java)：客户端保留最近 64 条聊天、系统消息、覆盖提示与 Toast，按序号增量读回。步骤保存通知文本、时点、隐藏标记及来源 RPC；跨步骤或重装时归属不明的事件写入会话清单的 `sessionNotifications`，漏序登记为证据缺口。
+- [RPC 轨迹](probelib/autojs.py)：每端进程独占 `{side}-rpc-{pid}.jsonl`，保留请求参数、响应 `body` 和错误信息，脚本安装记录代次和长度。步骤内调用带 `stepId`，关联动作时带 `actionId`。连接阶段代次为 0，首次安装为 1，重装递增。
 - [进程日志](probelib/runtime.py)：步骤按端、PID 和 stdout / stderr 记录文件及字节区间。重启步骤跨新旧进程，后续步骤只跟踪在用进程。核心会话另在 `tailLogs` 保留关闭期间的日志区间。
-
-会话结束后，`metrics` 记录阶段耗时、Gradle 调用、游戏 JVM 启动、重载命令和分端 RPC 请求及响应字节。`preparations` 标记独立准备、首次构建、复用或失效。核心入口的 `probe-run.json` 汇总整批数据。阶段耗时存在嵌套，比较总耗时使用最外层 `elapsedMs`。
 
 `datapack/` 保存世界搭建函数和固定夹具。`scripts/` 读取游戏状态并操作真实客户端。UI 从活动布局按业务 key 或语义选择器解析命中，经 Screen 和 NeoForge Hook 派发。[截图模块](probelib/screenshots.py)负责采集和 PNG 文件完整性检查。
 
@@ -103,13 +83,15 @@ flowchart TD
 
 当轮获准后，`--list` 查 ID，`describe <id>` 查必验项与依赖，`plan --suite journal-ui` 查合并后的脚本和夹具。`--validate` 另查环境、端口与指定构建。
 
-首轮按需选一个 `--suite`：`core` 为核心回归，`journal-catalog` 与 `journal-ui` 为专项，`all` 包含全部非素材、非手动功能用例，`assets` 采集 Wiki 与配方素材。不同套件可能包含相同用例。
+首轮按需选一个 `--suite`：`core` 为核心回归，`journal-catalog` 与 `journal-ui` 为专项，`all` 包含全部非素材、非手动功能用例，`assets` 采集 Wiki 素材。不同套件可能包含相同用例。
 
 定向补验使用一个或多个 `--only`，例如 `--only smithing-swap`、`--only ui-management-draft` 或 `--only loot-ui-glm`。不要用整套命令重跑已通过的模块。
 
 ## 性能基准
 
 基准和对照采样须事先明确授权构建、负载与轮次。`run.py benchmark` 复用 NeoForge 隔离运行器，`list` 枚举负载，`run --only <id>` 采样，`compare` 离线对照两份原始 JSON。预先约定的对照采样与失败后的定向补验分开执行。
+
+需要服务端剖析时，在本地配置填写 `sparkJar` 并为 `benchmark run` 指定 `--profile true`。基准校验 JAR 后通过 `extraMods` 装入，预热结束才启动 [Spark](probelib/spark.py)，计量轮次结束后保存 `.sparkprofile`、`spark-metrics.json`（TPS、MSPT）和 [服务端线程热点](probelib/SparkProfileSummary.java) `spark-summary.txt`。未配置 JAR 时，`--profile true` 仍可使用内置性能记录。
 
 ```powershell
 python tools/probes/run.py benchmark list

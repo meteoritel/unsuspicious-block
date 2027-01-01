@@ -12,20 +12,18 @@ import sys
 import time
 import zipfile
 
-from .autojs import AutoJS, ProbeError, active_step, is_js_integer
+from .autojs import AutoJS, ProbeError
 from .console import ServerConsole
 from .definition import LaunchNeeds
 from . import launch
 from .environment import (
     bridge_gradle_args,
     fixture_gradle_args,
-    mod_ids,
     read_artifact,
     runtime_gradle_args,
     validate_mod_jar,
 )
 from .execution import write_json
-from .metrics import Metrics
 from .preparation import PreparationBatch, digest, materialize_launch, read_launch
 from .processes import Cleanup, check_released_ports, close_process, start_process
 from .workspace import resolve_session_directory
@@ -48,12 +46,11 @@ def check_script_contracts(root: Path):
     if result.returncode:
         detail = '\n'.join(output.strip() for output in (result.stdout, result.stderr) if output.strip())
         raise ProbeError(f'探针静态门禁退出 {result.returncode}\n{detail}')
-    return result.stdout, result.stderr
 
 
 class Runtime:
-    def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
-                 loot_profile=None, compatibility_jar=None, neoforge_version=None, batch=None):
+    def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *,
+                 loot_profile=None, neoforge_version=None, batch=None):
         self.root, self.config = root, config
         self.directory = resolve_session_directory(root, directory)
         self.needs = needs
@@ -63,14 +60,11 @@ class Runtime:
         self.cleanup_errors = self._cleanup.errors
         self.controls = {}
         self.launch = {}
-        self.metrics = Metrics()
         self.batch = batch or PreparationBatch()
         self.manifest = {}
         self.history = []
         self.desktop = None
         self.console = None
-        self.recipe_cards = recipe_cards
-        self.compatibility_jar = compatibility_jar
         self.loot_profile = 'true' if loot_profile is None and needs.loot_profile else loot_profile
         self.neoforge_version = neoforge_version
         self.scripts = needs.scripts
@@ -78,13 +72,8 @@ class Runtime:
     def prepare(self, artifact: Path, *,
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
                 offline: bool = False, world: Path | None = None):
-        with self.metrics.measure('prepare'):
-            self._prepare(artifact, installed_server, extra_mods, offline, world)
-
-    def _prepare(self, artifact, installed_server, extra_mods, offline, world):
         if self.needs.script_sides:
-            stdout, stderr = check_script_contracts(self.root)
-            write_json(self.directory / 'probe-contracts.json', dict(stdout=stdout, stderr=stderr))
+            check_script_contracts(self.root)
         host = read_artifact(artifact)
         host_jar = Path(host['jar']).resolve(strict=True)
         with zipfile.ZipFile(host_jar) as archive:
@@ -106,22 +95,20 @@ class Runtime:
         if developer_sides:
             def launch_args(output):
                 return runtime_gradle_args(self.root / 'tools/probes/runtime', developer_sides, launch_version,
-                                           output, recipe_cards=self.needs.recipe_cards, offline=offline)
+                                           output, offline=offline)
 
             def launch_files(output):
                 launch = read_launch(output, developer_sides, host['minecraft'], launch_version,
-                                     self.needs.recipe_cards, repo_name=self.root.name)
+                                     repo_name=self.root.name)
                 files = [path for path in output.iterdir() if path.is_file()]
                 files.append(Path(launch['java']))
-                if self.needs.recipe_cards:
-                    files.append(Path(launch['jeiJar']))
                 return files
 
             source = batch.obtain(self, 'launch', launch_args, 'prepare.log', launch_files, host_digest)
             if source != launch_dir:
                 materialize_launch(source, launch_dir)
             self.launch = read_launch(launch_dir, developer_sides, host['minecraft'], launch_version,
-                                      self.needs.recipe_cards, repo_name=self.root.name)
+                                      repo_name=self.root.name)
         if installed_server is not None:
             installed = self.installed_launch(installed_server, launch_dir, host['minecraft'], launch_version)
             self.launch = installed | self.launch
@@ -145,26 +132,15 @@ class Runtime:
         if self.needs.loot_fixture:
             def fixture_args(output):
                 return fixture_gradle_args(self.root / 'tools/probes/loot_injection/fixture', launch_version,
-                                           host_jar, output, offline=offline,
+                                           output, offline=offline,
                                            datapack_glms=self.needs.loot_fixture_datapack_glms)
 
             fixture_path = 'libs/loot-injection-fixture.jar'
             fixture_build = batch.obtain(self, 'fixture', fixture_args, 'fixture-build.log',
-                                         lambda path: [validate_mod_jar(path / fixture_path, 'usb_loot_probe')],
-                                         host_digest)
+                                         lambda path: [validate_mod_jar(path / fixture_path, 'usb_loot_probe')])
             resolved_extras.append(fixture_build / fixture_path)
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
-        profiling = []
-        if spark := self.config.get('sparkJar'):
-            configured = Path(spark)
-            configured_entry = dict(path=spark, sha256=digest(configured))
-            supplied = [entry for entry in extras if entry['sha256'] == configured_entry['sha256']
-                        or 'spark' in mod_ids(Path(entry['path']))]
-            profiling = supplied[:1] or [configured_entry]
-            spark_names = {configured.name.casefold(), Path(profiling[0]['path']).name.casefold()}
-            extras = [entry for entry in extras if entry not in supplied
-                      and Path(entry['path']).name.casefold() not in spark_names]
-        filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras + profiling]
+        filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras]
         if bridge is not None:
             filenames.append(Path(bridge['path']).name)
         if len(set(filenames)) != len(filenames):
@@ -173,18 +149,9 @@ class Runtime:
                              dependencies=[dict(path=str(host_jar), sha256=host_digest),
                                            *(dict(path=str(jar), sha256=digest(jar)) for jar in scripts)],
                              launch=self.launch, processes=self.history, needs=self.needs.describe(), fixtures={},
-                             extraMods=extras, profilingDependencies=profiling)
+                             extraMods=extras)
         if bridge is not None:
             self.manifest['probeBridge'] = bridge
-        if self.compatibility_jar is not None:
-            self.manifest['compatibilityDependencies'] = [
-                dict(path=str(self.compatibility_jar), sha256=digest(self.compatibility_jar))]
-        if self.needs.recipe_cards:
-            jei = validate_mod_jar(Path(self.launch['jeiJar']), 'jei')
-            self.manifest['clientDependencies'] = [
-                dict(path=str(jei), sha256=digest(jei), version=self.launch['jei']),
-            ]
-        write_json(self.directory / 'manifest.json', self.manifest)
         if self.needs.modules:
             self.manifest['scriptModules'] = []
             for module in self.needs.modules:
@@ -193,7 +160,7 @@ class Runtime:
                     raise ProbeError(f'声明的脚本模块不存在: {module.path}')
                 self.manifest['scriptModules'].append(
                     dict(side=module.side, path=module.path, sha256=digest(path)))
-            write_json(self.directory / 'manifest.json', self.manifest)
+        write_json(self.directory / 'manifest.json', self.manifest)
         for side in self.needs.sides:
             game = self.directory / side
             (game / 'mods').mkdir(parents=True)
@@ -201,10 +168,7 @@ class Runtime:
             side_jars = self.manifest['dependencies'] if scripted else self.manifest['dependencies'][:1]
             if scripted:
                 side_jars = [*side_jars, bridge]
-            side_jars = side_jars + extras + profiling + self.manifest.get('compatibilityDependencies', [])
-            if side == 'client':
-                side_jars = side_jars + self.manifest.get('clientDependencies', [])
-            for entry in side_jars:
+            for entry in side_jars + extras:
                 jar = Path(entry['path'])
                 shutil.copy2(jar, game / 'mods' / jar.name)
                 if digest(game / 'mods' / jar.name) != entry['sha256']:
@@ -267,11 +231,7 @@ class Runtime:
         return dict(java='java', minecraft=minecraft, neoforge=version, source=str(source),
                     server=['@' + str(args), 'nogui'])
 
-    def start(self, side: str, *, wait_for_tick: bool = False, singleplayer_world: str | None = None):
-        with self.metrics.measure(side + '.start'):
-            return self._start(side, wait_for_tick, singleplayer_world)
-
-    def _start(self, side, wait_for_tick, singleplayer_world):
+    def start(self, side: str, *, wait_for_tick: bool = False):
         if side not in self.needs.sides:
             raise ProbeError(f'会话未声明 {side}')
         self._cleanup.raise_if_failed()
@@ -287,10 +247,8 @@ class Runtime:
         if extra_jvm:
             argv[1:1] = list(extra_jvm)
         if side == 'client':
-            quick_play = ['--quickPlaySingleplayer', singleplayer_world] if singleplayer_world else [
-                '--quickPlayMultiplayer', f'127.0.0.1:{self.config["gamePort"]}']
             argv += ['--username', 'UsbProbe', '--uuid', 'b9c5a31d4c87383899d08bb059420281',
-                     '--accessToken', '0', *quick_play,
+                     '--accessToken', '0', '--quickPlayMultiplayer', f'127.0.0.1:{self.config["gamePort"]}',
                      '--width', '1100', '--height', '720']
         environment = {key: value for key, value in os.environ.items() if not key.startswith('AUTOJS_')}
         desktop = None
@@ -327,7 +285,6 @@ class Runtime:
                                             ownership=entry)
                     self.processes[side] = process
                     entry['pid'] = process.pid
-                    self.metrics.game_jvms += 1
                 finally:
                     signal.signal(signal.SIGINT, handler)
                 if pending_interrupt:
@@ -341,33 +298,27 @@ class Runtime:
             raise
         write_json(self.directory / 'manifest.json', self.manifest)
         if side == 'server':
-            self.console = ServerConsole(process, stdout, self.metrics)
-            with self.metrics.measure('server.ready'):
-                self.console.wait_ready()
+            self.console = ServerConsole(process, stdout)
+            self.console.wait_ready()
             if wait_for_tick:
                 marker = f'usb-probe-ready-{process.pid}'
                 self.console.command('say ' + marker)
-                with self.metrics.measure('server.firstTick'):
-                    self.console.wait(lambda line, _: line.endswith('[Server] ' + marker) or None,
-                                      timeout=150, description='等待首个可用的服务端 tick')
+                self.console.wait(lambda line, _: line.endswith('[Server] ' + marker) or None,
+                                  timeout=150, description='等待首个可用的服务端 tick')
         if side not in self.needs.script_sides:
             return
         trace = self.directory / f'{side}-rpc-{process.pid}.jsonl'
         # 同端 PID 被操作系统复用时，不向旧轨迹追加另一套从 1 开始的 RPC 序号。
         trace.touch(exist_ok=False)
-        control = AutoJS(self.config[f'{side}McpPort'], side, trace, process.pid, self.metrics, self.manifest)
+        control = AutoJS(self.config[f'{side}McpPort'], side, trace, process.pid, self.manifest)
         self.controls[side] = control
-        with self.metrics.measure(side + '.autojs'):
-            control.connect(process)
-            self.install(side)
+        control.connect(process)
+        self.install(side)
         return control
 
     def install(self, side: str):
         root = self.root / 'tools/probes'
-        shared, *scripts = self.scripts[side]
-        sources = [(root / shared).read_text(encoding='utf-8'),
-                   f'Probe.runId = {json.dumps(self.directory.name)};']
-        sources.extend((root / path).read_text(encoding='utf-8') for path in scripts)
+        sources = ((root / path).read_text(encoding='utf-8') for path in self.scripts[side])
         self.controls[side].install('\n'.join(sources))
 
     def reinstall(self, sides=None):
@@ -379,48 +330,6 @@ class Runtime:
                 raise ProbeError(f'{side} 未连接，无法重新安装脚本')
         for side in selected:
             self.install(side)
-            if side == 'client':
-                # Java 通知序列跨脚本重载保留；安装前积压的事件无法精确归属到某一代脚本。
-                self.controls[side].notification_gap = True
-                self.collect_notifications()
-
-    def collect_notifications(self):
-        client = self.controls.get('client')
-        if (client is None or not client.script_generation or 'probeBridge' not in self.manifest
-                or 'scripts/client.js' not in self.scripts.get('client', ())):
-            return
-        step = active_step.get()
-        in_step = step is not None and not client.notification_gap
-        owner = step if in_step else self.manifest
-        cursor = client.notification_cursor
-        try:
-            events = client.evaluate(f'Probe.notifications({cursor})')
-            if not isinstance(events, list):
-                raise ProbeError('通知响应必须是序列')
-            previous = cursor
-            for event in events:
-                if not isinstance(event, dict) or not is_js_integer(event.get('seq')) or event['seq'] <= previous:
-                    raise ProbeError(f'通知序号无效: {event}')
-                if (not is_js_integer(event.get('tick')) or not is_js_integer(event.get('timeMs'))
-                        or not isinstance(event.get('type'), str) or not isinstance(event.get('text'), str)
-                        or type(event.get('hidden')) is not bool):
-                    raise ProbeError(f'通知缺少时点、类型、原文或可见性: {event}')
-                if event['seq'] > previous + 1:
-                    owner.setdefault('evidenceGaps', []).append(
-                        f'客户端 PID {client.pid} 遗漏通知 {previous + 1}..{event["seq"] - 1}')
-                previous = int(event['seq'])
-            if events:
-                destination = step['notifications'] if in_step else self.manifest.setdefault('sessionNotifications', [])
-                rpc = client.last_rpc
-                source = dict(pid=client.pid, scriptGeneration=client.script_generation, file=rpc['file'], rpcId=rpc['id'])
-                if 'byteOffset' in rpc:
-                    source.update(byteOffset=rpc['byteOffset'], byteLength=rpc['byteLength'])
-                destination.extend(dict(event, **source) for event in events)
-                client.notification_cursor = previous
-            client.notification_gap = False
-        except Exception as error:
-            client.notification_gap = True
-            owner.setdefault('evidenceGaps', []).append(f'客户端 PID {client.pid} 读取通知失败: {error}')
 
     @contextmanager
     def capture_logs(self, owner, field):
@@ -485,7 +394,6 @@ class Runtime:
             except BrokenPipeError:
                 pass  # 退出码仍由自有进程报告。
         elif side in self.controls:
-            self.collect_notifications()
             try:
                 self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)',
                                              purpose='cleanup')
@@ -555,25 +463,23 @@ class Runtime:
 
     def close(self) -> list[str]:
         """回收所有自有资源并写回清单；中断在收尾后传播，错误仍可从 cleanup_errors 读取。"""
-        with self.metrics.measure('cleanup'):
-            for side in ('client', 'server'):
-                with self._cleanup.step(f'{side} 收尾失败'):
-                    self._stop(side)
-            if self.desktop:
-                state = self.manifest.setdefault('desktop', dict(name=self.desktop.name, closed=False))
-                with self._cleanup.step('读取隔离桌面状态失败'):
-                    state.update(self.desktop.state())
-                    if not state['isolated']:
-                        self.cleanup_errors.append('后台 desktop 成为了输入桌面')
-                with self._cleanup.step(f'回收隔离桌面 {self.desktop.name} 失败'):
-                    self.desktop.close()
-                    state['closed'] = True
-                    self.desktop = None
+        for side in ('client', 'server'):
+            with self._cleanup.step(f'{side} 收尾失败'):
+                self._stop(side)
+        if self.desktop:
+            state = self.manifest.setdefault('desktop', dict(name=self.desktop.name, closed=False))
+            with self._cleanup.step('读取隔离桌面状态失败'):
+                state.update(self.desktop.state())
+                if not state['isolated']:
+                    self.cleanup_errors.append('后台 desktop 成为了输入桌面')
+            with self._cleanup.step(f'回收隔离桌面 {self.desktop.name} 失败'):
+                self.desktop.close()
+                state['closed'] = True
+                self.desktop = None
 
         if self.manifest:
             self.manifest['cleanupErrors'] = self.cleanup_errors
             with self._cleanup.step('保存会话清单失败'):
-                self.manifest['metrics'] = self.metrics.summary()
                 write_json(self.directory / 'manifest.json', self.manifest)
         if self._cleanup.interruption is not None:
             raise self._cleanup.interruption

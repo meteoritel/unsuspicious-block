@@ -1,8 +1,0 @@
-{
-  "replace": false,
-  "entries": [
-    "usb_probability:conditional_replace",
-    "usb_probability:conditional_append",
-    "usb_probability:browse_cycle"
-  ]
-}

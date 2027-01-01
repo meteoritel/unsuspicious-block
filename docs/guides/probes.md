@@ -19,16 +19,16 @@
 | --- | --- |
 | `run.py --only / --suite` | 核心功能回归与 Wiki 素材采集，用例由 [`selection.py`](../../tools/probes/probelib/selection.py) 自动发现 |
 | `run.py env --init / --show` | 生成或核对 `.local/probes.json` 本地环境配置契约 |
-| `run.py loot-injection` | 战利品数据流、GLM、条件兼容、真实抽取与 Lootr 宿主，见[战利品数据流探针](../../tools/probes/loot_injection/README.md) |
+| `run.py loot-injection` | GLM、原生抽取、开箱刷扫与考古笔记，见[战利品数据流探针](../../tools/probes/loot_injection/README.md) |
 | `run.py inspect-tooltips` | 单会话热切双语、真实服务端同步与容器槽位真实悬停 Tooltip 巡检 |
-| `run.py benchmark` | 独立性能基准采样与离线同口径对照 |
+| `run.py benchmark` | [独立性能基准](../../tools/probes/README.md#性能基准)、可选 Spark 剖析与离线同口径对照 |
 
 ## 2. 环境准备与快速校验
 
 当轮获准后，按授权范围准备环境。仓库静态门禁 `python tools/checks/check-probes.py` 独立于实机入口。
 
 1. **构建宿主 JAR 与 Manifest**：运行 `./gradlew.bat build writeProbeArtifact --no-daemon` 生成 `build/probes/artifact.json`。
-2. **本地探针配置**：运行 `python tools/probes/run.py env --init` 生成 `.local/probes.json`（或复制 [`config.example.json`](../../tools/probes/config.example.json)），接受 Minecraft EULA 后设置 `"acceptEula": true`。需要 AutoJS 时填写 `autojsJar` 与 `rhinoJar` 绝对路径；按需设置 `java`、`heapGib` 与 `sparkJar`。未知配置键会在启动期拒绝。
+2. **本地探针配置**：运行 `python tools/probes/run.py env --init` 生成 `.local/probes.json`（或复制 [`config.example.json`](../../tools/probes/config.example.json)），接受 Minecraft EULA 后设置 `"acceptEula": true`。需要 AutoJS 时填写 `autojsJar` 与 `rhinoJar` 绝对路径；按需设置 `java` 和 `heapGib`。仅在基准采样需要 Spark 时填写 `sparkJar` 并指定 `--profile true`。未知配置键会在启动期拒绝。
 3. **后台客户端**：Windows 设置 `"background": true` 或传 `--background`，在独立 desktop 内渲染客户端，不抢占主桌面与鼠标。
 4. **端口与离线干跑**：游戏端口默认 `25575`，服务端/客户端 AutoJS MCP 端口默认 `25585` / `25586`，三者须互异且空闲。
 
@@ -71,12 +71,12 @@ python tools/probes/run.py loot-injection --plan
 $run = '.local/probes/runs/<运行目录>'
 $digest = 'tools/diagnostics/probe_digest.py'
 python $digest summary $run
-python $digest summary $run --format json --include-noise
+python $digest summary $run --format json
 python $digest triage $run
 ```
 
 1. **实机输入与机械检查。** 从 `outcomes` 核对构建、会话和执行范围。逐项查看成功与失败的 `checks`、`assertions`，对照 `actions`、步骤的投递与回执、`expected`、`actual`、RPC 与分端日志区间。按实际物品、键态、坐标、状态变体和世界状态识别输入，区分请求参数与游戏读回。
-2. **日志异常。** `triage` 发现告警返回 `1`，无告警返回 `0`；业务断言另查摘要。核对崩溃报告，逐条查看未知 WARN/ERROR、非空 stderr 和 RPC 错误，记录影响与处置。聚类可跨进程，按 `locations` 中的端、PID、阶段与文件回查每次发生的位置。另查会话通知 `sessionNotifications` 和收尾日志 `tailLogs`，识别延迟输出。
+2. **日志异常。** `triage` 发现告警返回 `1`，无告警返回 `0`；业务断言另查摘要。核对崩溃报告，逐条查看未知 WARN/ERROR、非空 stderr 和 RPC 错误，记录影响与处置。聚类可跨进程，按 `locations` 中的端、PID、阶段与文件回查每次发生的位置。另查收尾日志 `tailLogs`，识别延迟输出。
 3. **逐张读图。** 按 `ui.screenshots[].relative` 打开每一张原图，包括验收帧、失败现场、未绑定的 GUI、各视口、Tooltip 和素材。对照同次输入、语言、业务预期和前后帧，观察可见内容、状态变化、遮挡与裁切。脚本只能核对文件、格式和引用，严禁用脚本断言、OCR 或像素统计代替 Agent 的视觉判断。
 4. **缺口。** 缺图、无法辨认或输入不明时保留缺口，写明最小补证动作。诊断图单列，不补足验收帧；不从别的会话借用同名图。
 
@@ -95,8 +95,6 @@ python $digest slice $run --cluster $clusterId --occurrence 1
 2. 对照交付前后的背包差量、实得累计和新增日志 ID，再查复扫及拍摄后是否追加。按同一 ID 核对按需同步的镜像与活动详情。`journal-restart` 另查新进程初连代次 `0`、首次安装代次 `1`，恢复读回只取新 PID 的日志窗口。
 3. 逐帧对照目标状态与准星详情，记录交付后的物品、数量和快照 `born`，把通知叠层、界面自身裁切和数据同步分开判定。确认遮挡时保留现场；需要对照时等通知自然消退。
 
-**通知索引缺口。** Rhino 可能把整值序号和时点写成 `1.0`。按客户端 PID 和 `seq` 核对原始响应；累积返回时，同号内容须一致，记录首见步骤、RPC ID 和字节区间。漏序或冲突列为缺口。离线补证单独保存，原 `evidenceGaps` 随首发记录保留。
-
 ### 4.2 提交分项判断
 
 ```powershell
@@ -107,7 +105,7 @@ python $digest review $run --input $form
 python $digest summary $run
 ```
 
-用[复核工具](../../tools/diagnostics/probe_digest.py)导出表单。填写 `reviewer`，保留 `binding`、全部分项的顺序、`id` 和 `evidence`。分别判断每条必验项、普通断言、原图、告警发现、未知日志的每次出现及 RPC 错误。没有检查或断言时记录用例判断。意外现象填入 `unexpected`。
+用[复核工具](../../tools/diagnostics/probe_digest.py)导出表单。填写 `reviewer`，保留 `binding`、全部分项的顺序、`id` 和 `evidence`。分别判断每条必验项、普通断言、原图、告警发现、未知日志及 RPC 错误。没有检查或断言时记录用例判断。意外现象填入 `unexpected`。
 
 每张图按 `evidence` 中的路径记录实际输入 `input`、画面所见 `observed`、独立预期 `expected` 和差异 `difference`。相符时具体说明一致之处。未打开的图保留待审；文件缺失或画面不可辨认时记录缺口，不编造所见。
 
@@ -138,9 +136,6 @@ python $digest summary $run
 以下为当轮获准后的独立示例，按范围选一条。套件可能重叠，首次执行按需选一个；补验只列未通过 ID。
 
 ```powershell
-# 仅诊断默认平坦地层、布景回执、通知游标和清场，不触发扫描、笔记或重启
-python tools/probes/run.py --background --artifact build/probes/artifact.json --only journal-scene-reset
-
 # 同档串行执行指定用例
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only scan-take-journal --only journal-viewport
 

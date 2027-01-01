@@ -78,8 +78,8 @@ def _build_suites() -> dict[str, tuple[str, ...]]:
         suite: tuple(name for name, spec in CASES.items() if suite in spec.suites)
         for suite in SUITE_NAMES
     }
-    suites['all'] = tuple(name for name, spec in CASES.items() if not spec.asset and not spec.manual)
-    suites['assets'] = tuple(name for name, spec in CASES.items() if spec.asset and not spec.manual)
+    suites['all'] = tuple(name for name, spec in CASES.items() if not spec.asset)
+    suites['assets'] = tuple(name for name, spec in CASES.items() if spec.asset)
     return suites
 
 
@@ -91,7 +91,7 @@ def sessions(selected, languages=('en_us',)):
     groups = {}
     for name in selected:
         spec = CASES[name]
-        isolated = spec.needs.own_world or spec.asset or spec.manual
+        isolated = spec.needs.own_world or spec.asset
         key = name if isolated else spec.needs.session_key()
         groups.setdefault(key, []).append(name)
 
@@ -99,7 +99,8 @@ def sessions(selected, languages=('en_us',)):
     for names in groups.values():
         first = CASES[names[0]]
         modules = dict.fromkeys(module for name in names for module in CASES[name].needs.modules)
-        needs = replace(first.needs, modules=tuple(modules))
+        fixtures = dict.fromkeys(path for name in names for path in CASES[name].needs.fixtures)
+        needs = replace(first.needs, modules=tuple(modules), fixtures=tuple(fixtures))
         if first.asset:
             plans.extend(SessionPlan(replace(needs, language=language), tuple(names)) for language in languages)
         else:
@@ -110,7 +111,7 @@ def sessions(selected, languages=('en_us',)):
 def describe_case(name):
     spec = CASES[name]
     return dict(id=name, location=spec.location, purpose=spec.purpose, surface=spec.surface,
-                manual=spec.manual, asset=spec.asset,
+                asset=spec.asset,
                 suites=[suite for suite, members in SUITES.items() if name in members],
                 checks=[dict(id=check.id, basis=check.basis, source=check.source) for check in spec.required],
                 **spec.needs.describe())
@@ -118,7 +119,8 @@ def describe_case(name):
 
 def script_scopes():
     """枚举每种可安装的脚本集合，包括单例、套件和专项。"""
-    from loot_injection.run import SESSION_COMMANDS, parse, session_command
+    from loot_injection import observation
+    from loot_injection.run import parse
     from loot_injection.scenarios import planned_scenarios
     from . import benchmarks, inspect_tooltips
 
@@ -130,7 +132,6 @@ def script_scopes():
     for name, benchmark in benchmarks.BENCHMARKS.items():
         yield f'benchmark:{name}', benchmark.needs
     yield 'inspect-tooltips', inspect_tooltips.NEEDS
-    for name in SESSION_COMMANDS:
-        yield f'loot:{name}', session_command(name).NEEDS
+    yield 'loot:observation', observation.NEEDS
     for scenario in planned_scenarios(parse(['--plan'])):
         yield f"loot:{scenario.plan['id']}", scenario.needs

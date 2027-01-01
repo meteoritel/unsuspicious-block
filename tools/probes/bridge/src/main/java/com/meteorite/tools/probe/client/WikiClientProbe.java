@@ -13,14 +13,10 @@ import java.util.Map;
 public final class WikiClientProbe {
     private WikiClientProbe() {}
 
-    /** 返回当前阅读器 HUD 的目标、焦点和透明度。 */
+    /** 返回素材所需的范围扫描目标与当前焦点。 */
     public static String readerHud() {
-        return JournalSnapshot.json(readerSnapshot());
-    }
-
-    static Map<String, Object> readerSnapshot() {
         var snapshot = ReaderScanHudState.snapshot();
-        var focused = ReaderScanHudState.focusedTarget();
+        var state = readerSnapshot(snapshot);
         var targets = snapshot.blocks().stream().map(target -> {
             var entry = target.entry();
             var row = new LinkedHashMap<String, Object>();
@@ -29,11 +25,16 @@ public final class WikiClientProbe {
             row.put("count", entry.count());
             return row;
         }).toList();
-        var state = new LinkedHashMap<String, Object>();
         state.put("range", snapshot.range());
+        state.put("targets", targets);
+        return JournalSnapshot.json(state);
+    }
+
+    static Map<String, Object> readerSnapshot(ReaderScanHudState.Snapshot snapshot) {
+        var focused = ReaderScanHudState.focusedTarget();
+        var state = new LinkedHashMap<String, Object>();
         state.put("born", snapshot.born());
         state.put("alpha", snapshot.alpha(ReaderScanHudState.now()));
-        state.put("targets", targets);
         state.put("focused", focused == null ? null : position(focused.pos()));
         return state;
     }

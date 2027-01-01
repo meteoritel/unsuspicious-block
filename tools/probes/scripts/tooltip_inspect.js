@@ -54,57 +54,6 @@ Probe.hoveredTooltipInput = function() {
     return input;
 };
 
-Probe.inspectHoveredSlotTooltip = function() {
-    var client = this.client();
-    var input = this.hoveredTooltipInput();
-    if (!input.hovered) {
-        return { input: input, lines: [] };
-    }
-    var stack = client.screen.getSlotUnderMouse().getItem();
-    var TooltipContext = this.type('net.minecraft.world.item.Item$TooltipContext');
-    var TooltipFlag = this.type('net.minecraft.world.item.TooltipFlag');
-    var StyledConsumer = this.type('net.minecraft.network.chat.FormattedText$StyledContentConsumer');
-    var Style = this.type('net.minecraft.network.chat.Style');
-    var Optional = this.type('java.util.Optional');
-    var lines = stack.getTooltipLines(TooltipContext.of(client.level), client.player, TooltipFlag.NORMAL);
-    var font = client.font;
-    var result = [];
-    for (var i = 0; i < lines.size(); i++) {
-        var line = lines.get(i);
-        var spans = [];
-        line.visit(new StyledConsumer({
-            accept: function(style, part) {
-                var color = style.getColor();
-                var hex = null;
-                var colorName = null;
-                if (color !== null) {
-                    colorName = String(color.serialize());
-                    hex = '#' + ('000000' + (Number(color.getValue()) & 0xFFFFFF).toString(16)).slice(-6);
-                }
-                spans.push({
-                    text: String(part),
-                    color: colorName,
-                    hex: hex,
-                    italic: Boolean(style.isItalic()),
-                    bold: Boolean(style.isBold())
-                });
-                return Optional.empty();
-            }
-        }), Style.EMPTY);
-        result.push({
-            index: i,
-            text: String(line.getString()),
-            widthPx: Number(font.width(line)),
-            spans: spans
-        });
-    }
-    return {
-        input: input,
-        hasTooltipImage: Boolean(stack.getTooltipImage().isPresent()),
-        lines: result
-    };
-};
-
 Probe.hoverContainerSlot = function(slotIndex) {
     var client = this.client();
     var screen = client.screen;

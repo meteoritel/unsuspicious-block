@@ -1,6 +1,6 @@
 # 仓库工具
 
-`tools/` 统一收纳源码与发布校验、纹理生成、运行诊断及 NeoForge 探针。命令入口基于 Python 3.12+ 与 Git，默认从自身位置向上定位仓库根目录，中文诊断输出统一使用 UTF-8。`drawer/` 额外依赖 Pillow，探针按用例装入 AutoJS、Java 桥接与 JEI。
+`tools/` 统一收纳源码与发布校验、纹理生成、运行诊断及 NeoForge 探针。命令入口基于 Python 3.12+ 与 Git，默认从自身位置向上定位仓库根目录，中文诊断输出统一使用 UTF-8。`drawer/` 额外依赖 Pillow，探针按用例装入 AutoJS 和 Java 桥接。
 
 ## 目录分包与依赖架构
 
@@ -10,7 +10,7 @@
 | [`checks/`](checks/) | 源码、文档、i18n、隔离、UI Kit 与发布物校验 | 独占 [`checkslib/`](checks/checkslib/) 解析源码与配置，不修改被检文件 |
 | [`drawer/`](drawer/) | 程序化像素艺术与 UI 纹理生成框架及脚本 | 基于 [`drawlib/`](drawer/drawlib/) 封装画布、色板、ASCII 字形、九宫格、防重叠图集与预览 |
 | [`diagnostics/`](diagnostics/) | 运行日志分析、存档检验和探针离线复核 | 源存档只读；探针复核写回与 HTML 重绘限定在指定运行目录 |
-| [`probes/`](probes/README.md) | NeoForge 功能探针、素材采集、专项巡检与性能基准 | 按用例准备隔离会话，采集游戏日志、客户端截图和 JEI 卡片 |
+| [`probes/`](probes/README.md) | NeoForge 功能探针、素材采集、专项巡检与性能基准 | 按用例准备隔离会话，记录实际输入、游戏日志与客户端截图 |
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
     DG --> EV["probelib (证据读取、复核与报告)"]
     PR["probes/run.py (本地开发探针)"] --> EV
     PR --> TL
-    PR --> Bridge["probes/bridge/ (AutoJS 与 JEI 桥接)"]
+    PR --> Bridge["probes/bridge/ (AutoJS 的 Java 桥接)"]
     CL --> TL
     DL --> TL
 ```

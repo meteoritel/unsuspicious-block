@@ -8,7 +8,6 @@ import shutil
 import tempfile
 
 from .autojs import ProbeError
-from .environment import validate_mod_jar
 from .processes import close_process, start_process
 
 
@@ -57,7 +56,7 @@ def build_key(root, arguments, host_sha, java):
     return hashlib.sha256(json.dumps([arguments, host_sha, sources, env], sort_keys=True).encode()).hexdigest()
 
 
-def read_launch(directory, sides, minecraft, version, recipe_cards, *, repo_name=None):
+def read_launch(directory, sides, minecraft, version, *, repo_name=None):
     launch = json.loads((directory / 'launch.json').read_text(encoding='utf-8'))
     if (minecraft, version) != (launch['minecraft'], launch['neoforge']):
         raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
@@ -73,8 +72,6 @@ def read_launch(directory, sides, minecraft, version, recipe_cards, *, repo_name
         repo_build = f'{repo_name}/neoforge/build' if repo_name else '/neoforge/build'
         if '/classes/java/main' in text or '/resources/main' in text or repo_build in text:
             raise ProbeError(f'运行面混入宿主源码: {path}')
-    if recipe_cards:
-        validate_mod_jar(Path(launch['jeiJar']), 'jei')
     return launch
 
 
@@ -114,30 +111,22 @@ class PreparationBatch:
         self.directory = directory
         self.entries = {}
 
-    def obtain(self, runtime, kind, arguments, log, validate, host_sha):
+    def obtain(self, runtime, kind, arguments, log, validate, host_sha=None):
         root = runtime.root
-        metrics = runtime.metrics
         key = None
         if self.directory is not None:
             key = build_key(root, arguments(Path('.')), host_sha, runtime.config.get('java'))
-        record = dict(kind=kind, key=key, status='private' if key is None else 'miss')
-        metrics.preparations.append(record)
         if key is not None:
             cached = self.entries.get(key)
             if cached and cached.intact():
-                record.update(status='hit', directory=str(cached.directory))
                 return cached.directory
             if cached:
-                record['status'] = 'invalidated'
                 del self.entries[key]
             self.directory.mkdir(exist_ok=True)
             directory = Path(tempfile.mkdtemp(prefix=kind + '-', dir=self.directory))
         else:
             directory = runtime.directory / kind
-        record['directory'] = str(directory)
-        with metrics.measure('gradle.' + kind):
-            metrics.gradle_calls += 1
-            gradle(root, arguments(directory), runtime.directory / log)
+        gradle(root, arguments(directory), runtime.directory / log)
         if key is not None or kind != 'launch':
             files = validate(directory)
         if key is not None:

@@ -50,8 +50,7 @@ def _review_targets(run: RunEvidence):
         yield _item(f'{shot["purpose"]}/{shot["relative"]}', refs,
                     input='', observed='', expected='', difference='')
     for cluster in run.logs['unknownIssues']:
-        for number, loc in enumerate(cluster['locations'], 1):
-            yield _item(f'log/{cluster["clusterId"]}/{number}', [_location(loc)])
+        yield _item(f'log/{cluster["clusterId"]}', [_location(loc) for loc in cluster['locations']])
     for row in run.logs['rpc']['errors']:
         yield _item(f'rpc/{row["file"]}:{row["line"]}', [_location(row)])
 
@@ -243,20 +242,6 @@ def _verify_restart(run: RunEvidence, step: dict, action: dict):
         raise ValueError('缺少重启后双端首次脚本安装记录')
 
 
-def _verify_notifications(run: RunEvidence, step: dict):
-    sources = {(row['file'], row['id']): row for row in step['rpc']}
-    for notice in step['notifications']:
-        row = sources[notice['file'], notice['rpcId']]
-        if row['side'] != 'client' or any(row[key] != notice[key] for key in (
-                'pid', 'scriptGeneration', 'byteOffset', 'byteLength')):
-            raise ValueError('通知与客户端 RPC 归属不符')
-        events = _rpc_record(run, step, row)['decodedValue']
-        event = {key: value for key, value in notice.items()
-                 if key not in ('file', 'pid', 'scriptGeneration', 'byteOffset', 'byteLength', 'rpcId')}
-        if event not in events:
-            raise ValueError('通知内容与原始 RPC 不符')
-
-
 def _verify_step(run: RunEvidence, step: dict, actions: dict, restarted: dict) -> dict:
     identifier = step['id']
     if restarted:
@@ -265,8 +250,6 @@ def _verify_step(run: RunEvidence, step: dict, actions: dict, restarted: dict) -
             if row['pid'] != restarted[row['side']] or row['scriptGeneration'] != 1:
                 raise ValueError('重启后步骤使用了错误进程或脚本代次')
             _rpc_record(run, step, row)
-    if step['notifications']:
-        _verify_notifications(run, step)
     inputs = [action for action in actions.values() if action.get('stepId') == identifier
               and action.get('path') == 'client-use-key']
     if inputs or 'inputAction' in step:
@@ -294,8 +277,11 @@ def _step_gaps(step: dict, frames: dict):
 
 def _fingerprint(record: dict, files: dict) -> str:
     machine = {key: val for key, val in record.items() if key not in ('review', 'acceptable')}
-    encoded = json.dumps([machine, files], ensure_ascii=False, separators=(',', ':')).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    digest = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
+    for chunk in encoder.iterencode([machine, files]):
+        digest.update(chunk.encode())
+    return digest.hexdigest()
 
 
 def _files(run: RunEvidence) -> set[str]:
@@ -306,14 +292,13 @@ def _files(run: RunEvidence) -> set[str]:
         files.add(session['manifest'])
         if 'plan' in session:
             files.add(session['plan'])
-        files.update(row['file'] for row in (*session['tailLogs'], *session['sessionNotifications']))
+        files.update(row['file'] for row in session['tailLogs'])
     for case in run.cases:
         files.update(row['file'] for row in case['scenarioLogs'])
-        files.update(item['path'] for item in case['artifacts'])
         for _, item in observations(case):
             files.update(item['evidence'])
         for step in case['steps']:
-            files.update(row['file'] for row in (*step['rpc'], *step['logs'], *step['notifications']))
+            files.update(row['file'] for row in (*step['rpc'], *step['logs']))
     # 主记录本身包含可变的复核区，只绑定机器数据。
     files.discard(run.filename)
     return files
@@ -377,19 +362,26 @@ def _evidence(run: RunEvidence):
         files.update(f'{name}/{path}' for path in paths)
         files.discard(f'{name}/result.json')
     fingerprints = {}
-    for relative in sorted(files):
+    copies = logs.get('copies', {})
+    for relative in sorted(files, key=lambda name: (name in copies, name)):
         try:
             path = run.directory / evidence_path(run.directory, '', relative)
             if not path.is_file():
                 gaps.append(f'缺少证据文件: {relative}')
                 continue
+            original = copies.get(relative)
+            if original in fingerprints and path.samefile(run.directory / original):
+                fingerprints[relative] = fingerprints[original]
+                continue
             with path.open('rb') as stream:
                 fingerprints[relative] = hashlib.file_digest(stream, 'sha256').hexdigest()
         except (OSError, ValueError) as error:
             gaps.append(f'{relative}: 证据读取失败: {error}')
-    for copy, original in logs.get('copies', {}).items():
+    for copy, original in copies.items():
         if fingerprints.get(copy) != fingerprints.get(original):
-            gaps.append(f'同档副本与原件不符: {copy} → {original}')
+            gaps.append(f'同档证据与原件不符: {copy} → {original}')
+    if copies:
+        fingerprints = {path: fingerprints[path] for path in sorted(fingerprints)}
     child_reviews = []
     for name, child_run in run.children.items():
         child = child_run.record

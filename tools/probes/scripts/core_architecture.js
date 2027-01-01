@@ -114,15 +114,6 @@ Probe.archProjectGraph = function(path) {
     return JSON.parse(String(this.lootCatalogBridge().publishedGraph(this.id(path))));
 };
 
-Probe.archLedgerDeadline = function() {
-    this.archLedger = JSON.parse(String(this.panningBridge().ledgerDeadline(this.player().serverLevel())));
-    return this.archLedger.registered;
-};
-
-Probe.archLedgerExpired = function() {
-    return this.panningBridge().ledgerExpired(this.player().serverLevel(), this.archLedger.id, this.archLedger.baseline);
-};
-
 Probe.archCatalogState = function() {
     return JSON.parse(String(this.lootCatalogBridge().architectureState(this.server(), this.id('usb_probe:archaeology/architecture_ordered'))));
 };

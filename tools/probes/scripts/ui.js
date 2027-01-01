@@ -1,6 +1,6 @@
 // UI module 只读取当前活动布局；几何与输入资格由真实 kit target 提供。
 (function() {
-    function entries() {
+    function entries(selector) {
         var screen = Probe.client().screen;
         if (screen === null || !(screen instanceof Probe.type('com.meteorite.meteosuikit.api.control.UiScreen')))
             throw new Error('Screen 不支持 kit 布局');
@@ -8,7 +8,12 @@
         function visit(values, depth, parent) {
             var iterator = values.iterator();
             while (iterator.hasNext()) {
-                var node = iterator.next(), rect = node.rect(), clip = node.visibleRect(), target = node.target();
+                var node = iterator.next();
+                if (selector && selector.key !== undefined && String(node.key()) !== selector.key) {
+                    visit(node.children(), depth + 1, parent);
+                    continue;
+                }
+                var rect = node.rect(), clip = node.visibleRect(), target = node.target();
                 var focus = target !== null && target instanceof focusType;
                 var name = focus ? target.accessibleName() : null;
                 var editor = target instanceof Probe.type('com.meteorite.meteosuikit.api.control.UiTextInput')
@@ -19,7 +24,6 @@
                     name: name === null ? '' : String(name.getString()), focused: focus && target.isFocused(),
                     value: editor ? String(target.value()) : null,
                     enabled: node.enabled(), visible: node.visible(), hasTarget: target !== null,
-                    textWidth: node.textWidth(), textBudget: node.textBudget(), clipped: node.clipped(),
                     depth: depth, parent: parent,
                     x: rect.x(), y: rect.y(), width: rect.width(), height: rect.height(),
                     clip: {x: clip.x(), y: clip.y(), width: clip.width(), height: clip.height()}}});
@@ -29,21 +33,18 @@
         visit(screen.layoutNodes(), 0, -1);
         return result;
     }
-    function selected(selector) {
+    Probe.pointOf = function(selector) {
         if (typeof selector === 'string') selector = {key: selector};
         var keys = Object.keys(selector);
         if (keys.length === 0 || keys.some(function(key) { return ['key','kind','text','name'].indexOf(key) < 0; }))
             throw new Error('选择器只接受 key/kind/text/name');
-        var matches = entries().filter(function(entry) {
+        var matches = entries(selector).filter(function(entry) {
             return keys.every(function(key) { return entry.view[key] === selector[key]; });
         });
-        if (matches.length !== 1) throw new Error('目标数量 ' + matches.length + ': ' + JSON.stringify(selector));
-        return matches[0];
-    }
-    function point(selector) {
-        var entry = selected(selector), view = entry.view, clip = view.clip;
-        if (!view.enabled || !view.visible || clip.width <= 0 || clip.height <= 0)
-            throw new Error('目标不可交互: ' + JSON.stringify(view));
+        if (matches.length > 1) throw new Error('目标数量 ' + matches.length + ': ' + JSON.stringify(selector));
+        if (matches.length === 0) return null;
+        var entry = matches[0], view = entry.view, clip = view.clip;
+        if (!view.enabled || !view.visible || clip.width <= 0 || clip.height <= 0) return null;
         var screen = Probe.client().screen, viewport = screen.viewport();
         var x = clip.x + clip.width / 2, y = clip.y + clip.height / 2, target = entry.node.target();
         if (view.key !== '') {
@@ -52,6 +53,11 @@
             throw new Error('目标没有实际输入命中: ' + JSON.stringify(view));
         }
         return {x: x, y: y};
+    };
+    function point(selector) {
+        var position = Probe.pointOf(selector);
+        if (position === null) throw new Error('目标不可交互: ' + JSON.stringify(selector));
+        return position;
     }
     Probe.layout = function() {
         var screen = this.client().screen, window = this.client().getWindow();
@@ -121,10 +127,6 @@
         finally { this.pointer('release', position); }
         return position;
     };
-    Probe.scroll = function(selector, delta) {
-        var position = point(selector);
-        return this.client().screen.mouseScrolled(position.x, position.y, 0, delta);
-    };
     Probe.text = function(value) {
         var screen = this.client().screen, hooks = this.type('net.neoforged.neoforge.client.ClientHooks');
         for (var i = 0; i < value.length; i++) {
@@ -154,9 +156,6 @@
         for (var i = 0; i < length; i++) this.key(259);
         return this.text(value);
     };
-    Probe.entries = function() { return entries().map(function(entry) { return entry.view; }); };
-    Probe.findEntry = selected;
-    Probe.pointOf = point;
     Probe.editNumber = function(label, value, actionLabel) {
         var screen = this.client().screen;
         var controlType = this.type('com.meteorite.meteosuikit.api.control.UiControl');
